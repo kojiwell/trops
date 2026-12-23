@@ -2,4 +2,5 @@
 
 pub mod mask;
 pub mod record;
+pub mod secret_files;
 pub mod session_log;

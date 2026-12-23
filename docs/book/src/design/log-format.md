@@ -102,6 +102,26 @@ Remembering only a time would miss records: work from another host can arrive af
 | History and trops itself | shell history files, `$TROPS_DIR` |
 | By content | any file that contains a private key header, whatever its name |
 
-- Symbolic links are followed first, so a link cannot get around the list.
+- `~/` stands for the home directory of any user, because `sudo` can change the files of others.
+- The login files of cloud and container tools are `~/.aws/credentials` and the caches below `~/.aws/`, `~/.azure/`, `~/.config/gcloud/`, `~/.config/rclone/rclone.conf`, `~/.terraform.d/credentials.tfrc.json`, `~/.docker/config.json`, `~/.config/containers/auth.json`, `~/.config/helm/registry/config.json`, `~/.kube/config` and `/etc/kubernetes/*.conf`.
+- Symbolic links are followed first, so a link cannot get around the list. A link is also left out when its own name is on the list.
 - Settings can add files to the list, or allow one that is on it. For example, `*.pem` also covers public certificates.
 - When a listed file changes, trops records the path, owner and mode, but no content and no content ID. The record says `"skipped":"secret"`.
+
+### Changing the list
+
+The settings can hold two lists of patterns:
+
+```toml
+add = ["*.secret", "/srv/vault/", "~/logins.txt"]
+allow = ["*.pem"]
+```
+
+| Pattern | Covers |
+|---|---|
+| `*.secret` | files with this name in any directory |
+| `/srv/vault/` | everything below this directory |
+| `~/logins.txt` | one file in your own home directory |
+
+- If both lists cover a file, `allow` wins.
+- A file with a private key header is still left out when a pattern such as `*.pem` allows it. To record it anyway, allow it by its full path.
