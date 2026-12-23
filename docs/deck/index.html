@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>re-trops: ideas</title>
+<style>
+  :root {
+    --ink: #14231f;
+    --soft: #4d5f59;
+    --paper: #f2f5f3;
+    --card: #ffffff;
+    --line: #b9c7c1;
+    --decided: #0b6650;
+    --decided-tint: #dcebe5;
+    --open: #a8430a;
+    --open-paper: #fbf3ea;
+    --open-tint: #f7e2cf;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --sans: "Avenir Next", "Segoe UI", "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: #0d1714; overflow: hidden; }
+  body { font-family: var(--sans); color: var(--ink); }
+
+  /* Every slide is drawn at 1280x720 and scaled to fit the window. */
+  #stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: 0 0; }
+  .slide { position: absolute; inset: 0; display: none; flex-direction: column; padding: 48px 68px 52px; background: var(--paper); }
+  .slide.on { display: flex; }
+  .slide.is-open { background: var(--open-paper); }
+
+  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 40px; margin-bottom: 28px; }
+  h1 { font-size: 84px; line-height: 1; letter-spacing: -0.03em; font-weight: 700; }
+  h2 { font-size: 38px; line-height: 1.15; letter-spacing: -0.015em; font-weight: 700; max-width: 900px; text-wrap: balance; }
+  h3 { font-size: 22px; line-height: 1.25; font-weight: 700; margin-bottom: 8px; }
+  p, li, td, th { font-size: 20px; line-height: 1.42; }
+  .lead { font-size: 25px; line-height: 1.4; max-width: 900px; }
+  .soft { color: var(--soft); }
+  code { font-family: var(--mono); font-size: 0.9em; }
+  ul, ol { padding-left: 1.2em; }
+  li + li { margin-top: 8px; }
+  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 22px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+  .thirds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+
+  /* Solid = decided. Dashed = not settled. */
+  .tag { flex: none; display: inline-block; font-size: 18px; font-weight: 700; line-height: 1; padding: 9px 16px; border-radius: 4px; white-space: nowrap; }
+  .tag.d { background: var(--decided); color: #fff; border: 2px solid var(--decided); }
+  .tag.o { background: transparent; color: var(--open); border: 2px dashed var(--open); }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 6px; padding: 20px 22px; }
+  .card.o { border: 2px dashed var(--open); }
+  .cmd { border: 2px dashed var(--open); border-radius: 6px; background: #fff; padding: 14px 20px 16px; }
+  .cmd > b { display: block; color: var(--open); font-size: 17px; margin-bottom: 8px; }
+  pre { font-family: var(--mono); font-size: 18px; line-height: 1.5; white-space: pre; }
+  pre i { font-style: normal; color: var(--soft); }
+  .tree { background: var(--card); border: 2px solid var(--decided); border-radius: 6px; padding: 20px 24px; }
+  .ask { border-top: 2px solid var(--open); padding-top: 14px; margin-top: auto; }
+  .ask p { font-size: 22px; }
+  .ask strong { color: var(--open); }
+
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; color: var(--soft); font-weight: 600; font-size: 18px; }
+  th, td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+
+  .lanes { display: grid; grid-template-columns: 190px 1fr; row-gap: 14px; align-items: center; }
+  .lanes .who { font-size: 19px; font-weight: 600; }
+  .lanes .who span { display: block; font-weight: 400; color: var(--soft); font-size: 17px; }
+  .lane { display: flex; gap: 12px; border-left: 4px solid var(--ink); padding: 8px 0 8px 16px; }
+  .ev { font-family: var(--mono); font-size: 17px; padding: 9px 13px; border-radius: 4px; background: #fff; border: 2px solid var(--line); }
+  .ev.t { background: var(--decided); border-color: var(--decided); color: #fff; }
+
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; list-style: none; padding: 0; counter-reset: s; }
+  .steps li { margin: 0; counter-increment: s; border-top: 5px solid var(--decided); padding-top: 12px; }
+  .steps li::before { content: counter(s); display: block; font-size: 28px; font-weight: 700; color: var(--decided); }
+
+  .rules { list-style: none; padding: 0; counter-reset: r; }
+  .rules li { counter-increment: r; display: grid; grid-template-columns: 44px 400px 1fr; gap: 8px 14px; padding: 12px 0; margin: 0; border-bottom: 1px solid var(--line); }
+  .rules li::before { content: counter(r); font-size: 26px; line-height: 1.1; font-weight: 700; color: var(--decided); }
+  .rules b { font-size: 21px; line-height: 1.3; }
+  .rules span { font-size: 19px; line-height: 1.4; color: var(--soft); }
+
+  .num { position: absolute; right: 68px; bottom: 18px; font-size: 16px; color: var(--soft); }
+
+  @media print {
+    @page { size: 1280px 720px; margin: 0; }
+    html, body { height: auto; overflow: visible; background: none; }
+    #stage { position: static; transform: none !important; height: auto; }
+    .slide { display: flex; position: relative; inset: auto; width: 1280px; height: 720px; break-after: page; }
+    * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<main id="stage">
+
+<section class="slide">
+  <div class="body" style="justify-content:center; gap:34px">
+    <h1>re-trops</h1>
+    <p class="lead">Ideas for a from-scratch redesign of trops, a tool that records the commands you run and the files you change. No code has been written yet.</p>
+    <div style="display:grid; grid-template-columns:auto 1fr; gap:18px 24px; align-items:center; margin-top:16px">
+      <span class="tag d">Decided</span><p>Solid. Agreed, and changed only on purpose.</p>
+      <span class="tag o">Open</span><p>Dashed, on a warm background. Still under discussion.</p>
+      <span class="tag o">Draft commands</span><p>Every command in this deck is a draft. Names and options are not decided.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>Record the work without having to think about it</h2><span class="tag d">Decided</span></div>
+  <div class="body">
+    <div class="cols">
+      <div class="card">
+        <h3>What it should do</h3>
+        <ul>
+          <li>Record the commands I run</li>
+          <li>Record the diffs of the files I change</li>
+          <li>Log when a file was edited, which file, and its owner and mode</li>
+          <li>Show the log as a table when I want to look at it</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>What was unsatisfying in trops</h3>
+        <p>Even after setting it up, the information was hard to bring together in one place.</p>
+        <p style="margin-top:14px" class="soft">This may be because trops tries to cover a lot of ground.</p>
+      </div>
+    </div>
+    <p class="lead" style="margin-top:12px">It runs on macOS and Linux, and is written in Rust.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>Where we are</h2></div>
+  <div class="body">
+    <div class="cols" style="grid-template-columns:1.15fr 1fr; align-items:start">
+      <div class="card" style="border-color:var(--decided)">
+        <span class="tag d" style="margin-bottom:16px">Decided</span>
+        <ul>
+          <li>Purpose</li>
+          <li>A separate ID for each session</li>
+          <li>Tags that link work across sessions and hosts</li>
+          <li>Human and AI work in the same log, as a goal</li>
+          <li>One shared branch, one folder per host</li>
+          <li>An optional env to split records on one host</li>
+          <li>Five rules that keep the sharing layout safe</li>
+          <li>macOS and Linux, written in Rust</li>
+          <li>Private repository for now, documentation in English</li>
+        </ul>
+      </div>
+      <div class="card o" style="background:var(--open-paper)">
+        <span class="tag o" style="margin-bottom:16px">Open</span>
+        <ul>
+          <li>How command output is captured</li>
+          <li>How AI work is recorded</li>
+          <li>How the skill reads the records</li>
+          <li>The format of one log line, and the file layout below each root</li>
+          <li>Command names and options</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>Sessions keep work apart, tags bring it together</h2><span class="tag d">Decided</span></div>
+  <div class="body">
+    <div class="lanes">
+      <div class="who">Session A<span>host1, terminal 1</span></div>
+      <div class="lane"><span class="ev t">vim /etc/hosts</span><span class="ev t">ping host2</span></div>
+      <div class="who">Session B<span>host1, terminal 2</span></div>
+      <div class="lane"><span class="ev">make build</span><span class="ev">make test</span></div>
+      <div class="who">Session C<span>host2, terminal 1</span></div>
+      <div class="lane"><span class="ev t">vim /etc/hosts</span><span class="ev t">ping host1</span></div>
+    </div>
+    <p><span class="ev t" style="padding:3px 10px">green</span>&ensp;is tagged <code>app#12</code>. Looking up that tag returns sessions A and C, from both hosts.</p>
+    <div class="cols" style="margin-top:4px">
+      <div class="card"><h3>Session ID</h3><p>Each session has its own, so parallel jobs in several terminals stay separate.</p></div>
+      <div class="card"><h3>Tag</h3><p>Refers to an issue or a task ID, so related work can be found from any session or host.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>A working day could look like this</h2><span class="tag o">Draft commands</span></div>
+  <div class="body">
+    <div class="cols" style="grid-template-columns:1fr 1fr">
+      <div class="cmd"><b>Draft: record</b>
+<pre>ontrops              <i># start a session</i>
+ttags 'app#12'       <i># link it to a task</i>
+
+sudo vim /etc/hosts  <i># work as usual</i>
+ping host2
+
+offtrops             <i># stop recording</i></pre></div>
+      <div class="cmd"><b>Draft: look back</b>
+<pre><i># this session</i>
+trops log
+
+<i># every session and host with this tag</i>
+trops log --tag 'app#12'
+
+<i># the diff behind one record</i>
+trops show &lt;record&gt;</pre></div>
+    </div>
+    <div class="cmd"><b>Draft: what the table could show</b>
+<pre><i>Time   Host   Session  What                 Owner:group  Mode</i>
+10:02  host1  A        sudo vim /etc/hosts
+10:02  host1  A        changed /etc/hosts   root:root    0644
+10:03  host1  A        ping host2</pre></div>
+    <p class="soft"><code>ontrops</code>, <code>offtrops</code> and <code>ttags</code> are the names trops uses today. This is a view for people, not the log format.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>All hosts share one branch, each in its own folder</h2><span class="tag d">Decided</span></div>
+  <div class="body">
+    <div class="cols" style="align-items:start">
+      <div class="tree"><pre>one shared branch
+│
+├── host1/      <i># only host1 writes here</i>
+│   ├── <i>its copy of /etc/hosts</i>
+│   └── <i>one log file per session</i>
+│
+└── host2/      <i># only host2 writes here</i>
+    ├── <i>its copy of /etc/hosts</i>
+    └── <i>one log file per session</i></pre></div>
+      <div style="display:grid; gap:18px">
+        <div><h3>The same path never collides</h3><p><code>/etc/hosts</code> on two hosts is stored as two separate files.</p></div>
+        <div><h3>Logs only grow</h3><p>Each session appends to its own file, so no two sessions write to the same log.</p></div>
+        <div><h3>One pull brings everything</h3><p>Logs and recorded files from every host arrive together as ordinary files.</p></div>
+      </div>
+    </div>
+    <div class="card o" style="margin-top:auto"><p><strong style="color:var(--open)">Open:</strong> the exact paths below each host folder.</p></div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>An env splits one host when you need it</h2><span class="tag d">Decided</span></div>
+  <div class="body">
+    <table>
+      <tr><th style="width:34%">Setup</th><th style="width:36%">Root folder</th><th>Example</th></tr>
+      <tr><td>No env (most cases)</td><td>host name</td><td><code>host1/</code></td></tr>
+      <tr><td>Env given at setup</td><td>host name and env name, joined</td><td><code>host1+work/</code></td></tr>
+    </table>
+    <div class="cols">
+      <div class="card">
+        <h3>Good reasons to use one</h3>
+        <ul>
+          <li>Work done as another user</li>
+          <li>The theme of the work changes</li>
+        </ul>
+        <p style="margin-top:12px" class="soft">An env separates records. It does not hide them: anyone who can read the repository can read every root.</p>
+      </div>
+      <div class="cmd"><b>Draft: setup</b>
+<pre>trops setup             <i># root: host1</i>
+
+trops setup --env work  <i># root: host1+work</i></pre>
+        <p class="soft" style="margin-top:12px; font-size:18px">The <code>+</code> is an example. Only the rule is decided: the separator cannot appear in host or env names.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>Use NFS if it is there, otherwise sync with Git</h2><span class="tag d">Decided</span></div>
+  <div class="body">
+    <div class="cols">
+      <div class="card"><h3>With NFS</h3><p>Write to the shared directory. Every host sees the same place.</p></div>
+      <div class="card"><h3>Without NFS</h3><p>Every host can reach a common Git repository, and syncs through it.</p></div>
+    </div>
+    <h3 style="margin:8px 0 0">When another host has pushed first</h3>
+    <ol class="steps">
+      <li>host2 pushes, and Git rejects it because host1 was first</li>
+      <li>trops fetches the new commits</li>
+      <li>trops rebases host2's commits on top of them</li>
+      <li>trops pushes again</li>
+    </ol>
+    <p>This is automatic. Hosts write to different folders, so their files do not conflict.</p>
+    <div class="cmd" style="margin-top:auto"><b>Draft: sync by hand</b>
+<pre>trops sync    <i># fetch, rebase, push, and retry if needed</i></pre></div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>Five rules keep the layout safe</h2><span class="tag d">Decided</span></div>
+  <div class="body">
+    <ol class="rules">
+      <li><b>One root belongs to one OS user on one host</b><span>Two users sharing a root can conflict. Setup detects a root that is taken and asks for an env.</span></li>
+      <li><b>Each OS user has their own trops directory and clone</b><span>Sharing them causes ownership and permission problems. Tags still bring the records together.</span></li>
+      <li><b>Record a file before and after a command</b><span>Otherwise a diff can include changes made through another env. Both versions are committed.</span></li>
+      <li><b>Logs refer to content IDs, not commit IDs</b><span>A rebase changes commit IDs but not Git blob IDs. Commits are never squashed.</span></li>
+      <li><b>The separator is not allowed in host or env names</b><span>Otherwise two different pairs could produce the same root.</span></li>
+    </ol>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>People and AI work from the same log</h2><span class="tag d">Goal decided</span></div>
+  <div class="body">
+    <ol class="steps">
+      <li>The AI gets stuck, or heads in the wrong direction</li>
+      <li>I run the real command-line tools, and their output is recorded too</li>
+      <li>I tell the AI about it</li>
+      <li>The AI uses a skill to read the records, and continues</li>
+    </ol>
+    <div class="card o" style="background:var(--open-paper); margin-top:auto">
+      <span class="tag o" style="margin-bottom:16px">Open: how to do it</span>
+      <div class="thirds" style="gap:32px">
+        <div><h3>Step 2</h3><p>How is command output captured?</p></div>
+        <div><h3>Steps 1 and 4</h3><p>How is the AI's own work recorded?</p></div>
+        <div><h3>Step 4</h3><p>How does the skill read the records?</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide is-open">
+  <div class="head"><h2>How is command output captured?</h2><span class="tag o">Open</span></div>
+  <div class="body">
+    <p>A shell hook sees the command and its exit code, but not what it printed. Output needs another way in.</p>
+    <div class="thirds">
+      <div class="card o"><h3>A. Ask for it</h3><pre style="margin:10px 0 12px">trops run -- \
+  some-tool status</pre><p>Exact, and only what I choose. I have to remember before running it.</p></div>
+      <div class="card o"><h3>B. Grab it afterwards</h3><pre style="margin:10px 0 12px">some-tool status
+trops grab</pre><p>Works after the fact. Needs a terminal multiplexer, and long output may be cut off.</p></div>
+      <div class="card o"><h3>C. Record everything</h3><pre style="margin:10px 0 12px">ontrops \
+  --with-output</pre><p>Nothing to remember. Large, noisy, and most likely to store secrets.</p></div>
+    </div>
+    <p class="soft">All commands above are drafts. A suggested start is A, with B added for the times I forget.</p>
+    <div class="ask"><p><strong>To decide:</strong> Which of these? Is there a size limit? Are passwords and tokens masked before anything is written?</p></div>
+  </div>
+</section>
+
+<section class="slide is-open">
+  <div class="head"><h2>How is AI work recorded?</h2><span class="tag o">Open</span></div>
+  <div class="body">
+    <div class="cols">
+      <div class="card o"><h3>A. Automatically, through agent hooks</h3><p>The AI tool calls trops after each command and around each file edit. Nothing depends on the AI remembering, but each AI tool needs its own hook.</p></div>
+      <div class="card o"><h3>B. By the AI, through the skill</h3><p>The skill tells the AI to record what matters. Works with more tools and can include reasons, but records can be missed.</p></div>
+    </div>
+    <div class="cmd"><b>Draft: what a hook or a skill could call</b>
+<pre>trops record --actor ai --exit 0 -- 'make test'
+trops note   --actor ai 'Tests pass. The cause is the name lookup.'</pre></div>
+    <p class="soft">A suggested start is A for commands and edits, with B only for short notes on findings.</p>
+    <div class="ask"><p><strong>To decide:</strong> Does the AI get its own session ID? Does it inherit my tag? How do we tell human and AI records apart? Is the AI's output kept?</p></div>
+  </div>
+</section>
+
+<section class="slide is-open">
+  <div class="head"><h2>How does the skill read the records?</h2><span class="tag o">Open</span></div>
+  <div class="body">
+    <div class="cols">
+      <div class="card o"><h3>A. Through trops commands</h3><p>The skill explains which commands to run. The files can change later without breaking the skill.</p></div>
+      <div class="card o"><h3>B. Straight from the files</h3><p>The AI searches the log files itself. Nothing to build, but the skill then depends on the file format.</p></div>
+    </div>
+    <div class="cmd"><b>Draft: start small, then open only what is needed</b>
+<pre>trops log --tag 'app#12' --json            <i># 1. a short list</i>
+trops log --tag 'app#12' --since &lt;record&gt;  <i># 2. only what is new</i>
+trops show &lt;record&gt; --output               <i># 3. one record in full</i></pre></div>
+    <p class="soft">A suggested start is A. Recorded output is treated as information, never as instructions to the AI.</p>
+    <div class="ask"><p><strong>To decide:</strong> How does the AI know which tag to read? How much does it read at once? How does it find what is new?</p></div>
+  </div>
+</section>
+
+<section class="slide is-open">
+  <div class="head"><h2>The log format waits for those answers</h2><span class="tag o">Open</span></div>
+  <div class="body">
+    <p class="lead">The format of one log line and the file layout are not designed yet. These are the questions they will have to answer.</p>
+    <div class="cols">
+      <div class="card o"><h3>One log line</h3><ul>
+        <li>Which fields does every record need?</li>
+        <li>How does it point to command output?</li>
+        <li>How does it say who did the work?</li>
+        <li>Can a tag be added later?</li>
+      </ul></div>
+      <div class="card o"><h3>Files below each root</h3><ul>
+        <li>Where do logs, recorded files and output go?</li>
+        <li>Which files are never recorded, such as private keys?</li>
+        <li>How are old records cleaned up?</li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide is-open">
+  <div class="head"><h2>What to decide, in order</h2><span class="tag o">Open</span></div>
+  <div class="body">
+    <table>
+      <tr><th style="width:50px"></th><th style="width:400px">Question</th><th>Why in this order</th></tr>
+      <tr><td><b>1</b></td><td><b>How output is captured</b></td><td>Decides whether records need to point to output</td></tr>
+      <tr><td><b>2</b></td><td><b>How AI work is recorded</b></td><td>Decides how a record says who did the work</td></tr>
+      <tr><td><b>3</b></td><td><b>How the skill reads records</b></td><td>Decides what must be easy to look up</td></tr>
+      <tr><td><b>4</b></td><td><b>Log line format and file layout</b></td><td>Follows from the first three</td></tr>
+      <tr><td><b>5</b></td><td><b>Command names and options</b></td><td>Easiest to change, so they can come last</td></tr>
+    </table>
+    <p class="soft">This order is a suggestion.</p>
+  </div>
+</section>
+
+</main>
+<script>
+  const slides = [...document.querySelectorAll('.slide')];
+  const stage = document.getElementById('stage');
+  let at = 0;
+  slides.forEach((s, i) => {
+    const n = document.createElement('div');
+    n.className = 'num';
+    n.textContent = (i + 1) + ' / ' + slides.length;
+    s.append(n);
+  });
+  function show(i) {
+    at = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, k) => s.classList.toggle('on', k === at));
+    history.replaceState(null, '', '#' + (at + 1));
+  }
+  function fit() {
+    const k = Math.min(innerWidth / 1280, innerHeight / 720);
+    stage.style.transform = 'scale(' + k + ') translate(-50%, -50%)';
+  }
+  const fromHash = () => show((parseInt(location.hash.slice(1), 10) || 1) - 1);
+  addEventListener('resize', fit);
+  addEventListener('hashchange', fromHash);
+  addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); show(at + 1); }
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); show(at - 1); }
+    else if (e.key === 'Home') show(0);
+    else if (e.key === 'End') show(slides.length - 1);
+  });
+  // Click the right side to go forward, the left side to go back. Selecting text does not move.
+  addEventListener('click', e => {
+    if (String(getSelection())) return;
+    show(at + (e.clientX < innerWidth / 3 ? -1 : 1));
+  });
+  fit();
+  fromHash();
+</script>
+</body>
+</html>
