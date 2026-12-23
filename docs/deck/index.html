@@ -138,7 +138,10 @@
           <li>Purpose</li>
           <li>A separate ID for each session</li>
           <li>Tags that link work across sessions and hosts</li>
-          <li>Human and AI work in the same log, as a goal</li>
+          <li>Human and AI work in the same log</li>
+          <li>Output captured on request, or grabbed afterwards</li>
+          <li>AI work recorded by hooks, read back through a skill</li>
+          <li>Secrets masked in commands, secret files left out</li>
           <li>One shared branch, one folder per host</li>
           <li>An optional env to split records on one host</li>
           <li>Five rules that keep the sharing layout safe</li>
@@ -149,9 +152,6 @@
       <div class="card o" style="background:var(--open-paper)">
         <span class="tag o" style="margin-bottom:16px">Open</span>
         <ul>
-          <li>How command output is captured</li>
-          <li>How AI work is recorded</li>
-          <li>How the skill reads the records</li>
           <li>The format of one log line, and the file layout below each root</li>
           <li>Command names and options</li>
         </ul>
@@ -294,7 +294,7 @@ trops setup --env work  <i># root: host1+work</i></pre>
 </section>
 
 <section class="slide">
-  <div class="head"><h2>People and AI work from the same log</h2><span class="tag d">Goal decided</span></div>
+  <div class="head"><h2>People and AI work from the same log</h2><span class="tag d">Decided</span></div>
   <div class="body">
     <ol class="steps">
       <li>The AI gets stuck, or heads in the wrong direction</li>
@@ -302,79 +302,101 @@ trops setup --env work  <i># root: host1+work</i></pre>
       <li>I tell the AI about it</li>
       <li>The AI uses a skill to read the records, and continues</li>
     </ol>
-    <div class="card o" style="background:var(--open-paper); margin-top:auto">
-      <span class="tag o" style="margin-bottom:16px">Open: how to do it</span>
-      <div class="thirds" style="gap:32px">
-        <div><h3>Step 2</h3><p>How is command output captured?</p></div>
-        <div><h3>Steps 1 and 4</h3><p>How is the AI's own work recorded?</p></div>
-        <div><h3>Step 4</h3><p>How does the skill read the records?</p></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="slide is-open">
-  <div class="head"><h2>How is command output captured?</h2><span class="tag o">Open</span></div>
-  <div class="body">
-    <p>A shell hook sees the command and its exit code, but not what it printed. Output needs another way in.</p>
+    <h3 style="margin:28px 0 0">How each part works</h3>
     <div class="thirds">
-      <div class="card o"><h3>A. Ask for it</h3><pre style="margin:10px 0 12px">trops run -- \
-  some-tool status</pre><p>Exact, and only what I choose. I have to remember before running it.</p></div>
-      <div class="card o"><h3>B. Grab it afterwards</h3><pre style="margin:10px 0 12px">some-tool status
-trops grab</pre><p>Works after the fact. Needs a terminal multiplexer, and long output may be cut off.</p></div>
-      <div class="card o"><h3>C. Record everything</h3><pre style="margin:10px 0 12px">ontrops \
-  --with-output</pre><p>Nothing to remember. Large, noisy, and most likely to store secrets.</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>Command output</h3><p>Captured on request, or grabbed afterwards.</p><p class="soft" style="margin-top:8px">Slide 11</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>The AI's own work</h3><p>Recorded by hooks, with short notes by the AI.</p><p class="soft" style="margin-top:8px">Slide 12</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>Reading it back</h3><p>The skill uses trops commands and starts from a short list.</p><p class="soft" style="margin-top:8px">Slide 13</p></div>
     </div>
-    <p class="soft">All commands above are drafts. A suggested start is A, with B added for the times I forget.</p>
-    <div class="ask"><p><strong>To decide:</strong> Which of these? Is there a size limit? Are passwords and tokens masked before anything is written?</p></div>
   </div>
 </section>
 
-<section class="slide is-open">
-  <div class="head"><h2>How is AI work recorded?</h2><span class="tag o">Open</span></div>
+<section class="slide">
+  <div class="head"><h2>Output is captured on request, or grabbed afterwards</h2><span class="tag d">Decided</span></div>
   <div class="body">
     <div class="cols">
-      <div class="card o"><h3>A. Automatically, through agent hooks</h3><p>The AI tool calls trops after each command and around each file edit. Nothing depends on the AI remembering, but each AI tool needs its own hook.</p></div>
-      <div class="card o"><h3>B. By the AI, through the skill</h3><p>The skill tells the AI to record what matters. Works with more tools and can include reasons, but records can be missed.</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>The usual way: ask for it</h3><p>I say so when I run the command. The record is exact, and holds only what I choose.</p>
+        <div class="cmd" style="margin-top:14px"><b>Draft</b><pre>trops run -- some-tool status</pre></div></div>
+      <div class="card" style="border-color:var(--decided)"><h3>When I forgot: grab it afterwards</h3><p>Takes the output of a command that has already run. Long output may be cut off.</p>
+        <div class="cmd" style="margin-top:14px"><b>Draft</b><pre>some-tool status
+trops grab</pre></div></div>
     </div>
-    <div class="cmd"><b>Draft: what a hook or a skill could call</b>
-<pre>trops record --actor ai --exit 0 -- 'make test'
-trops note   --actor ai 'Tests pass. The cause is the name lookup.'</pre></div>
-    <p class="soft">A suggested start is A for commands and edits, with B only for short notes on findings.</p>
-    <div class="ask"><p><strong>To decide:</strong> Does the AI get its own session ID? Does it inherit my tag? How do we tell human and AI records apart? Is the AI's output kept?</p></div>
+    <p><strong>Rejected: record everything.</strong> There is too much of it, and passwords and other secrets could be left in the records.</p>
+    <div class="thirds" style="gap:32px; border-top:2px solid var(--decided); padding-top:16px; margin-top:auto">
+      <div><h3>Up to 1 MB each</h3><p>Longer output keeps its beginning and end.</p></div>
+      <div><h3>Secrets masked first</h3><p>By default, before anything is written. It cannot catch everything.</p></div>
+      <div><h3>A grab takes one command</h3><p>Only the last one, shown for confirmation before saving. tmux only at first.</p></div>
+    </div>
   </div>
 </section>
 
-<section class="slide is-open">
-  <div class="head"><h2>How does the skill read the records?</h2><span class="tag o">Open</span></div>
+<section class="slide">
+  <div class="head"><h2>Hooks record what the AI does, the AI writes short notes</h2><span class="tag d">Decided</span></div>
   <div class="body">
     <div class="cols">
-      <div class="card o"><h3>A. Through trops commands</h3><p>The skill explains which commands to run. The files can change later without breaking the skill.</p></div>
-      <div class="card o"><h3>B. Straight from the files</h3><p>The AI searches the log files itself. Nothing to build, but the skill then depends on the file format.</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>Commands and file changes: by hooks</h3><p>The AI tool calls trops automatically. Nothing depends on the AI remembering, but each AI tool needs its own hook.</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>Findings: by the AI, through the skill</h3><p>The AI writes a short note when it learns something. Only notes are recorded this way.</p></div>
     </div>
-    <div class="cmd"><b>Draft: start small, then open only what is needed</b>
-<pre>trops log --tag 'app#12' --json            <i># 1. a short list</i>
-trops log --tag 'app#12' --since &lt;record&gt;  <i># 2. only what is new</i>
-trops show &lt;record&gt; --output               <i># 3. one record in full</i></pre></div>
-    <p class="soft">A suggested start is A. Recorded output is treated as information, never as instructions to the AI.</p>
-    <div class="ask"><p><strong>To decide:</strong> How does the AI know which tag to read? How much does it read at once? How does it find what is new?</p></div>
+    <div class="cmd"><b>Draft: what the hook and the skill could call</b>
+<pre>trops record --actor ai --exit 0 -- 'make test'             <i># hook</i>
+trops note   --actor ai 'The cause is the name lookup.'     <i># skill</i></pre></div>
+    <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:24px; border-top:2px solid var(--decided); padding-top:14px; margin-top:auto">
+      <div><h3>Own session ID</h3><p>Linked to the human session that started it.</p></div>
+      <div><h3>Inherits my tag</h3><p>The one set when the AI starts.</p></div>
+      <div><h3>Actor on every record</h3><p>A human or an AI, and which AI tool.</p></div>
+      <div><h3>Output only if needed</h3><p>The command and exit code are always kept.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>The skill reads through trops commands</h2><span class="tag d">Decided</span></div>
+  <div class="body">
+    <p>The AI does not read the log files directly, so their format can change later without breaking the skill.</p>
+    <div class="thirds">
+      <div class="card" style="border-color:var(--decided)"><h3>Which tag</h3><p>The inherited tag is the default. For another tag, a human tells the AI.</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>How much</h3><p>A short list first. Then only the records it needs, in full.</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>What is new</h3><p>trops remembers the last record each AI session read, and returns what came after.</p></div>
+    </div>
+    <div class="cmd"><b>Draft: what the skill could run</b>
+<pre>trops log --json              <i># a short list for the inherited tag</i>
+trops show &lt;record&gt; --output  <i># one record in full</i>
+trops log --new --json        <i># only what is new since the last read</i></pre></div>
+    <p>Recorded output is information for the AI, never instructions to it.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>Secrets are kept out before anything is written</h2><span class="tag d">Decided</span></div>
+  <div class="body">
+    <p>Records spread to every host and are hard to remove from Git history, so this happens first.</p>
+    <div class="cols">
+      <div class="card" style="border-color:var(--decided)"><h3>Command lines are masked</h3><p>By the same rules as captured output. Every command is recorded automatically, so this matters most here.</p></div>
+      <div class="card" style="border-color:var(--decided)"><h3>Secret files are left out</h3><p>Private keys, <code>/etc/shadow</code> and similar files are skipped by default. Content that is recorded is never altered, so diffs stay correct.</p></div>
+    </div>
+    <div class="cmd"><b>Draft: what a masked command could look like</b>
+<pre>some-tool --password hunter2     <i># what I type</i>
+some-tool --password [masked]    <i># what is recorded</i></pre></div>
+    <p><strong>Neither rule is complete.</strong> Masking can miss a secret, and a secret inside an ordinary configuration file is still recorded.</p>
+    <div class="ask"><p><strong>Still open:</strong> the full list of files to leave out.</p></div>
   </div>
 </section>
 
 <section class="slide is-open">
-  <div class="head"><h2>The log format waits for those answers</h2><span class="tag o">Open</span></div>
+  <div class="head"><h2>The log format is still to be designed</h2><span class="tag o">Open</span></div>
   <div class="body">
     <p class="lead">The format of one log line and the file layout are not designed yet. These are the questions they will have to answer.</p>
     <div class="cols">
       <div class="card o"><h3>One log line</h3><ul>
         <li>Which fields does every record need?</li>
         <li>How does it point to command output?</li>
-        <li>How does it say who did the work?</li>
+        <li>How is the actor written?</li>
         <li>Can a tag be added later?</li>
+        <li>How are records that arrive late from another host still seen as new?</li>
       </ul></div>
       <div class="card o"><h3>Files below each root</h3><ul>
         <li>Where do logs, recorded files and output go?</li>
-        <li>Which files are never recorded, such as private keys?</li>
+        <li>Which files are on the list to leave out?</li>
         <li>How are old records cleaned up?</li>
       </ul></div>
     </div>
@@ -386,11 +408,8 @@ trops show &lt;record&gt; --output               <i># 3. one record in full</i><
   <div class="body">
     <table>
       <tr><th style="width:50px"></th><th style="width:400px">Question</th><th>Why in this order</th></tr>
-      <tr><td><b>1</b></td><td><b>How output is captured</b></td><td>Decides whether records need to point to output</td></tr>
-      <tr><td><b>2</b></td><td><b>How AI work is recorded</b></td><td>Decides how a record says who did the work</td></tr>
-      <tr><td><b>3</b></td><td><b>How the skill reads records</b></td><td>Decides what must be easy to look up</td></tr>
-      <tr><td><b>4</b></td><td><b>Log line format and file layout</b></td><td>Follows from the first three</td></tr>
-      <tr><td><b>5</b></td><td><b>Command names and options</b></td><td>Easiest to change, so they can come last</td></tr>
+      <tr><td><b>1</b></td><td><b>Log line format and file layout</b></td><td>Everything decided so far depends on it</td></tr>
+      <tr><td><b>2</b></td><td><b>Command names and options</b></td><td>Easiest to change, so they can come last</td></tr>
     </table>
     <p class="soft">This order is a suggestion.</p>
   </div>
