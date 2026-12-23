@@ -1,0 +1,50 @@
+# Commands (Decided)
+
+The program is called `trops` and replaces the current trops. The two cannot both be active in one shell.
+
+## Names
+
+Every command is a subcommand of `trops`, such as `trops on`, `trops off` and `trops tag`. `ontrops` and `offtrops` stay as short aliases, because they are typed every day. `ttags` is dropped.
+
+The reason is that an English speaker should be able to guess what a command does. In `ttags`, it is not clear what the first `t` stands for.
+
+For the same reason, these draft names were replaced:
+
+| Draft | Name | Why the draft was unclear |
+|---|---|---|
+| `trops run`, `trops grab` | `trops capture -- <command>`, `trops capture --last` | Neither says that output is kept |
+| `trops init zsh` | `trops shell-init zsh` | Sounds the same as `trops setup` |
+| `trops record` | `trops record-command` | Sounds like starting to record, which is `trops on` |
+| `--env` | `--workspace` | Suggests environment variables, or test and production |
+| `--actor` | `--by human`, `--by ai` | A technical word; the log field is still called `actor` |
+| `--new` | `--unread` | Does not say since when |
+
+## The full set
+
+| Command | What it does |
+|---|---|
+| `trops on [workspace]` | Start recording in this shell (alias: `ontrops`) |
+| `trops off` | Stop recording (alias: `offtrops`) |
+| `trops tag '<tag>'` | Tag the work from now on; `--clear` removes tags, `--id <id>` tags an earlier record or session |
+| `trops log` | Show this session as a table |
+| `trops show <record>` | Show the details and the diff of one record; `--output` adds the captured output |
+| `trops diff <file>` | Compare a file as it is now with the last recorded copy |
+| `trops capture -- <command>` | Run a command and keep its output |
+| `trops capture --last` | Keep the output of the last command |
+| `trops note '<text>'` | Add a note; `--by ai` when an AI writes it |
+| `trops add <file>` | Record a file now |
+| `trops setup` | Set up this host; `--workspace <name>` and `--remote <url>` are optional |
+| `trops shell-init zsh` | Print the shell setup, for zsh or bash |
+| `trops sync` | Exchange records with the other hosts |
+| `trops status` | Show the workspace, session, tags and sync state |
+| `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
+
+Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
+
+## What `trops log` shows
+
+By default it is a tidy table that leaves out small commands such as `ls`. `--all` shows everything.
+
+## Not in the first version
+
+The web view (`trops view --web` in the current trops) comes later.

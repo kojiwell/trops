@@ -1,0 +1,11 @@
+[book]
+title = "trops"
+description = "Record the commands you run and the files you change"
+language = "en"
+src = "src"
+
+[build]
+# Generated files, ignored by Git.
+build-dir = "build"
+# Fail when SUMMARY.md lists a page that does not exist.
+create-missing = false
