@@ -24,7 +24,9 @@ This document records the current ideas. No code has been written yet. Each sect
 | Session ID, tag, actor and output for AI work | Decided |
 | How the skill reads the records: through trops commands | Decided |
 | Secrets in command lines and recorded files | Decided |
-| Format of one log line, and the file layout below each root | Open |
+| Format of one log line, and the file layout below each root | Decided |
+| How trops remembers what an AI session has read | Decided |
+| List of files left out by default | Decided |
 | Command names and options | Open |
 | Runs on both macOS and Linux | Decided |
 | Repository is private for now | Decided |
@@ -114,7 +116,7 @@ Command names and syntax are not decided. Drafts: `trops log --json`, `trops log
 Records spread to every host and are hard to remove from Git history, so secrets are dealt with before anything is written.
 
 - **Command lines:** masked by the same rules as captured output. This matters most here, because every command is recorded automatically.
-- **Files:** recorded content is never altered, because masking would make the diffs wrong. Instead, files such as private keys and `/etc/shadow` are left out by default. The full list is not decided yet.
+- **Files:** recorded content is never altered, because masking would make the diffs wrong. Instead, files such as private keys and `/etc/shadow` are left out by default. The full list is given below.
 
 Neither rule is complete. Masking can miss a secret, and a secret inside an ordinary configuration file is still recorded.
 
@@ -137,7 +139,7 @@ An **env** is optional:
 | No env (most cases) | host name | under `host1/` |
 | Env given at setup | host name and env name joined | under `host1+work/` |
 
-The `+` separator is only an example. The exact paths below the root are not decided yet.
+The separator is `+`. The paths below the root are given in the file layout below.
 
 Use an env to split records on one host, for example:
 
@@ -161,6 +163,123 @@ These come from checking the layout against several envs and several users on on
 3. **Record a file both before and after a command.** When two envs record the same real file, comparing with the env's own last copy would also show changes made through the other env. The "before" version must be committed too, or other hosts cannot show the diff.
 4. **Log entries refer to file content IDs (Git blob IDs), not commit IDs.** Rebasing changes commit IDs but not content IDs. Commits must not be squashed, because intermediate versions could be lost.
 5. **The separator must not be allowed in host names or env names.** Otherwise two different pairs could produce the same root.
+
+## Log format and file layout (Decided)
+
+### One log line
+
+Each session has one log file. Each line is one record, written as a JSON object (JSON Lines). Lines are only added, never changed.
+
+To look at a log by hand, use `jq`. For example, to list the commands in one log:
+
+```sh
+jq -r 'select(.kind == "command") | [.time, .command] | @tsv' k7m2q9x4.jsonl
+```
+
+Every record has these fields:
+
+| Field | Meaning |
+|---|---|
+| `v` | format version |
+| `id` | session ID and a number that goes up by one, such as `k7m2q9x4-2` |
+| `time` | UTC; shown in local time |
+| `kind` | `session`, `command`, `file`, `output`, `note` or `tag` |
+| `actor` | who did it: a human, or an AI and which tool |
+| `tags` | the tags set at that moment |
+
+Each kind adds its own fields. `of` points to another record, or to a whole session.
+
+| Kind | Adds |
+|---|---|
+| `session` | host, env, user, and the parent session if there is one; always the first line |
+| `command` | directory, command line, exit code, duration |
+| `file` | path, change, and the content ID, owner, group and mode before and after |
+| `output` | content ID, size, bytes left out, number of masked values |
+| `note` | text |
+| `tag` | tags added to an earlier record or session |
+
+Example: a human session. Content IDs are shortened here; real records hold the full Git blob ID.
+
+```json
+{"v":1,"id":"k7m2q9x4-1","time":"2026-12-24T01:00:00Z","kind":"session","actor":{"type":"human"},"tags":[],"host":"host1","env":null,"user":"user1","parent":null}
+{"v":1,"id":"k7m2q9x4-2","time":"2026-12-24T01:02:03Z","kind":"command","actor":{"type":"human"},"tags":["app#12"],"cwd":"/home/user1","command":"sudo vim /etc/hosts","exit":0,"ms":41200}
+{"v":1,"id":"k7m2q9x4-3","time":"2026-12-24T01:02:44Z","kind":"file","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4-2","path":"/etc/hosts","change":"modified","before":{"blob":"3f1a9c2e","owner":"root","group":"root","mode":"0644"},"after":{"blob":"b70d51e8","owner":"root","group":"root","mode":"0644"}}
+{"v":1,"id":"k7m2q9x4-4","time":"2026-12-24T01:03:10Z","kind":"command","actor":{"type":"human"},"tags":["app#12"],"cwd":"/home/user1","command":"some-tool --password [masked] status","exit":0,"ms":820}
+{"v":1,"id":"k7m2q9x4-5","time":"2026-12-24T01:03:11Z","kind":"output","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4-4","blob":"91c4e07a","bytes":5120,"omitted":0,"masked":1}
+{"v":1,"id":"k7m2q9x4-6","time":"2026-12-24T01:05:00Z","kind":"tag","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4","add":["app#12"]}
+```
+
+The last line tags the whole session afterwards. Earlier lines stay as they are; trops applies the tag when it reads them.
+
+Example: an AI session started from it.
+
+```json
+{"v":1,"id":"p3w8d5nh-1","time":"2026-12-24T01:06:00Z","kind":"session","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"host":"host1","env":null,"user":"user1","parent":"k7m2q9x4"}
+{"v":1,"id":"p3w8d5nh-2","time":"2026-12-24T01:06:30Z","kind":"command","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"cwd":"/home/user1/app","command":"make test","exit":0,"ms":9300}
+{"v":1,"id":"p3w8d5nh-3","time":"2026-12-24T01:07:00Z","kind":"note","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"text":"Tests pass. The cause was the name lookup."}
+```
+
+### Directories
+
+The shared branch, which every host receives:
+
+```text
+host1/
+├── root.json                      # host, OS user and env that own this root
+├── files/etc/hosts                # latest recorded copy; older ones are in Git history
+├── logs/2026-12/k7m2q9x4.jsonl    # one file per session
+└── output/2026-12/k7m2q9x4-5.txt  # one file per captured output
+host1+work/
+└── ...                            # same layout, for the env "work"
+host2/
+└── ...
+```
+
+The trops directory of one user on one host:
+
+```text
+$TROPS_DIR/
+├── config.toml   # settings
+├── live/         # logs being written
+├── repo/         # clone of the shared branch
+├── state/read/   # how far each AI session has read
+└── index.db      # search index; can be rebuilt at any time
+```
+
+- Logs are written in `live/` and copied into `repo/` at sync, because Git refuses to rebase while a log in the clone is being changed.
+- With NFS, `live/` and `repo/` are on NFS, so other hosts see new records at once. `state/` and `index.db` stay on the local disk.
+- Logs and output are grouped by month, by the start of the session. Nothing is deleted automatically at first.
+
+### Remembering what an AI session has read
+
+Remembering only a time would miss records: work from another host can arrive after a sync with an older time. Instead, trops keeps the last record number read **for each tag and each log**.
+
+`state/read/p3w8d5nh.json`:
+
+```json
+{"app#12": {"k7m2q9x4": 6, "r9t4c2vb": 14}}
+```
+
+- In a known log, records with a higher number are new.
+- In a log that is not listed, every record with the tag is new. This covers logs that arrive late.
+- When a tag is added afterwards, the records it points to also count as new.
+- If a list is cut short, trops says so, and the unread rest is returned next time.
+- This file is local and is not synced, because an AI session runs on one host.
+
+### Files left out by default
+
+| Group | Files |
+|---|---|
+| System passwords | `/etc/shadow`, `/etc/gshadow`, their backups ending in `-`, `/etc/master.passwd`, `/etc/security/opasswd` |
+| SSH | `/etc/ssh/ssh_host_*_key`, and everything in `~/.ssh/` except `config`, `known_hosts`, `authorized_keys` and `*.pub` |
+| Keys and key stores | `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `*.keytab`, `/etc/ssl/private/`, `/etc/pki/tls/private/`, `~/.gnupg/` |
+| Saved logins | `~/.netrc`, `~/.pgpass`, `~/.my.cnf`, `~/.git-credentials`, `.env`, `.env.*`, and the login files of cloud and container tools |
+| History and trops itself | shell history files, `$TROPS_DIR` |
+| By content | any file that contains a private key header, whatever its name |
+
+- Symbolic links are followed first, so a link cannot get around the list.
+- Settings can add files to the list, or allow one that is on it. For example, `*.pem` also covers public certificates.
+- When a listed file changes, trops records the path, owner and mode, but no content and no content ID. The record says `"skipped":"secret"`.
 
 ## Assumptions
 

@@ -50,6 +50,8 @@
   .card { background: var(--card); border: 2px solid var(--line); border-radius: 6px; padding: 20px 22px; }
   .card.o { border: 2px dashed var(--open); }
   .cmd { border: 2px dashed var(--open); border-radius: 6px; background: #fff; padding: 14px 20px 16px; }
+  .cmd.d { border: 2px solid var(--decided); }
+  .cmd.d > b { color: var(--decided); }
   .cmd > b { display: block; color: var(--open); font-size: 17px; margin-bottom: 8px; }
   pre { font-family: var(--mono); font-size: 18px; line-height: 1.5; white-space: pre; }
   pre i { font-style: normal; color: var(--soft); }
@@ -135,13 +137,13 @@
       <div class="card" style="border-color:var(--decided)">
         <span class="tag d" style="margin-bottom:16px">Decided</span>
         <ul>
-          <li>Purpose</li>
-          <li>A separate ID for each session</li>
+          <li>Purpose, and a separate ID for each session</li>
           <li>Tags that link work across sessions and hosts</li>
           <li>Human and AI work in the same log</li>
           <li>Output captured on request, or grabbed afterwards</li>
           <li>AI work recorded by hooks, read back through a skill</li>
           <li>Secrets masked in commands, secret files left out</li>
+          <li>Log format, file layout and reading position</li>
           <li>One shared branch, one folder per host</li>
           <li>An optional env to split records on one host</li>
           <li>Five rules that keep the sharing layout safe</li>
@@ -152,7 +154,6 @@
       <div class="card o" style="background:var(--open-paper)">
         <span class="tag o" style="margin-bottom:16px">Open</span>
         <ul>
-          <li>The format of one log line, and the file layout below each root</li>
           <li>Command names and options</li>
         </ul>
       </div>
@@ -229,7 +230,7 @@ trops show &lt;record&gt;</pre></div>
         <div><h3>One pull brings everything</h3><p>Logs and recorded files from every host arrive together as ordinary files.</p></div>
       </div>
     </div>
-    <div class="card o" style="margin-top:auto"><p><strong style="color:var(--open)">Open:</strong> the exact paths below each host folder.</p></div>
+    <p class="soft">The full layout is on slide 16.</p>
   </div>
 </section>
 
@@ -254,7 +255,7 @@ trops show &lt;record&gt;</pre></div>
 <pre>trops setup             <i># root: host1</i>
 
 trops setup --env work  <i># root: host1+work</i></pre>
-        <p class="soft" style="margin-top:12px; font-size:18px">The <code>+</code> is an example. Only the rule is decided: the separator cannot appear in host or env names.</p>
+        <p class="soft" style="margin-top:12px; font-size:18px">The <code>+</code> separator is decided. It cannot appear in host or env names. The commands are drafts.</p>
       </div>
     </div>
   </div>
@@ -378,40 +379,108 @@ trops log --new --json        <i># only what is new since the last read</i></pre
 <pre>some-tool --password hunter2     <i># what I type</i>
 some-tool --password [masked]    <i># what is recorded</i></pre></div>
     <p><strong>Neither rule is complete.</strong> Masking can miss a secret, and a secret inside an ordinary configuration file is still recorded.</p>
-    <div class="ask"><p><strong>Still open:</strong> the full list of files to leave out.</p></div>
+    <p class="soft">The full list of files is on slide 18.</p>
   </div>
 </section>
 
-<section class="slide is-open">
-  <div class="head"><h2>The log format is still to be designed</h2><span class="tag o">Open</span></div>
+<section class="slide">
+  <div class="head"><h2>One session is one file, one record is one line</h2><span class="tag d">Decided</span></div>
+  <div class="body" style="gap:16px">
+    <div class="cmd d"><b>A command, the file it changed, and a note by an AI (wrapped here to fit)</b>
+<pre style="font-size:17px; line-height:1.42">{"v":1, "id":"k7m2q9x4-2", "time":"2026-12-24T01:02:03Z", "kind":"command",
+ "actor":{"type":"human"}, "tags":["app#12"],
+ "cwd":"/home/user1", "command":"sudo vim /etc/hosts", "exit":0, "ms":41200}
+
+{"v":1, "id":"k7m2q9x4-3", "time":"2026-12-24T01:02:44Z", "kind":"file",
+ "actor":{"type":"human"}, "tags":["app#12"], "of":"k7m2q9x4-2", "path":"/etc/hosts", "change":"modified",
+ "before":{"blob":"3f1a9c2e", "owner":"root", "group":"root", "mode":"0644"},
+ "after": {"blob":"b70d51e8", "owner":"root", "group":"root", "mode":"0644"}}
+
+{"v":1, "id":"p3w8d5nh-3", "time":"2026-12-24T01:07:00Z", "kind":"note",
+ "actor":{"type":"ai", "tool":"some-agent"}, "tags":["app#12"], "text":"The cause was the name lookup."}</pre></div>
+    <div class="thirds" style="gap:28px">
+      <div><h3>On every record</h3><p>Version, ID, time, kind, actor and tags. The ID is the session ID plus a number.</p></div>
+      <div><h3>Six kinds</h3><p><code>session</code>, <code>command</code>, <code>file</code>, <code>output</code>, <code>note</code> and <code>tag</code>. <code>of</code> links one to another.</p></div>
+      <div><h3>Tags can come later</h3><p>A <code>tag</code> record adds one to an earlier record or session. Old lines never change.</p></div>
+    </div>
+    <p class="soft">To read a log by hand, use <code>jq</code>.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>Shared records and local state stay apart</h2><span class="tag d">Decided</span></div>
   <div class="body">
-    <p class="lead">The format of one log line and the file layout are not designed yet. These are the questions they will have to answer.</p>
-    <div class="cols">
-      <div class="card o"><h3>One log line</h3><ul>
-        <li>Which fields does every record need?</li>
-        <li>How does it point to command output?</li>
-        <li>How is the actor written?</li>
-        <li>Can a tag be added later?</li>
-        <li>How are records that arrive late from another host still seen as new?</li>
-      </ul></div>
-      <div class="card o"><h3>Files below each root</h3><ul>
-        <li>Where do logs, recorded files and output go?</li>
-        <li>Which files are on the list to leave out?</li>
-        <li>How are old records cleaned up?</li>
-      </ul></div>
+    <div class="cmd d"><b>The shared branch, which every host receives</b>
+<pre>host1/
+├── root.json                      <i># host, OS user and env that own this root</i>
+├── files/etc/hosts                <i># latest copy; older ones are in Git history</i>
+├── logs/2026-12/k7m2q9x4.jsonl    <i># one file per session</i>
+└── output/2026-12/k7m2q9x4-5.txt  <i># one file per captured output</i>
+host1+work/                        <i># same layout, for the env "work"</i>
+host2/</pre></div>
+    <div class="cols" style="grid-template-columns:1.25fr 1fr">
+      <div class="cmd d"><b>One user on one host</b>
+<pre>$TROPS_DIR/
+├── config.toml  <i># settings</i>
+├── live/        <i># logs being written</i>
+├── repo/        <i># clone of the shared branch</i>
+├── state/read/  <i># how far each AI has read</i>
+└── index.db     <i># search index, can be rebuilt</i></pre></div>
+      <div style="display:grid; gap:12px; align-content:start">
+        <p><strong>Why <code>live/</code>:</strong> Git refuses to rebase while a log in the clone is changing. Sync copies it over.</p>
+        <p><strong>With NFS:</strong> <code>live/</code> and <code>repo/</code> are on NFS. The rest stays on the local disk.</p>
+        <p><strong>Old records:</strong> grouped by month, and never deleted automatically at first.</p>
+      </div>
     </div>
   </div>
 </section>
 
-<section class="slide is-open">
-  <div class="head"><h2>What to decide, in order</h2><span class="tag o">Open</span></div>
+<section class="slide">
+  <div class="head"><h2>Remember a position in each log, not a time</h2><span class="tag d">Decided</span></div>
   <div class="body">
+    <p>Work from another host can arrive after a sync with an older time. Remembering only a time would miss it.</p>
+    <div class="cmd d"><b>state/read/p3w8d5nh.json, the last record number read for each tag and log</b>
+<pre>{"app#12": {"k7m2q9x4": 6, "r9t4c2vb": 14}}</pre></div>
     <table>
-      <tr><th style="width:50px"></th><th style="width:400px">Question</th><th>Why in this order</th></tr>
-      <tr><td><b>1</b></td><td><b>Log line format and file layout</b></td><td>Everything decided so far depends on it</td></tr>
-      <tr><td><b>2</b></td><td><b>Command names and options</b></td><td>Easiest to change, so they can come last</td></tr>
+      <tr><th style="width:44%">What trops finds for the tag</th><th>What the AI gets</th></tr>
+      <tr><td><code>k7m2q9x4</code> now ends at record 9</td><td>Records 7 to 9</td></tr>
+      <tr><td>A log that is not in the list arrives from host2</td><td>Every record in it with the tag, however old</td></tr>
+      <tr><td>The tag is added to an earlier session</td><td>The records it now covers</td></tr>
+      <tr><td>There is more than one list can hold</td><td>A list that says it was cut short, and the rest next time</td></tr>
     </table>
-    <p class="soft">This order is a suggestion.</p>
+    <p class="soft">This state is local. It is not synced, because an AI session runs on one host.</p>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="head"><h2>These files are left out by default</h2><span class="tag d">Decided</span></div>
+  <div class="body" style="gap:18px">
+    <table>
+      <tr><td style="width:210px"><b>System passwords</b></td><td><code>/etc/shadow</code>, <code>/etc/gshadow</code>, their backups, <code>/etc/master.passwd</code>, <code>/etc/security/opasswd</code></td></tr>
+      <tr><td><b>SSH</b></td><td>Host keys, and everything in <code>~/.ssh/</code> except <code>config</code>, <code>known_hosts</code>, <code>authorized_keys</code> and <code>*.pub</code></td></tr>
+      <tr><td><b>Keys and stores</b></td><td><code>*.key *.pem *.p12 *.pfx *.jks *.kdbx *.keytab</code>, private key directories under <code>/etc</code>, <code>~/.gnupg/</code></td></tr>
+      <tr><td><b>Saved logins</b></td><td><code>~/.netrc ~/.pgpass ~/.my.cnf ~/.git-credentials .env .env.*</code>, and login files of cloud and container tools</td></tr>
+      <tr><td><b>Other</b></td><td>Shell history files, and the trops directory itself</td></tr>
+      <tr><td><b>By content</b></td><td>Any file that contains a private key header, whatever its name</td></tr>
+    </table>
+    <p>Settings can add a file, or allow one that is listed. For example, <code>*.pem</code> also covers public certificates.</p>
+    <p>When a listed file changes, the path, owner and mode are recorded, but not the content.</p>
+  </div>
+</section>
+
+<section class="slide is-open">
+  <div class="head"><h2>What to decide next</h2><span class="tag o">Open</span></div>
+  <div class="body">
+    <p class="lead">Only the command names and options are left. The commands in this deck are drafts to start from.</p>
+    <table>
+      <tr><th style="width:44%">Draft on the slides</th><th>Slide</th></tr>
+      <tr><td>Record, tag and look back</td><td>5</td></tr>
+      <tr><td>Set up a host or an env</td><td>7</td></tr>
+      <tr><td>Sync by hand</td><td>8</td></tr>
+      <tr><td>Capture or grab output</td><td>11</td></tr>
+      <tr><td>Record AI work and notes</td><td>12</td></tr>
+      <tr><td>Read records from the skill</td><td>13</td></tr>
+    </table>
   </div>
 </section>
 
