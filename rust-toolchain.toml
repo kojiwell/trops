@@ -1,0 +1,6 @@
+# The version used by the automated checks, so that a new Rust release
+# does not make them fail without a change in this repository.
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

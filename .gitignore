@@ -3,3 +3,6 @@
 
 # Built book
 /docs/book/build/
+
+# Rust build output
+/target/
