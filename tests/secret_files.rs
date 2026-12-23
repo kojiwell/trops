@@ -1,8 +1,8 @@
 //! Which files are recorded without their content.
 
 use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
 
 use tempfile::TempDir;
 use trops::secret_files::{SecretFiles, Settings};
@@ -207,6 +207,27 @@ fn a_listed_place_that_is_a_link_is_covered_from_both_sides() {
     host.check(&files, ".env", true);
 }
 
+/// For example `/root/.ssh`, seen by another user.
+#[test]
+fn a_directory_that_cannot_be_entered() {
+    let host = Host::new();
+    let files = host.files(&[], &[]);
+    let locked = host.path("locked");
+    let set_mode = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+    fs::create_dir_all(locked.join(".ssh")).unwrap();
+    set_mode(0o000);
+    // The root user can enter every directory.
+    let can_enter = fs::read_dir(&locked).is_ok();
+
+    let listed = files.is_listed(&locked.join(".ssh/id_rsa"));
+    let unknown = files.is_listed(&locked.join("notes.txt"));
+    set_mode(0o700);
+
+    assert!(listed.unwrap());
+    // It could be a link to anything.
+    assert!(unknown.is_err() || can_enter);
+}
+
 #[test]
 fn settings_can_add_files() {
     let host = Host::new();
@@ -251,12 +272,13 @@ fn only_a_full_path_allows_a_private_key() {
 
 #[test]
 fn unclear_patterns_are_refused() {
+    let host = Host::new();
     for pattern in ["", "some/file", "/srv/[a"] {
         let settings = Settings {
             add: vec![pattern.into()],
             allow: vec![],
         };
-        let result = SecretFiles::new(Path::new("/home/user1"), Path::new("/trops"), &settings);
+        let result = SecretFiles::new(&host.path("home"), &host.path("trops"), &settings);
         assert!(result.is_err(), "{pattern:?}");
     }
 }

@@ -132,45 +132,39 @@ impl SecretFiles {
     /// After an error it is not known where the path leads, so the content
     /// must not be recorded either.
     pub fn is_listed(&self, path: &Path) -> io::Result<bool> {
-        Ok(self.is_place_listed(&Place::new(path)?))
+        Ok(self.check_path(path)?.is_none())
     }
 
     /// Whether the content must not be recorded, judged by path and content.
     pub fn is_secret(&self, path: &Path, content: &[u8]) -> io::Result<bool> {
-        let place = Place::new(path)?;
-        if self.is_place_listed(&place) {
+        let Some(real) = self.check_path(path)? else {
             return Ok(true);
-        }
+        };
         // `*.pem` is allowed for the sake of public certificates, so a pattern
         // does not let private keys through. The full path of a file does.
-        Ok(has_private_key(content) && !self.allowed_by_path.is_match(&place.real))
+        Ok(has_private_key(content) && !self.allowed_by_path.is_match(&real))
     }
 
-    fn is_place_listed(&self, place: &Place) -> bool {
+    /// Returns where the path really leads, or nothing if it is listed.
+    fn check_path(&self, path: &Path) -> io::Result<Option<PathBuf>> {
         let is_listed = |path: &Path| {
             self.listed.is_match(path)
                 || (self.ssh.is_match(path) && !self.ssh_public.is_match(path))
         };
-        if self.allowed.is_match(&place.real) {
-            return false;
-        }
+        let given = std::path::absolute(path)?;
         // The name of a link can also show that its target is a secret, such
         // as `.env` that links to `shared/settings`.
-        is_listed(&place.real) || (is_listed(&place.given) && !self.allowed.is_match(&place.given))
-    }
-}
+        let is_given_listed = is_listed(&given) && !self.allowed.is_match(&given);
 
-/// A path as it was given, and where it really leads.
-struct Place {
-    given: PathBuf,
-    real: PathBuf,
-}
-
-impl Place {
-    fn new(path: &Path) -> io::Result<Self> {
-        let given = std::path::absolute(path)?;
-        let real = resolve(&given)?;
-        Ok(Self { given, real })
+        let real = match resolve(&given) {
+            Ok(real) => real,
+            // Links cannot be followed in a directory of another user, such as
+            // `/root/.ssh`, but here the name is enough.
+            Err(_) if is_given_listed => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let listed = !self.allowed.is_match(&real) && (is_listed(&real) || is_given_listed);
+        Ok((!listed).then_some(real))
     }
 }
 
