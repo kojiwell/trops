@@ -6,3 +6,20 @@ Records spread to every host and are hard to remove from Git history, so secrets
 - **Files:** recorded content is never altered, because masking would make the diffs wrong. Instead, files such as private keys and `/etc/shadow` are left out by default. See [the full list](log-format.md#files-left-out-by-default).
 
 Neither rule is complete. Masking can miss a secret, and a secret inside an ordinary configuration file is still recorded.
+
+## What is masked
+
+Command lines, captured output and notes go through the same step. It replaces each secret with `[masked]`, and counts them. The rest of the text stays as it is.
+
+| Form | Example |
+|---|---|
+| A value after a name that ends in a word such as password, secret, token or API key | `DB_PASSWORD=[masked]`, `--token [masked]`, `"apiKey": "[masked]"` |
+| A login in an address or an HTTP header | `https://user1:[masked]@host1/`, `Authorization: Bearer [masked]` |
+| The password option of some common tools | `sshpass -p [masked]`, `curl -u user1:[masked]` |
+| A password sent through a pipe | `echo [masked] \| sudo -S ...` |
+| Private keys, password hashes, and tokens with a well-known prefix | `[masked]` |
+
+- A reference to a secret is kept, because it does not show the secret: `--password "$DB_PASSWORD"`, `TOKEN=$(...)` or `--password-file /run/pw`.
+- Where a form is unclear, too much is masked rather than too little. For example, in `password: must be longer`, the word `must` is masked.
+- A secret without any of these forms is not found, such as a password typed as a plain argument.
+- Output is masked before it is cut to its size limit, because half a secret may not be recognized.
