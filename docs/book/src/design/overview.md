@@ -1,0 +1,68 @@
+# Overview
+
+re-trops is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), built together with AI. The goal is to match or exceed what trops does.
+
+This part of the book records the design, and how far each part of it is agreed. Each section is marked with its status:
+
+- **Decided**: agreed. Change it only on purpose.
+- **Proposal**: a concrete idea on the table, not agreed yet.
+- **Open**: still under discussion.
+
+## Purpose (Decided)
+
+Record the commands I run and the diffs of the files I change, without having to think about it.
+
+- Log when a file was edited, which file it was, and its owner and mode.
+- Show the log as a table when I want to look at it.
+
+## Key properties (Decided)
+
+### Each session has its own ID
+
+Each session has its own trops ID. When several terminals are open, for example in tmux, and each is used for a different job, their records stay separate.
+
+### Tags link related work
+
+A tag can refer to a GitHub issue or a Backlog.md task ID. Work done in different sessions, or on different hosts, can then be looked up together by the same tag.
+
+## What was unsatisfying in trops
+
+Even after setting it up, the information was hard to bring together in one place. This may be because trops tries to cover a lot of ground.
+
+## Assumptions
+
+- It must run on both macOS and Linux. (Decided)
+- The implementation language is Rust. (Decided)
+- The repository stays private for now. (Decided)
+
+## Status at a glance
+
+| Topic | Status |
+|---|---|
+| Purpose | Decided |
+| A separate ID for each session | Decided |
+| Tags that link work across sessions and hosts | Decided |
+| Human and AI work in the same log | Decided |
+| Capturing command output: on request, or afterwards | Decided |
+| Limits for captured output: size, masking, and what is captured afterwards | Decided |
+| Recording AI work: hooks for commands and file changes, the skill for short notes | Decided |
+| Session ID, tag, actor and output for AI work | Decided |
+| How the skill reads the records: through trops commands | Decided |
+| Secrets in command lines and recorded files | Decided |
+| Format of one log line, and the file layout below each root | Decided |
+| How trops remembers what an AI session has read | Decided |
+| List of files left out by default | Decided |
+| Every command is a `trops` subcommand, with `ontrops` and `offtrops` as aliases | Decided |
+| Clearer names for six draft commands and options | Decided |
+| The program is called `trops` and replaces the current one | Decided |
+| The full set of commands and options | Decided |
+| `trops log` shows a tidy table by default | Decided |
+| No web view in the first version | Decided |
+| Runs on both macOS and Linux | Decided |
+| Repository is private for now | Decided |
+| All documentation in this repository is in English | Decided |
+| Documentation is a book, built with mdBook | Decided |
+| Implementation language: Rust | Decided |
+| Sharing between hosts: one branch, one folder per host | Decided |
+| Optional workspace to split records on one host | Decided |
+| Rules that keep the sharing layout safe | Decided |

@@ -1,0 +1,16 @@
+# Summary
+
+[Introduction](introduction.md)
+
+# Using trops
+
+- [Reading a log by hand](reading-a-log.md)
+
+# Design
+
+- [Overview](design/overview.md)
+- [Log format and file layout](design/log-format.md)
+- [Secrets](design/secrets.md)
+- [Human and AI work](design/human-and-ai.md)
+- [Sharing between hosts](design/sharing.md)
+- [Commands](design/commands.md)
