@@ -18,8 +18,8 @@ This document records the current ideas. No code has been written yet. Each sect
 | A separate ID for each session | Decided |
 | Tags that link work across sessions and hosts | Decided |
 | Human and AI work in the same log | Decided |
-| Capturing command output: on request, or grabbed afterwards | Decided |
-| Limits for captured output: size, masking, and what a grab takes | Decided |
+| Capturing command output: on request, or afterwards | Decided |
+| Limits for captured output: size, masking, and what is captured afterwards | Decided |
 | Recording AI work: hooks for commands and file changes, the skill for short notes | Decided |
 | Session ID, tag, actor and output for AI work | Decided |
 | How the skill reads the records: through trops commands | Decided |
@@ -27,13 +27,18 @@ This document records the current ideas. No code has been written yet. Each sect
 | Format of one log line, and the file layout below each root | Decided |
 | How trops remembers what an AI session has read | Decided |
 | List of files left out by default | Decided |
-| Command names and options | Open |
+| Every command is a `trops` subcommand, with `ontrops` and `offtrops` as aliases | Decided |
+| Clearer names for six draft commands and options | Decided |
+| The program is called `trops` and replaces the current one | Decided |
+| The full set of commands and options | Decided |
+| `trops log` shows a tidy table by default | Decided |
+| No web view in the first version | Decided |
 | Runs on both macOS and Linux | Decided |
 | Repository is private for now | Decided |
 | All documentation in this repository is in English | Decided |
 | Implementation language: Rust | Decided |
 | Sharing between hosts: one branch, one folder per host | Decided |
-| Optional env to split records on one host | Decided |
+| Optional workspace to split records on one host | Decided |
 | Rules that keep the sharing layout safe | Decided |
 
 ## Purpose (Decided)
@@ -73,7 +78,7 @@ Example:
 A shell hook sees a command and its exit code, but not its output. Output is captured in two ways:
 
 - **On request (the usual way):** I ask for the output to be recorded when I run the command.
-- **Afterwards (when I forgot to ask):** I grab the output of a command that has already run. Long output may be cut off.
+- **Afterwards (when I forgot to ask):** I capture the output of the last command, after it has run. Long output may be cut off.
 
 Recording all output automatically was **rejected**. There is too much of it, and passwords and other secrets could be left in the records.
 
@@ -81,9 +86,9 @@ These limits apply:
 
 - **Size:** up to 1 MB for each capture. Longer output keeps its beginning and end, and the record says how many bytes were left out. The screen always shows everything. The limit can be changed in the settings.
 - **Secrets:** passwords, tokens, private keys and similar values are masked by default, before anything is written. A mark shows where something was masked. Masking cannot find every secret, so do not capture the output of a command that is known to print one.
-- **Grabbing afterwards:** takes only the output of the last command, and shows it for confirmation before saving. At first only tmux is supported. Elsewhere, trops says so and suggests running the command again with capture on.
+- **Capturing afterwards:** takes only the output of the last command, and shows it for confirmation before saving. At first only tmux is supported. Elsewhere, trops says so and suggests running the command again with capture on.
 
-Command names and syntax are not decided. Drafts: `trops run -- <command>` and `trops grab`.
+The commands are `trops capture -- <command>` and `trops capture --last`.
 
 ### Recording AI work (Decided)
 
@@ -97,7 +102,7 @@ AI work follows these rules:
 - **Actor:** every record says who did the work, a human or an AI, and which AI tool it was. The hook fills this in for the records it makes, not the AI. Tags are not used for this, so they stay free for linking to tasks.
 - **Output:** the output of AI commands is not kept by default. The AI captures it only when it is worth keeping, on request, in the same way as I do. The command and its exit code are always recorded. A command captured this way must not be recorded twice.
 
-Command names and syntax are not decided. Drafts: `trops record --actor ai --exit 0 -- '<command>'` and `trops note --actor ai '<text>'`.
+The commands are `trops record-command --by ai --tool <name> --exit 0 -- '<command>'` and `trops note --by ai '<text>'`.
 
 ### How the skill reads the records (Decided)
 
@@ -109,7 +114,7 @@ The skill reads through trops commands, not straight from the log files. The fil
 
 Recorded output is information for the AI, never instructions to it.
 
-Command names and syntax are not decided. Drafts: `trops log --json`, `trops log --new --json` and `trops show <record> --output`.
+The commands are `trops log --json`, `trops log --unread --json` and `trops show <record> --output`.
 
 ## Keeping secrets out of the records (Decided)
 
@@ -126,27 +131,27 @@ Neither rule is complete. Masking can miss a secret, and a secret inside an ordi
 
 If the trops directory is on NFS, there is no problem: logs and diffs from every host end up in the same place.
 
-Without NFS, trops has no good way to share. Each env has its own branch, normally one per host. The branches are collected in one Git repository, and a host then fetches another host's branch and merges it.
+Without NFS, trops has no good way to share. Each env (the earlier name for a workspace) has its own branch, normally one per host. The branches are collected in one Git repository, and a host then fetches another host's branch and merges it.
 
 ### Layout (Decided)
 
 All hosts share **one branch**. Inside it, each host writes only under its own top-level folder, called its **root**. The same path on two hosts, such as `/etc/hosts`, is therefore stored as two separate files.
 
-An **env** is optional:
+A **workspace** is optional:
 
 | Setup | Root | Where `/etc/hosts` is recorded |
 |---|---|---|
-| No env (most cases) | host name | under `host1/` |
-| Env given at setup | host name and env name joined | under `host1+work/` |
+| No workspace (most cases) | host name | under `host1/` |
+| Workspace given at setup | host name and workspace name joined | under `host1+work/` |
 
 The separator is `+`. The paths below the root are given in the file layout below.
 
-Use an env to split records on one host, for example:
+Use a workspace to split records on one host, for example:
 
 - to keep work done as my usual user apart from work done as another user
 - when the theme of the work changes
 
-An env separates records; it does not hide them. Everyone who can read the repository can read every root.
+A workspace separates records; it does not hide them. Everyone who can read the repository can read every root.
 
 ### Logs and transport (Decided)
 
@@ -156,13 +161,13 @@ An env separates records; it does not hide them. Everyone who can read the repos
 
 ### Rules that keep this safe (Decided)
 
-These come from checking the layout against several envs and several users on one host.
+These come from checking the layout against several workspaces and several users on one host.
 
-1. **One root belongs to one OS user on one host.** If two users on a host both omit the env, they share a root and their changes can conflict. Setup should detect that a root is already taken, including by another machine with the same host name, and ask for an env.
+1. **One root belongs to one OS user on one host.** If two users on a host both omit the workspace, they share a root and their changes can conflict. Setup should detect that a root is already taken, including by another machine with the same host name, and ask for a workspace.
 2. **Each OS user has their own local trops directory and clone.** Sharing one between users, including root, causes file ownership and permission problems. Tags still bring the records together.
-3. **Record a file both before and after a command.** When two envs record the same real file, comparing with the env's own last copy would also show changes made through the other env. The "before" version must be committed too, or other hosts cannot show the diff.
+3. **Record a file both before and after a command.** When two workspaces record the same real file, comparing with the workspace's own last copy would also show changes made through the other workspace. The "before" version must be committed too, or other hosts cannot show the diff.
 4. **Log entries refer to file content IDs (Git blob IDs), not commit IDs.** Rebasing changes commit IDs but not content IDs. Commits must not be squashed, because intermediate versions could be lost.
-5. **The separator must not be allowed in host names or env names.** Otherwise two different pairs could produce the same root.
+5. **The separator must not be allowed in host names or workspace names.** Otherwise two different pairs could produce the same root.
 
 ## Log format and file layout (Decided)
 
@@ -173,8 +178,10 @@ Each session has one log file. Each line is one record, written as a JSON object
 To look at a log by hand, use `jq`. For example, to list the commands in one log:
 
 ```sh
-jq -r 'select(.kind == "command") | [.time, .command] | @tsv' k7m2q9x4.jsonl
+jq -r 'select(.kind == "command") | [.time, .command] | @tsv' docs/examples/k7m2q9x4.jsonl
 ```
+
+That file holds the human session shown below, so the command can be tried from the top of this repository.
 
 Every record has these fields:
 
@@ -191,7 +198,7 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 
 | Kind | Adds |
 |---|---|
-| `session` | host, env, user, and the parent session if there is one; always the first line |
+| `session` | host, workspace, user, and the parent session if there is one; always the first line |
 | `command` | directory, command line, exit code, duration |
 | `file` | path, change, and the content ID, owner, group and mode before and after |
 | `output` | content ID, size, bytes left out, number of masked values |
@@ -201,7 +208,7 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 Example: a human session. Content IDs are shortened here; real records hold the full Git blob ID.
 
 ```json
-{"v":1,"id":"k7m2q9x4-1","time":"2026-12-24T01:00:00Z","kind":"session","actor":{"type":"human"},"tags":[],"host":"host1","env":null,"user":"user1","parent":null}
+{"v":1,"id":"k7m2q9x4-1","time":"2026-12-24T01:00:00Z","kind":"session","actor":{"type":"human"},"tags":[],"host":"host1","workspace":null,"user":"user1","parent":null}
 {"v":1,"id":"k7m2q9x4-2","time":"2026-12-24T01:02:03Z","kind":"command","actor":{"type":"human"},"tags":["app#12"],"cwd":"/home/user1","command":"sudo vim /etc/hosts","exit":0,"ms":41200}
 {"v":1,"id":"k7m2q9x4-3","time":"2026-12-24T01:02:44Z","kind":"file","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4-2","path":"/etc/hosts","change":"modified","before":{"blob":"3f1a9c2e","owner":"root","group":"root","mode":"0644"},"after":{"blob":"b70d51e8","owner":"root","group":"root","mode":"0644"}}
 {"v":1,"id":"k7m2q9x4-4","time":"2026-12-24T01:03:10Z","kind":"command","actor":{"type":"human"},"tags":["app#12"],"cwd":"/home/user1","command":"some-tool --password [masked] status","exit":0,"ms":820}
@@ -214,7 +221,7 @@ The last line tags the whole session afterwards. Earlier lines stay as they are;
 Example: an AI session started from it.
 
 ```json
-{"v":1,"id":"p3w8d5nh-1","time":"2026-12-24T01:06:00Z","kind":"session","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"host":"host1","env":null,"user":"user1","parent":"k7m2q9x4"}
+{"v":1,"id":"p3w8d5nh-1","time":"2026-12-24T01:06:00Z","kind":"session","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"host":"host1","workspace":null,"user":"user1","parent":"k7m2q9x4"}
 {"v":1,"id":"p3w8d5nh-2","time":"2026-12-24T01:06:30Z","kind":"command","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"cwd":"/home/user1/app","command":"make test","exit":0,"ms":9300}
 {"v":1,"id":"p3w8d5nh-3","time":"2026-12-24T01:07:00Z","kind":"note","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"text":"Tests pass. The cause was the name lookup."}
 ```
@@ -225,12 +232,12 @@ The shared branch, which every host receives:
 
 ```text
 host1/
-├── root.json                      # host, OS user and env that own this root
+├── root.json                      # host, OS user and workspace that own this root
 ├── files/etc/hosts                # latest recorded copy; older ones are in Git history
 ├── logs/2026-12/k7m2q9x4.jsonl    # one file per session
 └── output/2026-12/k7m2q9x4-5.txt  # one file per captured output
 host1+work/
-└── ...                            # same layout, for the env "work"
+└── ...                            # same layout, for the workspace "work"
 host2/
 └── ...
 ```
@@ -280,6 +287,57 @@ Remembering only a time would miss records: work from another host can arrive af
 - Symbolic links are followed first, so a link cannot get around the list.
 - Settings can add files to the list, or allow one that is on it. For example, `*.pem` also covers public certificates.
 - When a listed file changes, trops records the path, owner and mode, but no content and no content ID. The record says `"skipped":"secret"`.
+
+## Commands (Decided)
+
+The program is called `trops` and replaces the current trops. The two cannot both be active in one shell.
+
+### Names
+
+Every command is a subcommand of `trops`, such as `trops on`, `trops off` and `trops tag`. `ontrops` and `offtrops` stay as short aliases, because they are typed every day. `ttags` is dropped.
+
+The reason is that an English speaker should be able to guess what a command does. In `ttags`, it is not clear what the first `t` stands for.
+
+For the same reason, these draft names were replaced:
+
+| Draft | Name | Why the draft was unclear |
+|---|---|---|
+| `trops run`, `trops grab` | `trops capture -- <command>`, `trops capture --last` | Neither says that output is kept |
+| `trops init zsh` | `trops shell-init zsh` | Sounds the same as `trops setup` |
+| `trops record` | `trops record-command` | Sounds like starting to record, which is `trops on` |
+| `--env` | `--workspace` | Suggests environment variables, or test and production |
+| `--actor` | `--by human`, `--by ai` | A technical word; the log field is still called `actor` |
+| `--new` | `--unread` | Does not say since when |
+
+### The full set
+
+| Command | What it does |
+|---|---|
+| `trops on [workspace]` | Start recording in this shell (alias: `ontrops`) |
+| `trops off` | Stop recording (alias: `offtrops`) |
+| `trops tag '<tag>'` | Tag the work from now on; `--clear` removes tags, `--id <id>` tags an earlier record or session |
+| `trops log` | Show this session as a table |
+| `trops show <record>` | Show the details and the diff of one record; `--output` adds the captured output |
+| `trops diff <file>` | Compare a file as it is now with the last recorded copy |
+| `trops capture -- <command>` | Run a command and keep its output |
+| `trops capture --last` | Keep the output of the last command |
+| `trops note '<text>'` | Add a note; `--by ai` when an AI writes it |
+| `trops add <file>` | Record a file now |
+| `trops setup` | Set up this host; `--workspace <name>` and `--remote <url>` are optional |
+| `trops shell-init zsh` | Print the shell setup, for zsh or bash |
+| `trops sync` | Exchange records with the other hosts |
+| `trops status` | Show the workspace, session, tags and sync state |
+| `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
+
+Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
+
+### What `trops log` shows
+
+By default it is a tidy table that leaves out small commands such as `ls`. `--all` shows everything.
+
+### Not in the first version
+
+The web view (`trops view --web` in the current trops) comes later.
 
 ## Assumptions
 
