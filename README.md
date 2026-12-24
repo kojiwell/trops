@@ -97,6 +97,7 @@ trops show 5
 | `trops log --since 2h` | Show the work of the last two hours from all sessions |
 | `trops log --markdown` | Print the table for an issue or a document |
 | `trops show <record>` | Show one record, with the diffs of its files |
+| `trops log <file>` | Show the history of a file. With `--diff`, also what each change was |
 | `trops diff <file>` | Compare a file as it is now with the last recorded copy |
 | `trops capture -- <command>` | Run a command and keep its output. `trops show <record> --output` shows it |
 | `trops capture --last` | Keep the output of the last command afterwards. Works inside tmux |

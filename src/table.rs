@@ -3,7 +3,7 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::record::{Change, Details, FileChange, FileState, SessionId, Skipped};
+use crate::record::{Details, FileChange, FileState, SessionId, Skipped};
 use crate::view::Row;
 
 /// Between two columns.
@@ -27,13 +27,15 @@ pub struct Style {
 }
 
 pub fn table(rows: &[Row], style: &Style) -> String {
-    let times = Times::new(rows, style);
+    let all_times: Vec<Timestamp> = rows.iter().map(|row| row.record.time).collect();
+    let times = Times::new(&all_times, style);
     let hosts = differs(rows, |row| row.session.host.clone());
     let tags = differs(rows, |row| row.tags.clone());
 
     // All columns but the last one, which holds several lines.
     let mut heads = vec!["TIME"];
-    let mut cells: Vec<Vec<String>> = vec![rows.iter().map(|row| times.show(row)).collect()];
+    let mut cells: Vec<Vec<String>> =
+        vec![all_times.iter().map(|time| times.show(*time)).collect()];
     let mut add = |head, show: &dyn Fn(&Row) -> String| {
         let column: Vec<String> = rows.iter().map(|row| clean(&show(row))).collect();
         if column.iter().any(|cell| !cell.is_empty()) {
@@ -139,17 +141,17 @@ pub(crate) fn what(row: &Row) -> String {
 }
 
 /// How the time is shown. The date is left out if everything is from today.
-struct Times {
+pub(crate) struct Times {
     zone: TimeZone,
     format: &'static str,
 }
 
 impl Times {
-    fn new(rows: &[Row], style: &Style) -> Self {
+    pub fn new(times: &[Timestamp], style: &Style) -> Self {
         let now = style.now.to_zoned_datetime(style.zone.clone());
         let all = |same: fn(&ZonedDateTime, &ZonedDateTime) -> bool| {
-            let local = |row: &Row| row.record.time.to_zoned_datetime(style.zone.clone());
-            rows.iter().all(|row| same(&local(row), &now))
+            let local = |time: &Timestamp| time.to_zoned_datetime(style.zone.clone());
+            times.iter().all(|time| same(&local(time), &now))
         };
         let format = if all(|time, now| time.date() == now.date()) {
             "%H:%M:%S"
@@ -164,8 +166,8 @@ impl Times {
         }
     }
 
-    fn show(&self, row: &Row) -> String {
-        let time = row.record.time.to_zoned_datetime(self.zone.clone());
+    pub fn show(&self, time: Timestamp) -> String {
+        let time = time.to_zoned_datetime(self.zone.clone());
         time.strftime(self.format).to_string()
     }
 }
@@ -178,19 +180,9 @@ pub(crate) struct File {
 
 impl File {
     pub fn new(file: &FileChange) -> Self {
-        let change = match file.change {
-            Change::Added => "added",
-            Change::Created => "created",
-            Change::Modified => "modified",
-            Change::Deleted => "deleted",
-        };
-        let mut about = change.to_owned();
+        let mut about = file.change.to_string();
         if let Some(skipped) = file.skipped {
-            about.push_str(match skipped {
-                Skipped::Secret => ", secret",
-                Skipped::Unreadable => ", unreadable",
-                Skipped::TooLarge => ", too large",
-            });
+            about.push_str(reason(skipped));
         }
         let who = |state: &FileState| format!("{}:{}", state.owner, state.group);
         let both = |before: Option<String>, after: String| match before {
@@ -227,13 +219,54 @@ impl File {
     }
 }
 
+/// Why there is no content, to be added to the change.
+pub(crate) fn reason(skipped: Skipped) -> &'static str {
+    match skipped {
+        Skipped::Secret => ", secret",
+        Skipped::Unreadable => ", unreadable",
+        Skipped::TooLarge => ", too large",
+    }
+}
+
+/// A simple table where only the last column can be cut. Below each line comes
+/// its text, if there is one.
+pub(crate) fn lines(
+    heads: &[&str],
+    lines: &[Vec<String>],
+    widths: &[usize],
+    width: Option<usize>,
+    texts: &[String],
+) -> String {
+    let fixed: usize = widths.iter().map(|width| width + GAP).sum();
+    let space = width.map(|width| width.saturating_sub(fixed).max(NARROW));
+    let show = |cells: &[&str]| {
+        let mut line = String::new();
+        for (cell, width) in cells.iter().zip(widths) {
+            line.push_str(cell);
+            let space = width.saturating_sub(cell.width()) + GAP;
+            line.extend(std::iter::repeat_n(' ', space));
+        }
+        line.push_str(&cut_end(cells[widths.len()], space));
+        line.trim_end().to_owned() + "\n"
+    };
+    let mut text = show(heads);
+    for (cells, below) in lines.iter().zip(texts) {
+        let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
+        text += &show(&cells);
+        if !below.is_empty() {
+            text += &format!("\n{below}\n");
+        }
+    }
+    text
+}
+
 pub(crate) fn differs<T: PartialEq>(rows: &[Row], value: impl Fn(&Row) -> T) -> bool {
     let mut values = rows.iter().map(value);
     let first = values.next();
     values.any(|value| Some(value) != first)
 }
 
-fn widest(head: &str, cells: &[String]) -> usize {
+pub(crate) fn widest(head: &str, cells: &[String]) -> usize {
     let cells = cells.iter().map(|cell| cell.width());
     cells.max().unwrap_or(0).max(head.width())
 }
@@ -246,7 +279,7 @@ pub(crate) fn clean(text: &str) -> String {
     text.chars().map(replace).collect()
 }
 
-fn cut_end(text: &str, width: Option<usize>) -> String {
+pub(crate) fn cut_end(text: &str, width: Option<usize>) -> String {
     match width {
         Some(width) if text.width() > width => fitting(text.chars(), width - 1) + "…",
         _ => text.to_owned(),

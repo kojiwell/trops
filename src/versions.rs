@@ -1,0 +1,291 @@
+//! The history of one file: every recorded change, and its versions.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use jiff::Timestamp;
+
+use crate::diff;
+use crate::git::Repo;
+use crate::history::Log;
+use crate::record::{Actor, Change, Details, FileChange, FileState, Record, RecordId, Session};
+use crate::root::Root;
+use crate::show::{self, ShowError};
+use crate::table::{self, Times, clean, reason, widest};
+use crate::view::Row;
+
+/// How much of a content ID is shown at least.
+const SHORT: usize = 7;
+
+/// One recorded change of the file.
+#[derive(Debug, Clone)]
+pub struct Entry<'a> {
+    pub record: &'a Record,
+    pub file: &'a FileChange,
+    pub session: &'a Session,
+    /// The line that changed it. An AI also edits files without one.
+    pub command: Option<&'a str>,
+    /// What trops did not see happen before this change.
+    pub gap: Option<Gap<'a>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gap<'a> {
+    /// The file was there before it was recorded for the first time.
+    First(&'a FileState),
+    /// The file was changed without trops. Nothing stands for no file.
+    Outside {
+        from: Option<&'a FileState>,
+        to: Option<&'a FileState>,
+    },
+}
+
+/// The changes of one file, the oldest one first.
+#[derive(Debug, Default)]
+pub struct History<'a> {
+    pub entries: Vec<Entry<'a>>,
+}
+
+/// If the root is the one that recorded the log.
+pub fn is_of(log: &Log, root: &Root) -> bool {
+    log.session.workspace.as_deref() == root.workspace.as_ref().map(AsRef::as_ref)
+        && log.session.host == root.host.as_ref()
+        && log.session.user == root.user
+}
+
+impl<'a> History<'a> {
+    pub fn new(logs: &'a [Log], root: &Root, path: &Path) -> Self {
+        let path = path.to_string_lossy();
+        let mut entries = Vec::new();
+        for log in logs.iter().filter(|log| is_of(log, root)) {
+            let mut commands = HashMap::new();
+            for record in &log.records {
+                match &record.details {
+                    Details::Command(command) => {
+                        commands.insert(&record.id, command.command.as_str());
+                    }
+                    Details::File(file) if file.path == path => entries.push(Entry {
+                        record,
+                        file,
+                        session: &log.session,
+                        command: file.of.as_ref().and_then(|of| commands.get(of).copied()),
+                        gap: None,
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        entries.sort_by_key(|entry| {
+            let id = &entry.record.id;
+            (entry.record.time, id.session.to_string(), id.number)
+        });
+        join_the_same_second(&mut entries);
+
+        let mut last: Option<&FileChange> = None;
+        for entry in &mut entries {
+            let now = entry.file.before.as_ref();
+            entry.gap = match last {
+                None => now.map(Gap::First),
+                Some(last) if last.after.as_ref() == now => None,
+                Some(last) => Some(Gap::Outside {
+                    from: last.after.as_ref(),
+                    to: now,
+                }),
+            };
+            last = Some(entry.file);
+        }
+        Self { entries }
+    }
+
+    /// All content IDs, the oldest one first. One can be there several times.
+    pub fn blobs(&self) -> impl Iterator<Item = &'a str> {
+        let states = self.entries.iter().flat_map(|entry| {
+            let gap = match entry.gap {
+                Some(Gap::First(state)) => Some(state),
+                Some(Gap::Outside { to, .. }) => to,
+                None => None,
+            };
+            [gap, entry.file.after.as_ref()]
+        });
+        states.flatten().filter_map(|state| state.blob.as_deref())
+    }
+
+    /// As short as possible, but different for each version of this file.
+    pub fn short<'b>(&self, blob: &'b str) -> &'b str {
+        let is_clear = |length: &usize| {
+            let mut others = self.blobs().filter(|other| *other != blob);
+            !others.any(|other| other.starts_with(&blob[..*length]))
+        };
+        let length = (SHORT..blob.len()).find(is_clear).unwrap_or(blob.len());
+        &blob[..length]
+    }
+
+    fn version(&self, state: Option<&FileState>) -> String {
+        let blob = state.and_then(|state| state.blob.as_deref());
+        blob.map(|blob| self.short(blob)).unwrap_or_default().into()
+    }
+}
+
+/// The times have no parts of a second. If two sessions changed the file in
+/// the same one, the versions tell which change came first.
+fn join_the_same_second(entries: &mut [Entry]) {
+    for index in 1..entries.len() {
+        let (done, rest) = entries.split_at_mut(index);
+        let last = &done[index - 1];
+        let fits = |entry: &Entry| entry.file.before == last.file.after;
+        if fits(&rest[0]) {
+            continue;
+        }
+        let same = rest.partition_point(|entry| entry.record.time == rest[0].record.time);
+        let next = (1..same).find(|&next| {
+            let id = &rest[next].record.id;
+            // Within one session, the order is known.
+            let is_first = rest[..next]
+                .iter()
+                .all(|entry| entry.record.id.session != id.session);
+            is_first && fits(&rest[next])
+        });
+        if let Some(next) = next {
+            rest[..=next].rotate_right(1);
+        }
+    }
+}
+
+/// The differences are only shown with a repository.
+pub struct Diffs<'a> {
+    pub repo: &'a Repo,
+    pub style: &'a show::Style,
+}
+
+/// The history as a table. `shown` are the chosen records.
+pub fn table(
+    history: &History,
+    shown: &[Row],
+    style: &table::Style,
+    diffs: Option<&Diffs>,
+) -> Result<String, ShowError> {
+    let ids: Vec<&RecordId> = shown.iter().map(|row| &row.record.id).collect();
+    let entries = history.entries.iter();
+    let entries: Vec<&Entry> = entries
+        .filter(|entry| ids.contains(&&entry.record.id))
+        .collect();
+    let times: Vec<Timestamp> = entries.iter().map(|entry| entry.record.time).collect();
+    let times = Times::new(&times, style);
+    let is_near = ids
+        .iter()
+        .all(|id| Some(&id.session) == style.near.as_ref());
+    let is_ai = |entry: &&Entry| entry.record.actor != Actor::Human;
+    let has_ai = entries.iter().any(is_ai);
+
+    let mut lines: Vec<Vec<String>> = Vec::new();
+    let mut texts = Vec::new();
+    for entry in &entries {
+        if let Some(gap) = &entry.gap {
+            let (state, what) = match *gap {
+                Gap::First(state) => (Some(state), "(before the first record)"),
+                Gap::Outside { to: None, .. } => (None, "(deleted outside trops)"),
+                Gap::Outside { from: None, to } => (to, "(created outside trops)"),
+                Gap::Outside { to, .. } => (to, "(changed outside trops)"),
+            };
+            let about = match *gap {
+                Gap::Outside { from, to } => metadata(from, to),
+                Gap::First(_) => String::new(),
+            };
+            let empty = String::new;
+            let version = history.version(state);
+            lines.push(vec![empty(), empty(), version, about, empty(), what.into()]);
+            texts.push(match (diffs, *gap) {
+                (Some(diffs), Gap::Outside { from, to }) => diffs.between(from, to)?,
+                _ => String::new(),
+            });
+        }
+        // As in `trops log`, the files have the ID of their command.
+        let id = entry.file.of.as_ref().unwrap_or(&entry.record.id);
+        lines.push(vec![
+            times.show(entry.record.time),
+            match is_near {
+                true => id.number.to_string(),
+                false => id.to_string(),
+            },
+            history.version(entry.file.after.as_ref()),
+            change(entry.file),
+            match &entry.record.actor {
+                _ if !has_ai => String::new(),
+                Actor::Human => "human".to_owned(),
+                Actor::Ai { tool } => clean(tool),
+            },
+            clean(entry.command.unwrap_or("(file)")),
+        ]);
+        texts.push(match diffs {
+            Some(diffs) => diffs.style.diff(&show::file_diff(entry.file, diffs.repo)?),
+            None => String::new(),
+        });
+    }
+
+    let mut heads = vec!["TIME", "ID", "VERSION", "CHANGE", "BY", "COMMAND"];
+    for column in (0..heads.len() - 1).rev() {
+        if lines.iter().all(|line| line[column].is_empty()) {
+            heads.remove(column);
+            for line in &mut lines {
+                line.remove(column);
+            }
+        }
+    }
+    let widths: Vec<usize> = (0..heads.len() - 1)
+        .map(|column| {
+            let cells: Vec<String> = lines.iter().map(|line| line[column].clone()).collect();
+            widest(heads[column], &cells)
+        })
+        .collect();
+    Ok(table::lines(&heads, &lines, &widths, style.width, &texts))
+}
+
+/// Such as `modified, 0644 -> 0600`.
+fn change(file: &FileChange) -> String {
+    let mut text = file.change.to_string();
+    if let Some(skipped) = file.skipped {
+        text += reason(skipped);
+    }
+    if file.change == Change::Modified {
+        let more = metadata(file.before.as_ref(), file.after.as_ref());
+        if !more.is_empty() {
+            text += &format!(", {more}");
+        }
+    }
+    text
+}
+
+/// What is different apart from the content.
+fn metadata(from: Option<&FileState>, to: Option<&FileState>) -> String {
+    let (Some(from), Some(to)) = (from, to) else {
+        return String::new();
+    };
+    let who = |state: &FileState| format!("{}:{}", state.owner, state.group);
+    let mut parts = Vec::new();
+    for (from, to) in [(who(from), who(to)), (from.mode.clone(), to.mode.clone())] {
+        if from != to {
+            parts.push(format!("{from} -> {to}"));
+        }
+    }
+    parts.join(", ")
+}
+
+impl Diffs<'_> {
+    fn between(
+        &self,
+        from: Option<&FileState>,
+        to: Option<&FileState>,
+    ) -> Result<String, ShowError> {
+        let content = |state: Option<&FileState>| match state {
+            None => Ok(Some(Vec::new())),
+            Some(state) => {
+                let blob = state.blob.as_deref();
+                blob.map(|blob| self.repo.content(blob)).transpose()
+            }
+        };
+        Ok(match (content(from)?, content(to)?) {
+            (Some(from), Some(to)) => self.style.diff(&diff::unified(&from, &to)),
+            _ => String::new(),
+        })
+    }
+}

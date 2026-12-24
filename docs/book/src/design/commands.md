@@ -57,6 +57,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops off` | Stop recording (alias: `offtrops`) |
 | `trops tag '<tag>'` | Tag the work from now on; `--clear` removes tags, `--id <id>` tags an earlier record or session |
 | `trops log` | Show this session as a table |
+| `trops log <file>` | Show the history of one file |
 | `trops show <record>` | Show the details and the diff of one record; `--output` adds the captured output |
 | `trops diff <file>` | Compare a file as it is now with the last recorded copy |
 | `trops capture -- <command>` | Run a command and keep its output |
@@ -210,6 +211,24 @@ TIME      ID  EXIT  COMMAND              FILES
 - What is shown counts as read. It then comes again only if output or a file is added to it.
 - The oldest rows come first. With `--limit`, the rest comes the next time.
 - `--session`, `--host`, `--by` and `--since` cannot be used with it, because what they leave out would count as read.
+
+### The history of a file
+
+`trops log <file>` shows every recorded change of a file, from all sessions of the workspace.
+
+```text
+TIME      ID          VERSION  CHANGE    COMMAND
+                      5626abf            (before the first record)
+10:02:03  k7m2q9x4-2  f719efd  modified  sudo vim /etc/hosts
+                      81c0f3e            (changed outside trops)
+11:30:12  r9t4c2vb-5  2bdf67a  modified  sed -i s/a/b/ /etc/hosts
+```
+
+- **Version:** the start of the content ID. It is long enough to be different for each version of the file. The same content always has the same ID, which is also its Git blob ID. There is none for a deleted file, and for a file that was recorded without its content. The change then says why.
+- **Outside trops:** if the file was not the same before a change as after the one before, someone changed it while trops was off, or in a way that trops cannot see. These rows have no time, because it is not known.
+- `--diff` adds the difference of each change.
+- `--session`, `--tag`, `--by`, `--since` and `--limit` choose changes. `--json` prints the file records, and with `--diff` also their differences.
+- `BY` is shown if an AI changed the file. An edit that it made without a command is shown as `(file)`.
 
 ## What `trops status` shows
 
