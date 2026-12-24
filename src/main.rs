@@ -14,6 +14,7 @@ use trops::add::add;
 use trops::changes::{Changes, Key, answer_look};
 use trops::config::{Config, TropsDir};
 use trops::git::Repo;
+use trops::history::Log;
 use trops::hook::{ClaudeCode, Work};
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::root::Name;
@@ -22,7 +23,8 @@ use trops::show::{self, ShowError};
 use trops::since::Since;
 use trops::table::{Style, table};
 use trops::tags::{self, TagName};
-use trops::view::{self, By, Filter};
+use trops::unread::State;
+use trops::view::{self, By, Filter, Row};
 use trops::{capture, diff, export, history, output, session, session_log, setup, shell, tmux};
 
 /// Record the commands you run and the files you change.
@@ -262,6 +264,12 @@ struct LogOptions {
     /// Show small commands too
     #[arg(long)]
     all: bool,
+    /// Only what this session has not read yet, the oldest first
+    ///
+    /// Looks at the tags of this session, or at --tag, and leaves out the own
+    /// work of this session. What is shown counts as read.
+    #[arg(long, conflicts_with_all = ["session", "host", "by", "since"])]
+    unread: bool,
     /// Print a table for an issue or a document
     #[arg(long, conflicts_with = "json")]
     markdown: bool,
@@ -603,6 +611,9 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
 }
 
 fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
+    if options.unread {
+        return run_unread(options);
+    }
     let logs = history::logs(&trops_dir()?)?;
     let is_everywhere = options.tag.is_some()
         || options.host.is_some()
@@ -635,22 +646,7 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
         all: options.all,
     };
     let view = view::select(&logs, &filter);
-    if view.rows.is_empty() {
-        eprintln!("Nothing to show.");
-    } else if options.json {
-        let no_diff = |_: &_| Ok::<_, serde_json::Error>(None);
-        print(&export::json(&view.rows, no_diff, |_| Ok(None))?)?;
-    } else if options.markdown {
-        print(&export::markdown(&view.rows, &zone))?;
-    } else {
-        let style = Style {
-            width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
-            zone,
-            now,
-            near: current_session()?.or_else(|| history::newest(&logs)),
-        };
-        print(&table(&view.rows, &style))?;
-    }
+    print_rows(&logs, &view.rows, zone, options.json, options.markdown)?;
     match view.earlier {
         0 => {}
         1 => eprintln!("One earlier row is not shown, because of --limit."),
@@ -661,11 +657,83 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
         1 => eprintln!("One small command is not shown. Use --all to see it."),
         hidden => eprintln!("{hidden} small commands are not shown. Use --all to see them."),
     }
+    warn_of_unreadable(&logs);
+    Ok(())
+}
+
+fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    let session = required_session()?;
+    let tags = match options.tag {
+        Some(tag) => vec![String::from(tag)],
+        None => tags::current(&dir, &session)?,
+    };
+    if tags.is_empty() {
+        return Err(
+            "this session has no tag. Say which one: trops log --unread --tag <tag>".into(),
+        );
+    }
+    let logs = history::logs(&dir)?;
+    let filter = Filter {
+        all: options.all,
+        ..Filter::default()
+    };
+    let mut rows = view::select(&logs, &filter).rows;
+    rows.retain(|row| row.record.id.session != session);
+    let mut state = State::load(&dir, &session)?;
+    let limit = options.limit.map(NonZeroUsize::get);
+    let left = state.read(&logs, &mut rows, &tags, limit);
+    print_rows(
+        &logs,
+        &rows,
+        TimeZone::system(),
+        options.json,
+        options.markdown,
+    )?;
+    // Only now, so that nothing is lost if it could not be printed.
+    state.save(&dir, &session)?;
+    match left {
+        0 => {}
+        1 => eprintln!("One more row is unread, because of --limit. Run this again to see it."),
+        left => eprintln!(
+            "{left} more rows are unread, because of --limit. Run this again to see them."
+        ),
+    }
+    warn_of_unreadable(&logs);
+    Ok(())
+}
+
+fn print_rows(
+    logs: &[Log],
+    rows: &[Row],
+    zone: TimeZone,
+    is_json: bool,
+    is_markdown: bool,
+) -> Result<(), Box<dyn Error>> {
+    if rows.is_empty() {
+        eprintln!("Nothing to show.");
+    } else if is_json {
+        let no_diff = |_: &_| Ok::<_, serde_json::Error>(None);
+        print(&export::json(rows, no_diff, |_| Ok(None))?)?;
+    } else if is_markdown {
+        print(&export::markdown(rows, &zone))?;
+    } else {
+        let style = Style {
+            width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
+            zone,
+            now: session::now(),
+            near: current_session()?.or_else(|| history::newest(logs)),
+        };
+        print(&table(rows, &style))?;
+    }
+    Ok(())
+}
+
+fn warn_of_unreadable(logs: &[Log]) {
     let unreadable: usize = logs.iter().map(|log| log.unreadable.len()).sum();
     if unreadable > 0 {
         eprintln!("trops: {unreadable} lines in the logs could not be read.");
     }
-    Ok(())
 }
 
 fn run_show(record: &str, output: bool, json: bool) -> Result<(), Box<dyn Error>> {

@@ -25,5 +25,6 @@ pub mod since;
 pub mod table;
 pub mod tags;
 pub mod tmux;
+pub mod unread;
 pub mod users;
 pub mod view;

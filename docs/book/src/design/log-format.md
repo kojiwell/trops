@@ -102,17 +102,18 @@ $TROPS_DIR/
 
 ## Remembering what an AI session has read
 
-Remembering only a time would miss records: work from another host can arrive after a sync with an older time. Instead, trops keeps the last record number read **for each tag and each log**.
+Remembering only a time would miss records: work from another host can arrive after a sync with an older time. Instead, trops keeps the last record number read **for each tag and each log**, and what was left out of a list that was cut short.
 
 `state/read/p3w8d5nh.json`:
 
 ```json
-{"app#12": {"k7m2q9x4": 6, "r9t4c2vb": 14}}
+{"app#12": {"read": {"k7m2q9x4": 6, "r9t4c2vb": 14}, "rest": ["r9t4c2vb-13"]}}
 ```
 
 - In a known log, records with a higher number are new.
 - In a log that is not listed, every record with the tag is new. This covers logs that arrive late.
 - When a tag is added afterwards, the records it points to also count as new.
+- When output or a file is added to a command that was read before, the command counts as new.
 - If a list is cut short, trops says so, and the unread rest is returned next time.
 - This file is local and is not synced, because an AI session runs on one host.
 

@@ -202,6 +202,15 @@ TIME      ID  EXIT  COMMAND              FILES
 - `--json` prints one record on each line, in the format of [the log](log-format.md#one-log-line). A command is followed by the files that it changed and the output that was kept. There are two differences: `tags` includes the tags that were added afterwards, and every record has the `host` and `workspace` of its session.
 - Both leave out small commands, unless `--all` is given. What was left out is said on the error output, so it does not get mixed up with the result.
 
+### Only what is new
+
+`trops log --unread` shows what the session of the current shell has not read yet. It is made for AI tools, but it works for a person too.
+
+- It looks at the tags of the session, or at the one in `--tag`. It leaves out the work of the session itself.
+- What is shown counts as read. It then comes again only if output or a file is added to it.
+- The oldest rows come first. With `--limit`, the rest comes the next time.
+- `--session`, `--host`, `--by` and `--since` cannot be used with it, because what they leave out would count as read.
+
 ## What `trops status` shows
 
 ```text
