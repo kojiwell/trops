@@ -41,7 +41,7 @@ eval "$(trops shell-init bash)"   # in ~/.bashrc
 trops looks at the files that a command line names, before the command starts and after it ends. If a file is different, it stores both versions and writes a `file` record.
 
 - **Which files:** the words of the line, with quotes, variables, `~`, `{a,b}`, `*` and `>` read as the shell does. With `cp`, `mv` and similar commands, the files in the target directory are included. New files, deleted files, and changes to the owner or mode alone are recorded too.
-- **Which files are not found:** those that the line does not name, such as files changed inside a script, or by `make` or `git pull`. Directories are not searched, and folders such as `/etc` are not watched. Record such a file with `trops add <file>`.
+- **Which files are not found:** those that the line does not name, such as files changed inside a script, or by `make` or `git pull`. Files that are opened inside an editor are found if [the editor reports them](../editors.md). Directories are not searched, and folders such as `/etc` are not watched. Record such a file with `trops add <file>`.
 - **Commands that only read**, such as `cat`, `less` and `tail`, are not checked. Otherwise a growing log would look as if `tail -f` had changed it.
 - **Files that only root can read** are read with `sudo -n`, which never asks for a password, and only when the command itself was started with `sudo`. If that fails, the file is recorded without its content. This happens before the first `sudo` in a while, because no password has been given yet. If even the directory is closed, trops cannot tell that a file was there, so it says that the file was modified.
 - **Size:** files over 1 MB are recorded without their content. The same goes for the files after the first 20 MB of one command.
@@ -69,7 +69,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops shell-init zsh` | Print the shell setup, for zsh or bash |
 | `trops sync` | Exchange records with the other hosts |
 | `trops status` | Show the workspace, session, tags and sync state |
-| `trops record-file <file>` | Used by hooks: call it with `--before` before an edit, and without it afterwards |
+| `trops record-file <file>` | Used by hooks and editors: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
 Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
@@ -142,6 +142,10 @@ trops record-file --by ai --tool some-agent /etc/hosts
 - Several edits and commands can go on at the same time.
 - If there was no call with `--before`, trops compares the file with the version that was last recorded, like `trops add`.
 - The record belongs to no command, so it has no `of` field.
+
+### Files that an editor saves
+
+An editor makes the same two calls without `--by` and `--tool`, around each time it saves a file. If a command that is still running names the file, these calls do nothing, because the file is then recorded with that command. [Recording files inside an editor](../editors.md) describes the setup.
 
 ## Notes
 

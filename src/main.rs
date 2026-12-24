@@ -217,7 +217,8 @@ enum Command {
         #[arg(value_name = "COMMAND", allow_hyphen_values = true)]
         command: Option<String>,
     },
-    /// Record a file that an AI edits without a command, for hooks of AI tools
+    /// Record a file that is edited without a command, for hooks of AI tools and
+    /// editors
     ///
     /// Call it with --before just before the edit, and without it afterwards.
     RecordFile {
@@ -528,6 +529,10 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let dir = trops_dir()?;
             let session = session_of(&dir, &who)?;
             let work = work(&dir, &session);
+            // The hook of an AI tool reports edits that belong to no command.
+            if who.tool.is_none() && work.is_left_to_the_shell(&file)? {
+                return Ok(ExitCode::SUCCESS);
+            }
             if before {
                 work.before_edit(&file)?;
             } else {

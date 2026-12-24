@@ -85,6 +85,17 @@ impl Work<'_> {
     }
 }
 
+impl Work<'_> {
+    /// An editor was started by a command, and reports each file that it saves.
+    /// Files that the command names are left to the shell.
+    pub fn is_left_to_the_shell(&self, file: &Path) -> Result<bool, HookError> {
+        let file = full(file);
+        Ok(self
+            .changes(Key::file(&file))
+            .is_named_by_a_command(&file)?)
+    }
+}
+
 fn full(file: &Path) -> PathBuf {
     full_path(file).unwrap_or_else(|_| file.to_owned())
 }
