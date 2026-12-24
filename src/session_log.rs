@@ -181,8 +181,8 @@ struct End {
     unfinished: bool,
 }
 
-/// The first record of a log: who works where.
-pub fn session(path: &Path) -> Result<Session, LogError> {
+/// The first record of a log: when it started, and who works where.
+pub fn session(path: &Path) -> Result<(Timestamp, Session), LogError> {
     let io = |source| LogError::Io {
         path: path.to_owned(),
         source,
@@ -191,8 +191,9 @@ pub fn session(path: &Path) -> Result<Session, LogError> {
     BufReader::new(File::open(path).map_err(io)?)
         .read_until(b'\n', &mut line)
         .map_err(io)?;
-    match serde_json::from_slice::<Record>(&line)?.details {
-        Details::Session(session) => Ok(session),
+    let record: Record = serde_json::from_slice(&line)?;
+    match record.details {
+        Details::Session(session) => Ok((record.time, session)),
         _ => Err(LogError::NoSession {
             path: path.to_owned(),
         }),

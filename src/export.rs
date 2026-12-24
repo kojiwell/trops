@@ -3,7 +3,7 @@
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
-use crate::record::{Details, FileChange, Record};
+use crate::record::{Details, FileChange, Output, Record};
 use crate::table::{File, clean, differs, what};
 use crate::view::Row;
 
@@ -58,10 +58,12 @@ fn code(text: &str) -> String {
 }
 
 /// One record on each line, in the format of the logs. A command is followed
-/// by the files that it changed. `diff` can add what changed in a file.
+/// by the files that it changed and the output that was kept. `diff` and `text`
+/// can add what they contain.
 pub fn json<E: From<serde_json::Error>>(
     rows: &[Row],
     diff: impl Fn(&FileChange) -> Result<Option<String>, E>,
+    text: impl Fn(&Output) -> Result<Option<String>, E>,
 ) -> Result<String, E> {
     #[derive(Serialize)]
     struct Line<'a> {
@@ -71,18 +73,23 @@ pub fn json<E: From<serde_json::Error>>(
         workspace: &'a Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         diff: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     }
 
-    let mut text = String::new();
+    let mut lines = String::new();
     for row in rows {
         let files = row.files.iter().map(|(record, _)| *record);
-        let others = files.filter(|record| record.id != row.record.id);
+        let outputs = row.outputs.iter().map(|(record, _)| *record);
+        let others = files
+            .chain(outputs)
+            .filter(|record| record.id != row.record.id);
         for record in std::iter::once(row.record).chain(others) {
             let record = Record {
                 tags: row.tags.clone(),
                 ..record.clone()
             };
-            text += &serde_json::to_string(&Line {
+            lines += &serde_json::to_string(&Line {
                 record: &record,
                 host: &row.session.host,
                 workspace: &row.session.workspace,
@@ -90,9 +97,13 @@ pub fn json<E: From<serde_json::Error>>(
                     Details::File(file) => diff(file)?,
                     _ => None,
                 },
+                text: match &record.details {
+                    Details::Output(output) => text(output)?,
+                    _ => None,
+                },
             })?;
-            text.push('\n');
+            lines.push('\n');
         }
     }
-    Ok(text)
+    Ok(lines)
 }

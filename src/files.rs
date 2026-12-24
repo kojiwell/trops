@@ -214,6 +214,18 @@ impl<'a> Store<'a> {
         Ok(Repo::new(repo).commit(&places, &message)?)
     }
 
+    /// Commits a file that trops itself made. `place` is below the root.
+    pub fn save_own(&self, place: &Path, content: &[u8], message: &str) -> Result<(), FileError> {
+        let repo = self.dir.repo();
+        let place = Path::new(&self.root.folder()).join(place);
+        let copy = repo.join(&place);
+        let _lock = git::lock(self.dir).map_err(io_error(&self.dir.repo_lock()))?;
+        make_room(&repo, &place)
+            .and_then(|()| write_private(&copy, content))
+            .map_err(io_error(&copy))?;
+        Ok(Repo::new(repo).commit(&[place], message)?)
+    }
+
     /// `/etc/hosts` is kept in `host1/files/etc/hosts`.
     fn place_in_repo(&self, path: &Path) -> PathBuf {
         let mut place = Path::new(&self.root.folder()).join("files");

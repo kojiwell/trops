@@ -4,7 +4,7 @@ trops records the commands you run and the files you change, without you having 
 
 This repository is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), written in Rust for macOS and Linux and built together with AI. The program is still called `trops`, and will replace the current one.
 
-> **Status:** early work. Recording and looking back works on one host. Keeping the output of commands, working with AI, and sharing between hosts are designed, but do not work yet.
+> **Status:** early work. Recording and looking back works on one host. Working with AI and sharing between hosts are designed, but do not work yet.
 
 ## What it does
 
@@ -13,10 +13,11 @@ This repository is a from-scratch redesign of [trops](https://github.com/kojiwel
 - **Show what changed in a file.** Each change is recorded with a diff, the owner and the mode.
 - **Mask secrets before writing.** Passwords and tokens are masked, and files such as private keys are left out. This cannot catch everything.
 
+- **Keep output when you ask for it.** Command output is not recorded unless you want it.
+
 Planned:
 
 - **Put human and AI work in one log.** An AI can read what you did and continue from there, and you can see what the AI did.
-- **Keep output when you ask for it.** Command output is not recorded unless you want it.
 - **Share between hosts.** Records are shared through NFS or a Git repository.
 
 ## Install
@@ -97,6 +98,7 @@ trops show 5
 | `trops log --markdown` | Print the table for an issue or a document |
 | `trops show <record>` | Show one record, with the diffs of its files |
 | `trops diff <file>` | Compare a file as it is now with the last recorded copy |
+| `trops capture -- <command>` | Run a command and keep its output. `trops show <record> --output` shows it |
 | `trops add <file>` | Record a file now, for example after a script changed it |
 
 `trops <command> --help` explains the options. Some things to know:

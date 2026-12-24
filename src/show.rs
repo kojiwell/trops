@@ -12,7 +12,7 @@ use crate::diff;
 use crate::files::{self, Found, FoundFile};
 use crate::git::{GitError, Repo};
 use crate::history::{self, Last};
-use crate::record::{Actor, Details, FileChange, FileState, RecordId, Skipped};
+use crate::record::{Actor, Details, FileChange, FileState, Output, RecordId, Skipped};
 use crate::root::Root;
 use crate::session_log::LogError;
 use crate::table::File;
@@ -78,7 +78,12 @@ impl Style {
 }
 
 /// Every field of the record, and what changed in its files.
-pub fn record(row: &Row, repo: &Repo, style: &Style) -> Result<String, ShowError> {
+pub fn record(
+    row: &Row,
+    repo: &Repo,
+    style: &Style,
+    with_output: bool,
+) -> Result<String, ShowError> {
     let (record, session) = (row.record, row.session);
     let mut fields = vec![
         ("Record", record.id.to_string()),
@@ -107,6 +112,10 @@ pub fn record(row: &Row, repo: &Repo, style: &Style) -> Result<String, ShowError
             add("Command", Some(command.command.clone()));
             add("Exit code", Some(command.exit.to_string()));
             add("Duration", Some(duration(command.ms)));
+            for (_, output) in row.outputs.iter().filter(|_| !with_output) {
+                let size = format!("{} bytes. Add --output to see it", output.bytes);
+                add("Output", Some(size));
+            }
         }
         Details::File(file) => add("Command", file.of.as_ref().map(ToString::to_string)),
         Details::Output(output) => {
@@ -132,6 +141,20 @@ pub fn record(row: &Row, repo: &Repo, style: &Style) -> Result<String, ShowError
         text += &format!("\n{} {}\n", shown.path, shown.about);
         text += &style.diff(&file_diff(file, repo)?);
     }
+    for (_, output) in row.outputs.iter().filter(|_| with_output) {
+        text += &format!("\nOutput ({} bytes", output.bytes);
+        if output.omitted > 0 {
+            text += &format!(", {} left out", output.omitted);
+        }
+        if output.masked > 0 {
+            text += &format!(", {} masked", output.masked);
+        }
+        text += "):\n";
+        text += &style.text(&output_text(output, repo)?);
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+    }
     Ok(text)
 }
 
@@ -149,6 +172,11 @@ pub fn file_diff(file: &FileChange, repo: &Repo) -> Result<String, ShowError> {
         (Some(before), Some(after)) => diff::unified(&before, &after),
         _ => String::new(),
     })
+}
+
+pub fn output_text(output: &Output, repo: &Repo) -> Result<String, ShowError> {
+    let text = repo.content(&output.blob)?;
+    Ok(String::from_utf8_lossy(&text).into_owned())
 }
 
 fn duration(ms: u64) -> String {
