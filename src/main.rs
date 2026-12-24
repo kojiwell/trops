@@ -28,7 +28,9 @@ use trops::tags::{self, TagName};
 use trops::unread::State;
 use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
-use trops::{capture, diff, export, history, output, session, session_log, setup, shell, tmux};
+use trops::{
+    capture, diff, export, file_list, history, output, session, session_log, setup, shell, tmux,
+};
 
 /// Record the commands you run and the files you change.
 #[derive(Parser)]
@@ -76,6 +78,29 @@ enum Command {
         /// Also show the output that was kept with trops capture
         #[arg(long)]
         output: bool,
+        /// Print one JSON object on each line
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the files that were recorded in this workspace
+    ///
+    /// These are the files that changed while trops was on, from all sessions.
+    /// trops does not watch them, so later changes from outside are not counted.
+    Files {
+        /// Only this file, or the files below this directory
+        path: Option<PathBuf>,
+        /// Only changes with this tag
+        #[arg(long)]
+        tag: Option<TagName>,
+        /// Only changes of this session
+        #[arg(long, value_name = "ID")]
+        session: Option<SessionId>,
+        /// Only changes by people, or only those by AI tools
+        #[arg(long)]
+        by: Option<By>,
+        /// Only changes since then, such as 2h, 3d, 10:00 or 2026-12-24
+        #[arg(long, value_name = "TIME")]
+        since: Option<Since>,
         /// Print one JSON object on each line
         #[arg(long)]
         json: bool,
@@ -382,6 +407,46 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         } => run_show(&record, output, json)?,
         Command::Capture { last: true, .. } => run_capture_last()?,
         Command::Capture { command, .. } => return run_capture(&command),
+        Command::Files {
+            path,
+            tag,
+            session,
+            by,
+            since,
+            json,
+        } => {
+            let dir = trops_dir()?;
+            let root = current_root(&dir)?;
+            let mut logs = history::logs(&dir)?;
+            logs.retain(|log| versions::is_of(log, &root));
+            let (zone, now) = (TimeZone::system(), session::now());
+            let since = since.map(|since| since.timestamp(now, &zone));
+            let filter = Filter {
+                session,
+                tag: tag.map(String::from),
+                by,
+                since: since.transpose()?,
+                all: true,
+                ..Filter::default()
+            };
+            let rows = view::select(&logs, &filter).rows;
+            let path = path.map(|path| full_path(&path)).transpose()?;
+            let files = file_list::list(&rows, path.as_deref());
+            if files.is_empty() {
+                eprintln!("Nothing to show.");
+            } else if json {
+                print(&file_list::json(&files)?)?;
+            } else {
+                let style = Style {
+                    width: None,
+                    zone,
+                    now,
+                    near: None,
+                };
+                print(&file_list::table(&files, &style))?;
+            }
+            warn_of_unreadable(&logs);
+        }
         Command::Diff { file, from, to } => {
             let dir = trops_dir()?;
             let root = current_root(&dir)?;

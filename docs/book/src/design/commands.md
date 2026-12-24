@@ -57,6 +57,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops off` | Stop recording (alias: `offtrops`) |
 | `trops tag '<tag>'` | Tag the work from now on; `--clear` removes tags, `--id <id>` tags an earlier record or session |
 | `trops log` | Show this session as a table |
+| `trops files` | List the files that were recorded |
 | `trops log <file>` | Show the history of one file |
 | `trops show <record>` | Show the details and the diff of one record; `--output` adds the captured output |
 | `trops diff <file>` | Show what the last change did to a file; `trops diff <file> <version>` compares with a version from its history |
@@ -211,6 +212,21 @@ TIME      ID  EXIT  COMMAND              FILES
 - What is shown counts as read. It then comes again only if output or a file is added to it.
 - The oldest rows come first. With `--limit`, the rest comes the next time.
 - `--session`, `--host`, `--by` and `--since` cannot be used with it, because what they leave out would count as read.
+
+### The files that were recorded
+
+`trops files` lists each file of the workspace once, the one that changed last at the end.
+
+```text
+LAST CHANGE  CHANGES  FILE
+12-23 09:12  1        /etc/some-tool.conf (deleted)
+12-24 11:30  2        /etc/hosts
+```
+
+- These are the files that changed while trops was on, or were added with `trops add`. trops does not watch them, so later changes from outside are not counted.
+- Deleted files, and those without recorded content, are marked.
+- `trops files /etc` shows only the files below `/etc`.
+- `--session`, `--tag`, `--by` and `--since` choose changes, and only those are counted. `--json` prints one file on each line.
 
 ### The history of a file
 
