@@ -1,16 +1,35 @@
 //! Runs Git in the repository of trops.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::config::TropsDir;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
     #[error("cannot start git: {0}")]
     Start(io::Error),
+    #[error("cannot write the attributes of the repository: {0}")]
+    Attributes(io::Error),
     #[error("git {command} failed: {message}")]
     Failed { command: String, message: String },
+}
+
+/// Waits until no other program changes the repository, and keeps others out
+/// until the result is dropped. The working tree and the index can only be
+/// used by one at a time.
+pub fn lock(dir: &TropsDir) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(dir.repo_lock())?;
+    file.lock()?;
+    Ok(file)
 }
 
 #[derive(Debug, Clone)]
@@ -33,17 +52,47 @@ impl Repo {
             ("user.email", &format!("{user}@{host}")),
             ("commit.gpgSign", "false"),
             ("core.hooksPath", "/dev/null"),
+            // After a commit, Git can start to tidy up in the background. With
+            // Git 2.54, the next commit was sometimes lost when both ran at
+            // the same time.
+            ("maintenance.auto", "false"),
+            ("gc.auto", "0"),
             // Files are stored exactly as they are.
             ("core.autocrlf", "false"),
+            // These refuse names that are special only on other systems.
+            ("core.protectNTFS", "false"),
+            ("core.protectHFS", "false"),
             ("core.excludesFile", "/dev/null"),
             ("core.attributesFile", "/dev/null"),
         ] {
             self.run(["config", "--local", key, value])?;
         }
-        Ok(())
+        // A recorded `.gitattributes` must not change how its neighbours are
+        // stored. This file is stronger than those in the repository.
+        let info = self.path.join(".git/info");
+        fs::create_dir_all(&info)
+            .and_then(|()| {
+                let rules = "* -text -ident -filter -working-tree-encoding\n";
+                fs::write(info.join("attributes"), rules)
+            })
+            .map_err(GitError::Attributes)
     }
 
-    /// Commits one file. Does nothing if it is already committed as it is.
+    /// The ID of the content of a file that was committed.
+    pub fn blob_id(&self, file: &Path) -> Result<String, GitError> {
+        let mut object = OsString::from("HEAD:");
+        object.push(file);
+        let id = self.run([OsStr::new("rev-parse"), OsStr::new("--verify"), &object])?;
+        Ok(String::from_utf8_lossy(&id).trim().to_owned())
+    }
+
+    /// The content that belongs to an ID.
+    pub fn content(&self, blob: &str) -> Result<Vec<u8>, GitError> {
+        self.run(["cat-file", "blob", blob])
+    }
+
+    /// Commits one file. The caller makes sure that nobody else uses the
+    /// repository at the same time. Does nothing if it is already committed as it is.
     pub fn commit(&self, file: &Path, message: &str) -> Result<(), GitError> {
         let file = file.as_os_str();
         self.run([
@@ -65,9 +114,6 @@ impl Repo {
                 OsStr::new("commit"),
                 OsStr::new("--quiet"),
                 OsStr::new(&message),
-                OsStr::new("--only"),
-                OsStr::new("--"),
-                file,
             ])?;
         }
         Ok(())

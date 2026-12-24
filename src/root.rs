@@ -58,8 +58,8 @@ impl fmt::Display for Name {
 impl Name {
     /// The name of this host, without its domain.
     pub fn of_this_host() -> Result<Self, InvalidName> {
-        let system = rustix::system::uname();
-        let full = system.nodename().to_string_lossy();
+        let full = nix::unistd::gethostname().unwrap_or_default();
+        let full = full.to_string_lossy();
         full.split('.').next().unwrap_or_default().parse()
     }
 }

@@ -58,6 +58,11 @@ impl TropsDir {
         self.0.join("repo")
     }
 
+    /// Held while a program changes the repository.
+    pub fn repo_lock(&self) -> PathBuf {
+        self.0.join("state/repo.lock")
+    }
+
     /// The tags that are set in each session.
     pub fn tags_state(&self) -> PathBuf {
         self.0.join("state/tags")

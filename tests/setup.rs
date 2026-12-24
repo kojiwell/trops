@@ -76,8 +76,8 @@ fn assert_refused(output: &Output, reason: &str) {
     assert!(message.contains(reason), "{message}");
 }
 
-/// Every file below a directory, with its content. Leaves out `.git`, where
-/// Git can still be tidying up in the background after a commit.
+/// Every file below a directory, with its content. Leaves out `.git`, which
+/// is compared by its newest commit.
 fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();
     for entry in fs::read_dir(dir).unwrap() {
