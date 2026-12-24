@@ -91,6 +91,17 @@ pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupErro
     })
 }
 
+/// The name of this host in the records. Fails if trops is not set up.
+pub fn host(dir: &TropsDir) -> Result<Name, SetupError> {
+    match existing_config(dir)? {
+        Some(config) => Ok(config.host),
+        None => Err(SetupError::NotSetUp(
+            "trops".to_owned(),
+            "trops setup".to_owned(),
+        )),
+    }
+}
+
 /// The root for new records. It must have been set up before.
 pub fn existing_root(dir: &TropsDir, workspace: Option<Name>) -> Result<Root, SetupError> {
     let advice = match &workspace {

@@ -9,6 +9,9 @@ function trops {
     case "${1-}" in
         on) shift; __trops_on "$@" ;;
         off) shift; __trops_off "$@" ;;
+        # TROPS_SESSION alone does not tell, because a shell inside this one
+        # has it too and does not record.
+        status) shift; "$__trops_program" status ${__trops_session:+--on} "$@" ;;
         *) "$__trops_program" "$@" ;;
     esac
 }

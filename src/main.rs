@@ -20,7 +20,7 @@ use trops::since::Since;
 use trops::table::{Style, table};
 use trops::tags::{self, TagName};
 use trops::view::{self, By, Filter};
-use trops::{export, history, session, setup, shell};
+use trops::{export, history, session, session_log, setup, shell};
 
 /// Record the commands you run and the files you change.
 #[derive(Parser)]
@@ -59,6 +59,12 @@ enum Command {
     },
     /// Compare a file as it is now with the last recorded copy
     Diff { file: PathBuf },
+    /// Show whether trops is recording, and where to
+    Status {
+        /// Used by the shell setup: this shell is recording
+        #[arg(long, hide = true)]
+        on: bool,
+    },
     /// Tag the work from now on
     ///
     /// Without a tag, shows the tags that are set. New tags replace the ones
@@ -219,6 +225,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 &show_style(),
             )?)?;
         }
+        Command::Status { on } => run_status(on)?,
         Command::Setup { workspace } => run_setup(workspace)?,
         Command::RecordShell {
             session,
@@ -399,6 +406,49 @@ fn run_show(record: &str, json: bool) -> Result<(), Box<dyn Error>> {
         show::record(&row, &repo, &show_style())?
     };
     print(&text)?;
+    Ok(())
+}
+
+fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    let session = current_session()?;
+    let mut fields = Vec::new();
+    let workspace = |name: Option<&str>| name.unwrap_or("none").to_owned();
+    if let (true, Some(session)) = (on, &session) {
+        let contents = session_log::read(&dir.live_log(session))?;
+        let first = contents.records.first().ok_or("the log is empty")?;
+        let start = first.time.to_zoned_datetime(TimeZone::system());
+        let start = start.strftime("%Y-%m-%d %H:%M");
+        fields.push(("Recording", "on".to_owned()));
+        fields.push(("Session", format!("{session}, since {start}")));
+        fields.push(("Records", contents.records.len().to_string()));
+        match tags::current(&dir, session)?.as_slice() {
+            [] => fields.push(("Tags", "none".to_owned())),
+            tags => fields.push(("Tags", tags.join(", "))),
+        }
+        let root = session::root(&dir, session)?;
+        fields.push((
+            "Workspace",
+            workspace(root.workspace.as_ref().map(AsRef::as_ref)),
+        ));
+        fields.push(("Host", root.host.to_string()));
+    } else {
+        // Also finds out whether trops is set up.
+        let host = setup::host(&dir)?;
+        let advice = "off in this shell. Run trops on to start";
+        fields.push(("Recording", advice.to_owned()));
+        if let Some(session) = session {
+            fields.push((
+                "Session",
+                format!("{session}, of the shell that started this one"),
+            ));
+        }
+        fields.push(("Host", host.to_string()));
+    }
+    fields.push(("Directory", dir.path().display().to_string()));
+    for (name, value) in fields {
+        println!("{:<11}{value}", format!("{name}:"));
+    }
     Ok(())
 }
 
