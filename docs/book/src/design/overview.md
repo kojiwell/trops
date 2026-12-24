@@ -1,6 +1,6 @@
 # Overview
 
-re-trops is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), built together with AI. The goal is to match or exceed what trops does.
+trops is a from-scratch redesign of [trops-legacy](https://github.com/kojiwell/trops-legacy), built together with AI. The goal is to match or exceed what trops-legacy does.
 
 This part of the book records the design, and how far each part of it is agreed. Each section is marked with its status:
 
@@ -33,7 +33,7 @@ Even after setting it up, the information was hard to bring together in one plac
 
 - It must run on both macOS and Linux. (Decided)
 - The implementation language is Rust. (Decided)
-- The repository stays private for now. (Decided)
+- The repository is public. (Decided)
 
 ## Status at a glance
 
@@ -62,7 +62,7 @@ Even after setting it up, the information was hard to bring together in one plac
 | `trops log` shows a tidy table by default: its columns, and the small commands it leaves out | Decided |
 | No web view in the first version | Decided |
 | Runs on both macOS and Linux | Decided |
-| Repository is private for now | Decided |
+| Repository is public | Decided |
 | All documentation in this repository is in English | Decided |
 | Documentation is a book, built with mdBook | Decided |
 | Implementation language: Rust | Decided |

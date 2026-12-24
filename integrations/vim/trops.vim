@@ -1,7 +1,7 @@
 " Records the files that are saved inside Vim, also those that were not named
 " on the command line. Add a line to ~/.vimrc to use it:
 "
-"   source /path/to/re-trops/integrations/vim/trops.vim
+"   source /path/to/trops/integrations/vim/trops.vim
 "
 " It does nothing where trops is not on, and it never stops Vim from saving.
 

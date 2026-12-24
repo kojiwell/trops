@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>re-trops: ideas</title>
+<title>trops: ideas</title>
 <style>
   :root {
     --ink: #14231f;
@@ -97,8 +97,8 @@
 
 <section class="slide">
   <div class="body" style="justify-content:center; gap:34px">
-    <h1>re-trops</h1>
-    <p class="lead">Ideas for a from-scratch redesign of trops, a tool that records the commands you run and the files you change. No code has been written yet.</p>
+    <h1>trops</h1>
+    <p class="lead">Ideas for a from-scratch redesign of trops-legacy, a tool that records the commands you run and the files you change. No code has been written yet.</p>
     <div style="display:grid; grid-template-columns:auto 1fr; gap:18px 24px; align-items:center; margin-top:16px">
       <span class="tag d">Decided</span><p>Solid. Agreed, and changed only on purpose.</p>
       <span class="tag o">Open</span><p>Dashed, on a warm background. Still under discussion.</p>
@@ -148,7 +148,7 @@
           <li>Five rules that keep the sharing layout safe</li>
           <li>Command names, options and defaults</li>
           <li>macOS and Linux, written in Rust</li>
-          <li>Private repository for now, documentation in English</li>
+          <li>Public repository, documentation in English</li>
         </ul>
       </div>
       <div class="card o" style="background:var(--open-paper)">
@@ -540,7 +540,7 @@ trops log --unread --json      trops show &lt;record&gt; --output --json</pre></
   <div class="head"><h2>What happens to the old commands</h2><span class="tag d">Decided</span></div>
   <div class="body" style="gap:14px">
     <table>
-      <tr><th style="width:38%">trops today</th><th style="width:30%">re-trops</th><th>Why</th></tr>
+      <tr><th style="width:38%">trops-legacy</th><th style="width:30%">trops</th><th>Why</th></tr>
       <tr><td><code>ontrops &lt;env&gt;</code>, <code>offtrops</code></td><td><code>trops on [workspace]</code>, <code>off</code></td><td>Old names stay as aliases</td></tr>
       <tr><td><code>ttags</code></td><td><code>trops tag</code></td><td>The first <code>t</code> was hard to guess</td></tr>
       <tr><td><code>trops env create</code></td><td><code>trops setup</code></td><td>Done once for each host or workspace</td></tr>

@@ -7,8 +7,8 @@ An AI tool can call a program of your choice before and after each step. These c
 The hooks are ready-made. Install trops and run `trops setup` first, and then:
 
 ```sh
-claude plugin marketplace add kojiwell/re-trops
-claude plugin install trops@re-trops
+claude plugin marketplace add kojiwell/trops
+claude plugin install trops@trops
 ```
 
 Start Claude Code again. To see what it did:
@@ -25,11 +25,11 @@ trops log --by ai
 To turn it off, and on again:
 
 ```sh
-claude plugin disable trops@re-trops
-claude plugin enable trops@re-trops
+claude plugin disable trops@trops
+claude plugin enable trops@trops
 ```
 
-`claude plugin uninstall trops@re-trops` removes it. The records stay.
+`claude plugin uninstall trops@trops` removes it. The records stay.
 
 ### When Claude is stuck
 

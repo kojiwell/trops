@@ -7,10 +7,10 @@ It also has a skill, `trops-records`. With it, Claude reads what you and others 
 Install trops and run `trops setup` first. Then:
 
 ```sh
-claude plugin marketplace add kojiwell/re-trops
-claude plugin install trops@re-trops
+claude plugin marketplace add kojiwell/trops
+claude plugin install trops@trops
 ```
 
-To stop recording, run `claude plugin disable trops@re-trops`.
+To stop recording, run `claude plugin disable trops@trops`.
 
 How it works, and how to do the same for another AI tool, is described in `docs/book/src/ai-tools.md`.

@@ -6,10 +6,10 @@ A file that you open from inside the editor is not on the command line, so trops
 
 ## Vim
 
-Add one line to `~/.vimrc`, with the path of your copy of the re-trops repository:
+Add one line to `~/.vimrc`, with the path of your copy of the trops repository:
 
 ```vim
-source ~/re-trops/integrations/vim/trops.vim
+source ~/trops/integrations/vim/trops.vim
 ```
 
 From then on, each file that you save in a shell where trops is on is recorded:
