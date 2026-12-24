@@ -4,8 +4,9 @@ version = "1.0.0-alpha.0"
 edition = "2024"
 description = "Record the commands you run and the files you change"
 license = "MIT"
-# Not ready for a package registry yet.
-publish = false
+repository = "https://github.com/kojiwell/trops"
+# Not needed to build, test or use the program.
+exclude = ["/.github", "/.gitignore", "/CLAUDE.md", "/docs/book", "/docs/deck"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
