@@ -114,6 +114,30 @@ impl Changes<'_> {
         self.keep(self.named(line, cwd)?)
     }
 
+    /// If a running command of this session names the file. What happens to it
+    /// is then recorded with that command.
+    pub fn is_named_by_a_command(&self, path: &Path) -> Result<bool, ChangesError> {
+        let all = self.dir.before(self.session);
+        let entries = match fs::read_dir(&all) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            entries => entries.map_err(io_error(&all))?,
+        };
+        for entry in entries.flatten() {
+            // Edits have a place of their own there, too.
+            if entry.file_name().to_string_lossy().starts_with("file-") {
+                continue;
+            }
+            let found = read_json::<Before>(&entry.path().join("found.json"))?;
+            if found.is_some_and(|before| {
+                before.missing.contains(&hash(path))
+                    || before.files.iter().any(|file| file.path == path)
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Keeps one file as it is now, before an AI edits it.
     pub fn before_edit(&self, path: &Path) -> Result<(), ChangesError> {
         self.keep(vec![one_file(path)])

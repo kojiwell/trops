@@ -4,6 +4,7 @@
 
 # Using trops
 
+- [Recording files inside an editor](editors.md)
 - [Recording an AI tool](ai-tools.md)
 - [Reading a log by hand](reading-a-log.md)
 

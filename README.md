@@ -110,6 +110,7 @@ trops show 5
 `trops <command> --help` explains the options. Some things to know:
 
 - trops finds changes in the files that are **named on the command line**. For files that a script changes, use `trops add` before and after it.
+- A file that you open **inside an editor** is not on the command line either. For Vim, [one line of setup](docs/book/src/editors.md) records these files too.
 - A line that your shell keeps out of its history is not recorded. In many setups, this is a line that starts with a space.
 - Secrets are masked by their form. A password that is typed as a plain argument is not recognized.
 - Each shell records only after `trops on`. To record always, add `trops on` after the line in `~/.zshrc` or `~/.bashrc`.

@@ -16,10 +16,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
-      # Linux has no zsh, the bash of macOS is too old, and macOS has no tmux.
-      - name: Install zsh and tmux
+      # Linux has no zsh and maybe no Vim, the bash of macOS is too old, and macOS has no tmux.
+      - name: Install zsh, tmux and Vim
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -qy zsh tmux
+        run: sudo apt-get update -q && sudo apt-get install -qy zsh tmux vim
       - name: Install bash and tmux
         if: runner.os == 'macOS'
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet bash tmux
