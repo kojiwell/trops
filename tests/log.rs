@@ -204,3 +204,17 @@ fn who_did_the_work() {
         assert!(!table.contains(" BY "), "{table}");
     }
 }
+
+#[test]
+fn small_commands_that_failed_are_shown() {
+    for shell in SHELLS {
+        let host = Host::new();
+        host.shell(shell, "trops on\nls missing\nls\ncd missing\ncd .");
+        let (table, message) = log(&host, &[]);
+        assert_eq!(table.lines().count(), 3, "{table}");
+        assert_contains(table.lines().next().unwrap(), "EXIT");
+        assert_contains(&table, "ls missing\n");
+        assert_contains(&table, "cd missing\n");
+        assert_contains(&message, "2 small commands are not shown.");
+    }
+}
