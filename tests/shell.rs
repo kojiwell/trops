@@ -110,7 +110,7 @@ fn other_commands_and_help_still_work() {
         let host = Host::new();
         let run = host.shell(shell, "trops --version\ntrops on --help\ntrops setup");
         assert_contains(&run.out, concat!("trops ", env!("CARGO_PKG_VERSION")));
-        assert_contains(&run.out, "Usage: trops on [WORKSPACE]");
+        assert_contains(&run.out, "Usage: trops on [OPTIONS] [WORKSPACE]");
         assert_contains(&run.out, "already set up");
         assert_eq!(host.logs().len(), 0);
     }

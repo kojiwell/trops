@@ -7,7 +7,7 @@ use crate::changes::{ChangesError, secret_files_of};
 use crate::config::TropsDir;
 use crate::files::{FileError, Store, full_path};
 use crate::history;
-use crate::record::{Actor, Change, Details, FileChange, SessionId, Skipped};
+use crate::record::{Change, Details, FileChange, SessionId, Skipped};
 use crate::session::{self, SessionError};
 use crate::session_log::LogError;
 
@@ -78,7 +78,8 @@ pub fn add(
         before,
         after: now.state,
     });
-    session::append(dir, session.clone(), Actor::Human, details)?;
+    let actor = session::actor(dir, session)?;
+    session::append(dir, session.clone(), actor, details)?;
     Ok(Added {
         path,
         change: Some(change),

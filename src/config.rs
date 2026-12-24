@@ -87,6 +87,11 @@ impl TropsDir {
         self.0.join(format!("state/output/{session}"))
     }
 
+    /// Which session belongs to a session of an AI tool.
+    pub fn tool_session(&self, key: &str) -> PathBuf {
+        self.0.join(format!("state/tools/{key}"))
+    }
+
     /// How far each AI session has read.
     pub fn read_state(&self) -> PathBuf {
         self.0.join("state/read")

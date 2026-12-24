@@ -53,7 +53,7 @@ trops looks at the files that a command line names, before the command starts an
 
 | Command | What it does |
 |---|---|
-| `trops on [workspace]` | Start recording in this shell (alias: `ontrops`) |
+| `trops on [workspace]` | Start recording in this shell (alias: `ontrops`); `--by ai --tool <name>` starts a session for an AI |
 | `trops off` | Stop recording (alias: `offtrops`) |
 | `trops tag '<tag>'` | Tag the work from now on; `--clear` removes tags, `--id <id>` tags an earlier record or session |
 | `trops log` | Show this session as a table |
@@ -91,6 +91,20 @@ Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--l
 - Commands that start with `trops` are skipped, so it still works after a look at `trops log`.
 - If the line is not found, trops says so and keeps nothing. This happens when it has scrolled out of the memory of tmux, when the window was cleared, and when the command ends with a masked secret, because the end of the secret is not known.
 - Masking and the limit are the same as above.
+
+## Sessions of an AI
+
+A hook of an AI tool starts a session for it, and sets `TROPS_SESSION` to the ID that is printed:
+
+```sh
+trops on --by ai --tool some-agent --tool-session 1234 --print-session
+```
+
+- `--tool-session` is the ID that the tool itself uses. The same ID always leads to the same trops session, so every hook can ask again. Without it, a new session is started each time.
+- If `TROPS_SESSION` was set before, that session becomes the parent. The AI gets the workspace of the parent, and the tags that are set there at that moment. From then on, `trops tag` in one of the two does not affect the other.
+- Without a parent, the session has no tags, and uses the records without a workspace unless one is given.
+- All commands that write a record use the actor of the session, so `trops note`, `trops add` and `trops tag --id` need no option for it. `--by ai` is refused in the session of a person.
+- `trops status` in the shell of an AI says which tool it is.
 
 ## Notes
 

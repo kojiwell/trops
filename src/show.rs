@@ -105,7 +105,10 @@ pub fn record(
     match &record.details {
         Details::Session(session) => {
             add("Started", Some("this session".to_owned()));
-            add("From", session.parent.as_ref().map(ToString::to_string));
+            add(
+                "Started by",
+                session.parent.as_ref().map(ToString::to_string),
+            );
         }
         Details::Command(command) => {
             add("Directory", Some(command.cwd.clone()));

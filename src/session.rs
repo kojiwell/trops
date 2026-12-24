@@ -1,8 +1,13 @@
 //! Starts sessions, and adds records to them.
 
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
 use jiff::{Timestamp, Unit};
 
 use crate::config::TropsDir;
+use crate::git;
 use crate::mask::mask;
 use crate::record::{Actor, Command, Details, Note, RecordId, Session, SessionId};
 use crate::root::{Name, Root};
@@ -18,31 +23,95 @@ pub enum SessionError {
     Random(#[from] getrandom::Error),
     #[error(transparent)]
     Log(#[from] LogError),
+    #[error("{}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
     #[error("the note is empty")]
     EmptyNote,
     #[error("cannot read the tags: {0}")]
     Tags(String),
 }
 
-/// Starts a session of a person, and creates its log.
-pub fn start(dir: &TropsDir, workspace: Option<Name>) -> Result<SessionId, SessionError> {
-    let root = existing_root(dir, workspace)?;
+/// Starts a session, and creates its log.
+///
+/// An AI that was started from another session gets the tags that are set
+/// there now, and the same workspace. Later changes in one of the two do not
+/// reach the other.
+pub fn start(
+    dir: &TropsDir,
+    workspace: Option<Name>,
+    actor: Actor,
+    parent: Option<&SessionId>,
+) -> Result<SessionId, SessionError> {
+    let is_ai = matches!(actor, Actor::Ai { .. });
+    // A person who opens a shell inside another one starts something new.
+    let parent = parent.filter(|_| is_ai);
+    let root = match (workspace, parent) {
+        (None, Some(parent)) => root(dir, parent)?,
+        (workspace, _) => existing_root(dir, workspace)?,
+    };
+    let tags_error = |error: tags::TagError| SessionError::Tags(error.to_string());
+    let tags = match parent {
+        Some(parent) => tags::current(dir, parent).map_err(tags_error)?,
+        None => Vec::new(),
+    };
     let id = SessionId::random()?;
+    if !tags.is_empty() {
+        tags::write(dir, &id, &tags).map_err(tags_error)?;
+    }
     let session = Session {
         host: root.host.to_string(),
         workspace: root.workspace.map(String::from),
         user: root.user,
-        parent: None,
+        parent: parent.cloned(),
     };
-    SessionLog::create(
-        dir.live_log(&id),
-        id.clone(),
-        now(),
-        Actor::Human,
-        Vec::new(),
-        session,
-    )?;
+    SessionLog::create(dir.live_log(&id), id.clone(), now(), actor, tags, session)?;
     Ok(id)
+}
+
+/// The session that belongs to a session of an AI tool. Started if it is new.
+///
+/// A hook of such a tool runs anew for every command, and often it only knows
+/// the ID that the tool itself uses.
+pub fn of_tool(
+    dir: &TropsDir,
+    workspace: Option<Name>,
+    tool: &str,
+    tool_session: &str,
+    parent: Option<&SessionId>,
+) -> Result<SessionId, SessionError> {
+    let key = git::blob_id(format!("{tool}\0{tool_session}").as_bytes());
+    let path = dir.tool_session(&key);
+    let io = |source| SessionError::Io {
+        path: path.clone(),
+        source,
+    };
+    // Two hooks can run at the same time, but there must be one session.
+    let _lock = git::lock(dir).map_err(io)?;
+    match fs::read_to_string(&path) {
+        Ok(id) => {
+            if let Ok(id) = id.trim().parse()
+                && dir.live_log(&id).exists()
+            {
+                return Ok(id);
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io(error)),
+    }
+    let actor = Actor::Ai {
+        tool: tool.to_owned(),
+    };
+    let id = start(dir, workspace, actor, parent)?;
+    let parent = path.parent().expect("it is in the trops directory");
+    fs::create_dir_all(parent)
+        .and_then(|()| fs::write(&path, id.to_string()))
+        .map_err(io)?;
+    Ok(id)
+}
+
+/// Who works in this session.
+pub fn actor(dir: &TropsDir, id: &SessionId) -> Result<Actor, SessionError> {
+    Ok(session_log::first(&dir.live_log(id))?.0.actor)
 }
 
 /// Records a command that has ended.
@@ -73,7 +142,7 @@ pub fn note(
 
 /// Where the files of this session are stored.
 pub fn root(dir: &TropsDir, id: &SessionId) -> Result<Root, SessionError> {
-    let (_, session) = session_log::session(&dir.live_log(id))?;
+    let (_, session) = session_log::first(&dir.live_log(id))?;
     let workspace = session.workspace.map(|name| name.parse()).transpose();
     Ok(existing_root(dir, workspace.map_err(SetupError::from)?)?)
 }

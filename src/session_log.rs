@@ -181,8 +181,8 @@ struct End {
     unfinished: bool,
 }
 
-/// The first record of a log: when it started, and who works where.
-pub fn session(path: &Path) -> Result<(Timestamp, Session), LogError> {
+/// The first record of a log, which says who works where.
+pub fn first(path: &Path) -> Result<(Record, Session), LogError> {
     let io = |source| LogError::Io {
         path: path.to_owned(),
         source,
@@ -192,8 +192,11 @@ pub fn session(path: &Path) -> Result<(Timestamp, Session), LogError> {
         .read_until(b'\n', &mut line)
         .map_err(io)?;
     let record: Record = serde_json::from_slice(&line)?;
-    match record.details {
-        Details::Session(session) => Ok((record.time, session)),
+    match &record.details {
+        Details::Session(session) => {
+            let session = session.clone();
+            Ok((record, session))
+        }
         _ => Err(LogError::NoSession {
             path: path.to_owned(),
         }),
