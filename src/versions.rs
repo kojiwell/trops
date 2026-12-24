@@ -11,7 +11,7 @@ use crate::history::Log;
 use crate::record::{Actor, Change, Details, FileChange, FileState, Record, RecordId, Session};
 use crate::root::Root;
 use crate::show::{self, ShowError};
-use crate::table::{self, Times, clean, reason, widest};
+use crate::table::{self, Times, clean, reason, who, widest};
 use crate::view::Row;
 
 /// How much of a content ID is shown at least.
@@ -260,8 +260,7 @@ pub fn table(
             change(entry.file),
             match &entry.record.actor {
                 _ if !has_ai => String::new(),
-                Actor::Human => "human".to_owned(),
-                Actor::Ai { tool } => clean(tool),
+                actor => clean(who(actor)),
             },
             clean(entry.command.unwrap_or("(file)")),
         ]);

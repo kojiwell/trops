@@ -3,7 +3,7 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::record::{Details, FileChange, FileState, SessionId, Skipped};
+use crate::record::{Actor, Details, FileChange, FileState, SessionId, Skipped};
 use crate::view::Row;
 
 /// Between two columns.
@@ -30,6 +30,7 @@ pub fn table(rows: &[Row], style: &Style) -> String {
     let all_times: Vec<Timestamp> = rows.iter().map(|row| row.record.time).collect();
     let times = Times::new(&all_times, style);
     let hosts = needs_hosts(rows);
+    let actors = differs(rows, |row| row.record.actor.clone());
     let tags = differs(rows, |row| row.tags.clone());
 
     // All columns but the last one, which holds several lines.
@@ -56,6 +57,9 @@ pub fn table(rows: &[Row], style: &Style) -> String {
     });
     if hosts {
         add("HOST", &|row| row.session.host.clone());
+    }
+    if actors {
+        add("BY", &|row| who(&row.record.actor).to_owned());
     }
     if tags {
         add("TAGS", &|row| row.tags.join(","));
@@ -128,6 +132,14 @@ pub fn table(rows: &[Row], style: &Style) -> String {
         }
     }
     text
+}
+
+/// A person, or the name of the AI tool.
+pub(crate) fn who(actor: &Actor) -> &str {
+    match actor {
+        Actor::Human => "human",
+        Actor::Ai { tool } => tool,
+    }
 }
 
 /// The command, or what the record is instead.
@@ -419,5 +431,28 @@ mod tests {
 
         let table = show(&logs[..1], None, TODAY, true);
         assert!(table.starts_with("TIME      ID  COMMAND"), "{table}");
+    }
+
+    #[test]
+    fn who_did_the_work_is_shown_when_it_differs() {
+        let ai = |line: String| {
+            line.replace("k7m2q9x4", "r9t4c2vb").replace(
+                r#"{"type":"human"}"#,
+                r#"{"type":"ai","tool":"some-agent"}"#,
+            )
+        };
+        let logs = [sample(|line| line), sample(ai)];
+        let table = show(&logs, None, TODAY, true);
+        assert!(
+            table.starts_with("TIME      ID          BY          COMMAND"),
+            "{table}"
+        );
+        assert!(table.contains("k7m2q9x4-2  human       sudo"), "{table}");
+        assert!(table.contains("r9t4c2vb-2  some-agent  sudo"), "{table}");
+
+        for log in logs.chunks(1) {
+            let table = show(log, None, TODAY, true);
+            assert!(table.starts_with("TIME      ID  COMMAND"), "{table}");
+        }
     }
 }
