@@ -148,6 +148,8 @@ fn new_added_and_deleted_files() {
     // An empty file is not the same as no file.
     assert_contains(&trops(&host, &["diff", "t"]).0, "/t (no file before 20");
 
+    // The times in the log have no parts of a second.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     host.shell("zsh", "trops on\nrm new");
     let (text, message) = trops(&host, &["diff", "new"]);
     assert_eq!(message, "");
