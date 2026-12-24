@@ -51,8 +51,16 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 
 These come from checking the layout against several workspaces and several users on one host.
 
-1. **One root belongs to one OS user on one host.** If two users on a host both omit the workspace, they share a root and their changes can conflict. Setup should detect that a root is already taken, including by another machine with the same host name, and ask for a workspace.
+1. **One root belongs to one OS user on one host.** If two users on a host both omit the workspace, they share a root and their changes can conflict. Setup detects that a root is already taken, including by another machine with the same host name, and asks for a workspace. See [below](#when-a-root-is-already-taken).
 2. **Each OS user has their own local trops directory and clone.** Sharing one between users, including root, causes file ownership and permission problems. Tags still bring the records together.
 3. **Record a file both before and after a command.** When two workspaces record the same real file, comparing with the workspace's own last copy would also show changes made through the other workspace. The "before" version must be committed too, or other hosts cannot show the diff.
 4. **Log entries refer to file content IDs (Git blob IDs), not commit IDs.** Rebasing changes commit IDs but not content IDs. Commits must not be squashed, because intermediate versions could be lost.
 5. **The separator must not be allowed in host names or workspace names.** Otherwise two different pairs could produce the same root.
+
+## When a root is already taken
+
+Everything that a host has sent is also part of its own Git history. If the shared branch has something else in the same root, it came from another machine. This also happens if the trops directory of a host was deleted and set up again, or went back to an older backup.
+
+- **At setup:** `trops setup` asks the shared repository, and refuses the name before it creates anything. Without a network, setup works, and the first sync finds out.
+- **At a sync**, for example if two machines were set up at the same moment: the first one keeps the name. On the other one, nothing is sent, and trops advises a workspace.
+- **After `trops setup --workspace <name>`**, that host sends only the new root. What it recorded under the taken name stays on that host, where it can still be looked up. That name can no longer be used there, so nothing is recorded under it by accident.

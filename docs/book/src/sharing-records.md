@@ -14,7 +14,14 @@ Each host keeps its own records. With `trops sync`, the hosts exchange them thro
    trops sync
    ```
 
-`trops` uses your own Git and SSH, so `git ls-remote <url>` must work first. If two hosts have the same name, use `trops setup --workspace <name>` on one of them **before** the first sync.
+`trops` uses your own Git and SSH, so `git ls-remote <url>` must work first.
+
+If another machine with the same name already shares its records there, trops says so. Choose a workspace on this one, and use it from then on:
+
+```sh
+trops setup --workspace lab --remote git@host9:records.git
+trops on lab
+```
 
 ## Use it
 

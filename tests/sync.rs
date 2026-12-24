@@ -4,6 +4,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -283,7 +284,13 @@ fn stopped_just_before_the_branch_moves() {
     two.shell("bash", "trops on\necho 1 > f");
     sync(&two);
     let old = repo(&one, &["rev-parse", "HEAD"]);
-    sync(&one);
+    let hook = shared.path().join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!trops(&one, &["sync"]).status.success());
+    assert_ne!(repo(&one, &["rev-parse", "HEAD"]), old);
+    fs::remove_file(&hook).unwrap();
     repo(&one, &["update-ref", "refs/heads/main", old.trim()]);
     two.shell("bash", "trops on\necho 2 > f\necho 3 > new");
     sync(&two);
@@ -438,4 +445,122 @@ fn status_shows_the_sync() {
     assert!(!output.status.success());
     assert!(!text(&output.stderr).contains("hunter2"));
     assert!(!status().contains("hunter2"), "{}", status());
+}
+
+/// Like `Host::named`, but setup is left to the test.
+fn unprepared(name: &str) -> Host {
+    let host = Host {
+        home: TempDir::new().unwrap(),
+    };
+    fs::create_dir(host.dir()).unwrap();
+    let config = trops::config::Config::new_file(&name.parse().unwrap());
+    fs::write(host.dir().join("config.toml"), config).unwrap();
+    host
+}
+
+#[test]
+fn setup_refuses_the_name_of_another_machine() {
+    let shared = Shared::new();
+    let address = shared.path();
+    let address = address.to_str().unwrap();
+    let one = Host::named("host1", &shared.path());
+    one.shell("bash", "trops on\necho 1 > f");
+    sync(&one);
+
+    let two = unprepared("host1");
+    for args in [&["setup", "--remote", address][..], &["setup"]] {
+        let output = trops(&two, args);
+        assert!(!output.status.success());
+        let message = text(&output.stderr);
+        assert_contains(&message, "host1 is already used in the shared repository");
+        assert_contains(&message, "trops setup --workspace <name>");
+        assert!(!two.dir().join("repo/host1").exists());
+    }
+    two.setup(&["--workspace", "lab"]);
+    two.shell("bash", "trops on lab\necho 2 > f");
+    sync(&two);
+    shared.assert_complete(&one, "host1");
+    shared.assert_complete(&two, "host1+lab");
+
+    // The first one is not disturbed, and can run its setup again.
+    one.setup(&["--remote", address]);
+    one.shell("bash", "trops on\necho 3 > f");
+    one.setup(&[]);
+    sync(&one);
+    one.setup(&[]);
+    shared.assert_complete(&one, "host1");
+}
+
+#[test]
+fn two_machines_set_up_at_the_same_moment() {
+    let shared = Shared::new();
+    let one = Host::named("host1", &shared.path());
+    let two = Host::named("host1", &shared.path());
+    for host in [&one, &two] {
+        host.shell("bash", "trops on\necho 1 > f\necho 2 > f");
+    }
+    sync(&one);
+    let files = shared.files();
+    let theirs = shared.git(&["rev-parse", "main:host1"]);
+
+    let output = trops(&two, &["sync"]);
+    assert!(!output.status.success());
+    assert_contains(
+        &text(&output.stderr),
+        "Nothing was sent. Choose a workspace",
+    );
+    assert_eq!(shared.files(), files);
+
+    two.setup(&["--workspace", "lab"]);
+    two.shell("bash", "trops on lab\necho 3 > f");
+    let old = two.logs().into_iter().find(|log| {
+        log.iter().all(
+            |r| !matches!(&r.details, Details::Session(session) if session.workspace.is_some()),
+        )
+    });
+    let output = trops(&two, &["sync"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_contains(&text(&output.stderr), "host1 was not sent");
+    assert_eq!(shared.git(&["rev-parse", "main:host1"]), theirs);
+    assert!(shared.files().contains("host1+lab/root.json"));
+
+    // What was recorded before can still be read here.
+    repo(&two, &["reflog", "expire", "--expire=now", "--all"]);
+    repo(&two, &["gc", "-q", "--prune=now"]);
+    let old = old.unwrap();
+    for blob in old.iter().flat_map(blobs) {
+        repo(&two, &["cat-file", "-e", &blob]);
+    }
+    let change = old
+        .iter()
+        .rfind(|record| !blobs(record).is_empty())
+        .unwrap();
+    let show = trops(&two, &["show", &change.id.to_string()]);
+    assert_contains(&text(&show.stdout), "+2");
+
+    // The old name cannot be used by accident.
+    let run = two.shell("bash", "trops on");
+    assert_contains(&run.err, "host1 is not set up yet");
+    assert!(!trops(&two, &["setup"]).status.success());
+    // From now on, there is nothing to say.
+    two.shell("bash", "trops on lab\necho 4 > f");
+    let output = trops(&two, &["sync"]);
+    assert_eq!(text(&output.stderr), "");
+    assert_contains(&text(&trops(&two, &["status"]).stdout), "nothing to send");
+    assert_eq!(repo(&two, &["status", "--porcelain"]), "");
+    sync(&one);
+    shared.assert_complete(&one, "host1");
+}
+
+#[test]
+fn setup_works_without_the_network() {
+    let one = unprepared("host1");
+    let output = trops(&one, &["setup", "--remote", "/nowhere/shared.git"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_contains(&text(&output.stderr), "The first trops sync will");
+    one.shell("bash", "trops on\necho 1 > f");
+    let shared = Shared::new();
+    one.setup(&["--remote", shared.path().to_str().unwrap()]);
+    sync(&one);
+    shared.assert_complete(&one, "host1");
 }

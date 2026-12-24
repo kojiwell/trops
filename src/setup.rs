@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::git::{self, GitError, Repo};
 use crate::root::{InvalidName, Name, Root};
+use crate::sync::{self, SyncError};
 use crate::users;
 
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +31,12 @@ pub enum SetupError {
         owner.host
     )]
     Taken { folder: String, owner: Box<Root> },
+    #[error(
+        "{0} is already used in the shared repository, by another machine with the same name or by an earlier setup of this one. Choose a workspace of your own: trops setup --workspace <name>"
+    )]
+    TakenElsewhere(String),
+    #[error("{0}")]
+    NotForRecords(SyncError),
     #[error("cannot understand {}: {source}", path.display())]
     BrokenRoot {
         path: PathBuf,
@@ -50,6 +57,8 @@ pub struct Setup {
     pub root: Root,
     /// `false` when everything was there before.
     pub is_new: bool,
+    /// Why the shared repository could not be asked whether the name is free.
+    pub unchecked: Option<String>,
 }
 
 /// Can be run again at any time. It completes what is missing, and it adds a
@@ -85,6 +94,17 @@ pub fn setup(
     if let Some(remote) = remote {
         repo.set_remote(&full_address(remote)?)?;
     }
+    let mut unchecked = None;
+    if repo.remote()?.is_some() {
+        match sync::is_taken(&repo, &root, is_new_root) {
+            Ok(false) => {}
+            Ok(true) => return Err(SetupError::TakenElsewhere(root.folder())),
+            Err(error @ SyncError::NotForRecords(_)) => {
+                return Err(SetupError::NotForRecords(error));
+            }
+            Err(error) => unchecked = Some(error.to_string()),
+        }
+    }
     if is_new_root {
         create_directory(&dir.repo().join(root.folder()))?;
         let json = serde_json::to_string(&root).expect("a root is always valid JSON");
@@ -96,6 +116,7 @@ pub fn setup(
     Ok(Setup {
         root,
         is_new: is_new_directory || is_new_root,
+        unchecked,
     })
 }
 

@@ -1133,6 +1133,11 @@ fn run_sync() -> Result<(), Box<dyn Error>> {
         from => format!(" from {}", from.join(", ")),
     };
     println!("Received: {}{from}", records(done.received));
+    for root in done.left_out {
+        eprintln!(
+            "trops: {root} was not sent, because another machine uses this name in the shared repository. Its records stay on this host. Start new sessions in your own workspace: trops on <workspace>"
+        );
+    }
     Ok(())
 }
 
@@ -1176,6 +1181,12 @@ fn run_setup(workspace: Option<Name>, remote: Option<&str>) -> Result<(), Box<dy
     println!("  Records:   {}", done.root.folder());
     if let Some(remote) = Repo::new(dir.repo()).remote()? {
         println!("  Shared:    {}", mask(&remote).text);
+    }
+    if let Some(reason) = done.unchecked {
+        eprintln!(
+            "trops: could not find out whether another machine already uses {}. The first trops sync will. The reason: {reason}",
+            done.root.folder()
+        );
     }
     Ok(())
 }
