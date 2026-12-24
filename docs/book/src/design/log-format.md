@@ -78,6 +78,9 @@ $TROPS_DIR/
 - `root.json` is one line, such as `{"host":"host1","user":"user1","workspace":null}`. It is committed at setup.
 - Commits are made in the name of the OS user on the host, such as `user1@host1`. The name and email address in the user's own Git settings are not used.
 - Host and workspace names can have letters, digits, `-`, `_` and `.`. The domain of the host is left out.
+- Each version of a recorded file is one commit. The content is stored exactly as it is, without changing line ends.
+- Git does not tidy up the repository by itself, because this lost commits when it ran at the same time as the next commit.
+- In `files/`, a directory called `.git` is written as `_git`, because Git does not accept that name inside a repository.
 - Logs are written in `live/` and copied into `repo/` at sync, because Git refuses to rebase while a log in the clone is being changed.
 - With NFS, `live/` and `repo/` are on NFS, so other hosts see new records at once. `state/` and `index.db` stay on the local disk.
 - Logs and output are grouped by month, by the start of the session. Nothing is deleted automatically at first.

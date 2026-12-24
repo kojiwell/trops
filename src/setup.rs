@@ -4,11 +4,11 @@ use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::config::{Config, ConfigError, TropsDir};
-use crate::git::{GitError, Repo};
+use crate::git::{self, GitError, Repo};
 use crate::root::{InvalidName, Name, Root};
+use crate::users;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SetupError {
@@ -37,8 +37,6 @@ pub enum SetupError {
     },
     #[error("{0} is not set up yet. Run: {1}")]
     NotSetUp(String, String),
-    #[error("cannot find the name of the current user")]
-    NoUser,
     #[error(transparent)]
     Name(#[from] InvalidName),
     #[error(transparent)]
@@ -64,7 +62,7 @@ pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupErro
         Some(config) => config.host,
         None => Name::of_this_host()?,
     };
-    let root = root_of_this_user(host, workspace)?;
+    let root = root_of_this_user(host, workspace);
     let root_file = Path::new(&root.folder()).join("root.json");
     let is_new_root = !is_root_ours(&dir.repo().join(&root_file), &root)?;
 
@@ -77,6 +75,7 @@ pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupErro
         create_directory(&path)?;
     }
 
+    let _lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
     let repo = Repo::new(dir.repo());
     repo.init(&root.user, &root.host.to_string())?;
     if is_new_root {
@@ -101,7 +100,7 @@ pub fn existing_root(dir: &TropsDir, workspace: Option<Name>) -> Result<Root, Se
     let Some(config) = existing_config(dir)? else {
         return Err(SetupError::NotSetUp("trops".to_owned(), advice));
     };
-    let root = root_of_this_user(config.host, workspace)?;
+    let root = root_of_this_user(config.host, workspace);
     let file = dir.repo().join(root.folder()).join("root.json");
     if is_root_ours(&file, &root)? {
         Ok(root)
@@ -110,12 +109,12 @@ pub fn existing_root(dir: &TropsDir, workspace: Option<Name>) -> Result<Root, Se
     }
 }
 
-fn root_of_this_user(host: Name, workspace: Option<Name>) -> Result<Root, SetupError> {
-    Ok(Root {
+fn root_of_this_user(host: Name, workspace: Option<Name>) -> Root {
+    Root {
         host,
-        user: user_name(rustix::process::geteuid().as_raw()).ok_or(SetupError::NoUser)?,
+        user: users::user_name(users::current_id()),
         workspace,
-    })
+    }
 }
 
 /// Reads the settings, or finds out that the directory is free to use.
@@ -127,10 +126,10 @@ fn existing_config(dir: &TropsDir) -> Result<Option<Config>, SetupError> {
         Err(source) => return Err(io_error(path)(source)),
     };
     // With `sudo`, for example, HOME can still be that of the usual user.
-    if metadata.uid() != rustix::process::geteuid().as_raw() {
+    if metadata.uid() != users::current_id() {
         return Err(SetupError::OtherOwner {
             path: path.to_owned(),
-            owner: user_name(metadata.uid()).unwrap_or_else(|| metadata.uid().to_string()),
+            owner: users::user_name(metadata.uid()),
         });
     }
     if dir.config().exists() {
@@ -164,16 +163,6 @@ fn is_root_ours(path: &Path, root: &Root) -> Result<bool, SetupError> {
             owner: Box::new(owner),
         })
     }
-}
-
-/// Asks the system, because users can also come from a directory service.
-fn user_name(id: u32) -> Option<String> {
-    let output = Command::new("id")
-        .args(["-un", &id.to_string()])
-        .output()
-        .ok()?;
-    let name = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-    (output.status.success() && !name.is_empty()).then_some(name)
 }
 
 /// Records can hold private details, so only the user can enter.
