@@ -20,7 +20,7 @@ pub struct Filter {
     pub since: Option<Timestamp>,
     /// Only the newest ones.
     pub limit: Option<usize>,
-    /// Also small commands.
+    /// Also small commands that worked.
     pub all: bool,
 }
 
@@ -117,6 +117,8 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
             if let Details::Command(command) = &record.details
                 && !filter.all
                 && files.is_empty()
+                // A failure can be a hint, such as a missing directory.
+                && command.exit == 0
                 && is_small(&command.command)
             {
                 view.hidden += 1;

@@ -71,7 +71,7 @@ trops diff settings
 trops off
 ```
 
-`trops log` shows a table of what you did, without small commands such as `ls`:
+`trops log` shows a table of what you did, without small commands such as `ls`, unless they failed:
 
 ```text
 TIME      ID  COMMAND                          FILES
