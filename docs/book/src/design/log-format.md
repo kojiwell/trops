@@ -28,6 +28,8 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 | `note` | text |
 | `tag` | tags added to an earlier record or session |
 
+The `change` of a `file` record is `created`, `modified` or `deleted`, or `added` for a file that was recorded with `trops add` for the first time.
+
 A `file` record has a `skipped` field when a content ID is missing:
 
 | `skipped` | Why there is no content |

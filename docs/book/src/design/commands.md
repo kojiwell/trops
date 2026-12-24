@@ -71,6 +71,16 @@ trops looks at the files that a command line names, before the command starts an
 
 Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
 
+## Recording a file now
+
+`trops add` is for changes that trops cannot find by itself, for example those made by a script. Run it before and after the script to get a diff.
+
+- It compares the file with the version that was last recorded in the same workspace, and records the change. The diff can therefore show changes that others made in between.
+- A file that has not changed is not recorded again. A file that is gone is recorded as deleted.
+- Several files can be given. The record belongs to no command, so it has no `of` field.
+- It needs a session, so trops has to be on.
+- For a secret file, trops says that only the owner and mode were recorded.
+
 ## Tags
 
 - `trops tag 'app#12'` replaces the tags that were set before. Several can be given: `trops tag 'app#12' 'app#13'`.

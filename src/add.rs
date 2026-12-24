@@ -1,0 +1,87 @@
+//! Records a file when the user asks for it.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::changes::{ChangesError, secret_files_of};
+use crate::config::TropsDir;
+use crate::files::{FileError, Store, full_path};
+use crate::history;
+use crate::record::{Actor, Change, Details, FileChange, SessionId, Skipped};
+use crate::session::{self, SessionError};
+use crate::session_log::LogError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AddError {
+    #[error("{} does not exist", .0.display())]
+    Missing(PathBuf),
+    #[error(transparent)]
+    Changes(#[from] ChangesError),
+    #[error(transparent)]
+    File(#[from] FileError),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error("cannot read the earlier records: {0}")]
+    Log(#[from] LogError),
+}
+
+/// What was recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub path: PathBuf,
+    /// Nothing if the file is still as it was last recorded.
+    pub change: Option<Change>,
+    pub skipped: Option<Skipped>,
+}
+
+/// Compares the file with its last recorded version, and records it if it is
+/// different. A file that is gone since then is recorded as deleted.
+pub fn add(
+    dir: &TropsDir,
+    session: &SessionId,
+    home: Option<&Path>,
+    path: &Path,
+) -> Result<Added, AddError> {
+    let root = session::root(dir, session)?;
+    let store = Store::new(dir, &root);
+    let path = full_path(path).map_err(|source| match source.kind() {
+        io::ErrorKind::NotFound => AddError::Missing(path.to_owned()),
+        _ => AddError::File(FileError::Io {
+            path: path.to_owned(),
+            source,
+        }),
+    })?;
+    let before = history::last_state(dir, &root, &path)?;
+    let now = store.record(&path, &secret_files_of(dir, home)?)?;
+
+    let change = match (&before, &now.state) {
+        (None, None) => return Err(AddError::Missing(path)),
+        (None, Some(_)) => Change::Added,
+        (Some(_), None) => {
+            store.save(&[(&path, None)])?;
+            Change::Deleted
+        }
+        (Some(before), Some(now)) if before == now && now.blob.is_some() => {
+            return Ok(Added {
+                path,
+                change: None,
+                skipped: None,
+            });
+        }
+        (Some(_), Some(_)) => Change::Modified,
+    };
+    let details = Details::File(FileChange {
+        of: None,
+        path: path.to_string_lossy().into_owned(),
+        change,
+        skipped: now.skipped,
+        before,
+        after: now.state,
+    });
+    session::append(dir, session.clone(), Actor::Human, details)?;
+    Ok(Added {
+        path,
+        change: Some(change),
+        skipped: now.skipped,
+    })
+}

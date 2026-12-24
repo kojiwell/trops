@@ -178,6 +178,8 @@ pub struct FileChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Change {
+    /// The user recorded a file that was not recorded before.
+    Added,
     Created,
     Modified,
     Deleted,
@@ -191,6 +193,17 @@ pub enum Skipped {
     /// This user was not allowed to read it.
     Unreadable,
     TooLarge,
+}
+
+/// Completes a sentence that starts with "because it".
+impl fmt::Display for Skipped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Secret => "is on the list of secret files or holds a private key",
+            Self::Unreadable => "cannot be read by this user",
+            Self::TooLarge => "is larger than 1 MB",
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
