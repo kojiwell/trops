@@ -76,11 +76,15 @@ fn assert_refused(output: &Output, reason: &str) {
     assert!(message.contains(reason), "{message}");
 }
 
-/// Every file below a directory, with its content.
+/// Every file below a directory, with its content. Leaves out `.git`, where
+/// Git can still be tidying up in the background after a commit.
 fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
+        if path.ends_with(".git") {
+            continue;
+        }
         if path.is_dir() {
             found.extend(files(&path));
         } else {
@@ -196,13 +200,14 @@ fn a_root_of_another_user_is_refused() {
     assert_ok(&host.setup(&[]));
     let root = host.dir().join("repo/host1/root.json");
     fs::write(&root, r#"{"host":"host1","user":"user2","workspace":null}"#).unwrap();
-    let before = files(&host.dir());
+    let before = (files(&host.dir()), host.git(&["rev-parse", "HEAD"]));
 
     let output = host.setup(&[]);
 
     assert_refused(&output, "already used by user2 on host1");
     assert_refused(&output, "--workspace");
-    assert_eq!(files(&host.dir()), before);
+    let after = (files(&host.dir()), host.git(&["rev-parse", "HEAD"]));
+    assert_eq!(after, before);
     assert_ok(&host.setup(&["--workspace", "mine"]));
 }
 
