@@ -6,6 +6,8 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::TropsDir;
 use crate::git::{self, GitError, Repo};
 use crate::record::{FileState, Skipped};
@@ -23,7 +25,115 @@ pub enum FileError {
     Git(#[from] GitError),
 }
 
-/// A file as it was at one moment.
+/// Larger files are recorded without their content.
+pub const LIMIT: u64 = 1_000_000;
+
+/// What was found at a path at one moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Found {
+    Missing,
+    /// A directory, a pipe and so on.
+    NotAFile,
+    /// In a directory that this user cannot enter.
+    Unknown,
+    File(FoundFile),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundFile {
+    pub stat: Stat,
+    /// Without a content ID, because nothing is stored yet.
+    pub state: FileState,
+    /// Why there is no content.
+    pub skipped: Option<Skipped>,
+    #[serde(skip)]
+    pub content: Option<Vec<u8>>,
+}
+
+/// If nothing in here changed, the file did not change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stat {
+    device: u64,
+    inode: u64,
+    pub size: u64,
+    /// Seconds and nanoseconds.
+    pub modified: (i64, i64),
+    pub changed: (i64, i64),
+}
+
+impl Stat {
+    fn new(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.size(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+
+    /// Reads only the information about the file, not its content.
+    pub fn of(path: &Path) -> Option<Self> {
+        fs::metadata(path).ok().map(|found| Self::new(&found))
+    }
+}
+
+/// Reads a file, but not the content of a secret one. Nothing is stored.
+pub fn look(path: &Path, secret_files: &SecretFiles) -> io::Result<Found> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            return match error.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Ok(Found::Missing),
+                io::ErrorKind::PermissionDenied => Ok(Found::Unknown),
+                _ => Err(error),
+            };
+        }
+    };
+    // Also because opening a pipe would wait for the other side.
+    if !metadata.is_file() {
+        return Ok(Found::NotAFile);
+    }
+    let skipped = |metadata: &fs::Metadata, reason| {
+        Ok(Found::File(FoundFile {
+            stat: Stat::new(metadata),
+            state: state(metadata),
+            skipped: Some(reason),
+            content: None,
+        }))
+    };
+    let is_denied = |error: &io::Error| error.kind() == io::ErrorKind::PermissionDenied;
+
+    // A listed file is not even opened.
+    match secret_files.is_listed(path) {
+        Ok(false) => {}
+        Ok(true) => return skipped(&metadata, Skipped::Secret),
+        Err(error) if is_denied(&error) => return skipped(&metadata, Skipped::Unreadable),
+        Err(error) => return Err(error),
+    }
+    // Owner and mode are read again, so that they belong to the content.
+    let (metadata, content) = match read(path) {
+        Ok(result) => result,
+        Err(error) if is_denied(&error) => return skipped(&metadata, Skipped::Unreadable),
+        Err(error) => return Err(error),
+    };
+    // A private key is found even in the part that was read.
+    if secret_files.is_secret(path, &content)? {
+        return skipped(&metadata, Skipped::Secret);
+    }
+    if content.len() as u64 > LIMIT {
+        return skipped(&metadata, Skipped::TooLarge);
+    }
+    Ok(Found::File(FoundFile {
+        stat: Stat::new(&metadata),
+        state: state(&metadata),
+        skipped: None,
+        content: Some(content),
+    }))
+}
+
+/// A file as it was at one moment, with its content in the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub path: PathBuf,
@@ -36,76 +146,72 @@ pub struct Version {
 pub struct Store<'a> {
     dir: &'a TropsDir,
     root: &'a Root,
-    secret_files: &'a SecretFiles,
 }
 
 impl<'a> Store<'a> {
-    pub fn new(dir: &'a TropsDir, root: &'a Root, secret_files: &'a SecretFiles) -> Self {
-        Self {
-            dir,
-            root,
-            secret_files,
-        }
+    pub fn new(dir: &'a TropsDir, root: &'a Root) -> Self {
+        Self { dir, root }
     }
 
     /// Commits the content of the file as it is now, and says what it is.
     ///
-    /// For a secret file, only the owner, group and mode are returned, and
+    /// Without its content, only the owner, group and mode are returned, and
     /// nothing is stored.
-    pub fn record(&self, path: &Path) -> Result<Version, FileError> {
+    pub fn record(&self, path: &Path, secret_files: &SecretFiles) -> Result<Version, FileError> {
         let path = full_path(path).map_err(io_error(path))?;
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        let file = match look(&path, secret_files).map_err(io_error(&path))? {
+            Found::File(file) => file,
+            Found::Missing => {
                 return Ok(Version {
                     path,
                     state: None,
                     skipped: None,
                 });
             }
-            Err(source) => return Err(io_error(&path)(source)),
+            Found::NotAFile => return Err(FileError::NotAFile { path }),
+            Found::Unknown => {
+                return Err(io_error(&path)(io::ErrorKind::PermissionDenied.into()));
+            }
         };
-        // Also because opening a pipe would wait for the other side.
-        if !metadata.is_file() {
-            return Err(FileError::NotAFile { path });
+        if let Some(content) = &file.content {
+            self.save(&[(&path, Some(content))])?;
         }
-        // A listed file is not even opened.
-        if self
-            .secret_files
-            .is_listed(&path)
-            .map_err(io_error(&path))?
-        {
-            return Ok(secret(path, &metadata));
-        }
-
-        // Owner and mode are read again, so that they belong to the content.
-        let (metadata, content) = read(&path).map_err(io_error(&path))?;
-        let is_secret = self.secret_files.is_secret(&path, &content);
-        if is_secret.map_err(io_error(&path))? {
-            return Ok(secret(path, &metadata));
-        }
-        let blob = self.commit(&path, &content)?;
         Ok(Version {
-            state: Some(FileState {
-                blob: Some(blob),
-                ..state(&metadata)
-            }),
+            state: Some(file.state_with_blob()),
             path,
-            skipped: None,
+            skipped: file.skipped,
         })
     }
 
-    /// Returns the ID of the content.
-    fn commit(&self, path: &Path, content: &[u8]) -> Result<String, FileError> {
-        let in_repo = self.place_in_repo(path);
-        let copy = self.dir.repo().join(&in_repo);
-        let repo = Repo::new(self.dir.repo());
-
+    /// Commits these files together. Those without content were deleted, so
+    /// their copy goes away. Earlier versions stay in the history.
+    pub fn save(&self, files: &[(&Path, Option<&[u8]>)]) -> Result<(), FileError> {
+        let repo = self.dir.repo();
         let _lock = git::lock(self.dir).map_err(io_error(&self.dir.repo_lock()))?;
-        make_room(&self.dir.repo(), &in_repo).map_err(io_error(&copy))?;
-        write_private(&copy, content).map_err(io_error(&copy))?;
-        repo.commit(&in_repo, &format!("Record {}", path.display()))?;
-        Ok(repo.blob_id(&in_repo)?)
+        let mut places = Vec::new();
+        for (path, content) in files {
+            let place = self.place_in_repo(path);
+            let copy = repo.join(&place);
+            match content {
+                Some(content) => {
+                    make_room(&repo, &place)
+                        .and_then(|()| write_private(&copy, content))
+                        .map_err(io_error(&copy))?;
+                }
+                None => match fs::symlink_metadata(&copy) {
+                    Ok(found) if !found.is_dir() => {
+                        fs::remove_file(&copy).map_err(io_error(&copy))?;
+                    }
+                    _ => continue,
+                },
+            }
+            places.push(place);
+        }
+        let message = match files {
+            [(path, _)] => format!("Record {}", path.display()),
+            _ => format!("Record {} files", files.len()),
+        };
+        Ok(Repo::new(repo).commit(&places, &message)?)
     }
 
     /// `/etc/hosts` is kept in `host1/files/etc/hosts`.
@@ -122,9 +228,19 @@ impl<'a> Store<'a> {
     }
 }
 
+impl FoundFile {
+    /// The state for a record. It has a content ID if there is content.
+    pub fn state_with_blob(&self) -> FileState {
+        FileState {
+            blob: self.content.as_deref().map(git::blob_id),
+            ..self.state.clone()
+        }
+    }
+}
+
 /// The path as the user knows it, without `..`. Links are not followed, so
 /// `/etc/hosts` stays the same on macOS, where `/etc` is a link.
-fn full_path(path: &Path) -> io::Result<PathBuf> {
+pub fn full_path(path: &Path) -> io::Result<PathBuf> {
     let path = std::path::absolute(path)?;
     if !path.components().any(|part| part == Component::ParentDir) {
         return Ok(path);
@@ -137,10 +253,11 @@ fn full_path(path: &Path) -> io::Result<PathBuf> {
 }
 
 fn read(path: &Path) -> io::Result<(fs::Metadata, Vec<u8>)> {
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     let metadata = file.metadata()?;
     let mut content = Vec::new();
-    file.read_to_end(&mut content)?;
+    // One byte more shows that the file is too large.
+    file.take(LIMIT + 1).read_to_end(&mut content)?;
     Ok((metadata, content))
 }
 
@@ -150,14 +267,6 @@ fn state(metadata: &fs::Metadata) -> FileState {
         owner: users::user_name(metadata.uid()),
         group: users::group_name(metadata.gid()),
         mode: format!("{:04o}", metadata.mode() & 0o7777),
-    }
-}
-
-fn secret(path: PathBuf, metadata: &fs::Metadata) -> Version {
-    Version {
-        path,
-        state: Some(state(metadata)),
-        skipped: Some(Skipped::Secret),
     }
 }
 

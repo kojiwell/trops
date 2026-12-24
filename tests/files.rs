@@ -50,7 +50,7 @@ impl Setup {
     }
 
     fn try_record(&self, path: &Path) -> Result<Version, FileError> {
-        Store::new(&self.dir, &self.root, &self.secret_files).record(path)
+        Store::new(&self.dir, &self.root).record(path, &self.secret_files)
     }
 
     fn record(&self, path: &Path) -> Version {

@@ -54,6 +54,18 @@ function __trops_off {
     unset __trops_session __trops_warned TROPS_SESSION
 }
 
+# Keeps the files that a line names, as they are before it runs. A failure is
+# reported after the command, by __trops_record.
+function __trops_before {
+    # The same rule is in src/command_line.rs.
+    case "$1" in
+        *[[:space:]\>]*|fg|%*) ;;
+        *) return ;;
+    esac
+    printf '%s' "$1" | "$__trops_program" before-shell \
+        --session "$__trops_session" --cwd "$2" >/dev/null 2>&1
+}
+
 # Records one command: line, directory, exit code and milliseconds.
 function __trops_record {
     local message
@@ -64,7 +76,7 @@ function __trops_record {
     # Once is enough. The shell must stay usable without trops.
     if [ -z "${__trops_warned-}" ]; then
         __trops_warned=1
-        printf '%s\n' "trops: this command was not recorded, and later ones may be missing too: $message" >&2
+        printf '%s\n' "trops: this command was not fully recorded, and later ones may be missing too: $message" >&2
     fi
 }
 @HOOKS@

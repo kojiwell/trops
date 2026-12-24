@@ -1,9 +1,12 @@
 use std::env;
 use std::error::Error;
+use std::ffi::OsString;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use trops::changes::{Changes, answer_look};
 use trops::config::TropsDir;
 use trops::record::{self, Actor, SessionId, Target};
 use trops::root::Name;
@@ -72,6 +75,23 @@ enum Command {
         #[arg(long)]
         ms: u64,
     },
+    /// Used by the shell setup: keep the files that the command line from the
+    /// input names, as they are before it runs
+    #[command(hide = true)]
+    BeforeShell {
+        #[arg(long)]
+        session: SessionId,
+        #[arg(long)]
+        cwd: PathBuf,
+    },
+    /// Used by trops itself, through sudo: read the files listed in the input
+    #[command(hide = true)]
+    Look {
+        #[arg(long)]
+        trops_dir: OsString,
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -124,19 +144,38 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             exit,
             ms,
         } => {
-            let mut line = Vec::new();
-            std::io::stdin().read_to_end(&mut line)?;
+            let line = read_line()?;
             let command = record::Command {
-                cwd,
-                command: String::from_utf8_lossy(&line).into_owned(),
+                cwd: cwd.clone(),
+                command: line.clone(),
                 exit,
                 ms,
             };
-            session::record_command(&trops_dir()?, session, Actor::Human, command)?;
+            let dir = trops_dir()?;
+            let id = session::record_command(&dir, session.clone(), Actor::Human, command)?;
+            changes(&dir, &session).after(&line, Path::new(&cwd), exit, &Actor::Human, &id)?;
+        }
+        Command::BeforeShell { session, cwd } => {
+            changes(&trops_dir()?, &session).before(&read_line()?, &cwd)?;
+        }
+        Command::Look { trops_dir, home } => {
+            let dir = TropsDir::from_env(Some(trops_dir), None)?;
+            answer_look(&dir, home.as_deref(), std::io::stdin(), std::io::stdout())?;
         }
         Command::ShellInit { shell } => print!("{}", shell::init(shell, &env::current_exe()?)),
     }
     Ok(())
+}
+
+fn read_line() -> std::io::Result<String> {
+    let mut line = Vec::new();
+    std::io::stdin().read_to_end(&mut line)?;
+    Ok(String::from_utf8_lossy(&line).into_owned())
+}
+
+fn changes<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Changes<'a> {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    Changes { dir, session, home }
 }
 
 /// The session of the shell that started this program.

@@ -184,9 +184,13 @@ pub enum Change {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Skipped {
+    /// On the list of secret files, or with a private key in it.
     Secret,
+    /// This user was not allowed to read it.
+    Unreadable,
+    TooLarge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

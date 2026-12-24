@@ -28,6 +28,14 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 | `note` | text |
 | `tag` | tags added to an earlier record or session |
 
+A `file` record has a `skipped` field when a content ID is missing:
+
+| `skipped` | Why there is no content |
+|---|---|
+| `secret` | the file is on [the list of secret files](#files-left-out-by-default) |
+| `unreadable` | the user was not allowed to read it |
+| `too-large` | it is over 1 MB |
+
 Example: a human session. Content IDs are shortened here; real records hold the full Git blob ID.
 
 ```json
@@ -64,12 +72,14 @@ The trops directory of one user on one host:
 
 ```text
 $TROPS_DIR/
-├── config.toml   # settings
-├── live/         # logs being written
-├── repo/         # clone of the shared branch
-├── state/read/   # how far each AI session has read
-├── state/tags/   # the tags that are set in each session
-└── index.db      # search index; can be rebuilt at any time
+├── config.toml      # settings
+├── live/            # logs being written
+├── repo/            # clone of the shared branch
+├── state/read/      # how far each AI session has read
+├── state/tags/      # the tags that are set in each session
+├── state/before/    # files as they were before the command that is running
+├── state/suspended/ # files of commands that were stopped with Ctrl-Z
+└── index.db         # search index; can be rebuilt at any time
 ```
 
 - `$TROPS_DIR` is `~/.local/share/trops` if it is not set. `trops setup` creates it, and only its user can enter it.
@@ -78,8 +88,9 @@ $TROPS_DIR/
 - `root.json` is one line, such as `{"host":"host1","user":"user1","workspace":null}`. It is committed at setup.
 - Commits are made in the name of the OS user on the host, such as `user1@host1`. The name and email address in the user's own Git settings are not used.
 - Host and workspace names can have letters, digits, `-`, `_` and `.`. The domain of the host is left out.
-- Each version of a recorded file is one commit. The content is stored exactly as it is, without changing line ends.
+- All files that one command changed are committed together: first as they were before it, then as they are after it. The content is stored exactly as it is, without changing line ends.
 - Git does not tidy up the repository by itself, because this lost commits when it ran at the same time as the next commit.
+- A deleted file is removed from `files/`. Its versions stay in the history.
 - In `files/`, a directory called `.git` is written as `_git`, because Git does not accept that name inside a repository.
 - Logs are written in `live/` and copied into `repo/` at sync, because Git refuses to rebase while a log in the clone is being changed.
 - With NFS, `live/` and `repo/` are on NFS, so other hosts see new records at once. `state/` and `index.db` stay on the local disk.

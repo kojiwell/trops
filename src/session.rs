@@ -5,8 +5,8 @@ use jiff::{Timestamp, Unit};
 use crate::config::TropsDir;
 use crate::mask::mask;
 use crate::record::{Actor, Command, Details, RecordId, Session, SessionId};
-use crate::root::Name;
-use crate::session_log::{Entry, LogError, SessionLog};
+use crate::root::{Name, Root};
+use crate::session_log::{self, Entry, LogError, SessionLog};
 use crate::setup::{SetupError, existing_root};
 use crate::tags;
 
@@ -52,6 +52,13 @@ pub fn record_command(
 ) -> Result<RecordId, SessionError> {
     command.command = mask(&command.command).text;
     append(dir, id, actor, Details::Command(command))
+}
+
+/// Where the files of this session are stored.
+pub fn root(dir: &TropsDir, id: &SessionId) -> Result<Root, SessionError> {
+    let session = session_log::session(&dir.live_log(id))?;
+    let workspace = session.workspace.map(|name| name.parse()).transpose();
+    Ok(existing_root(dir, workspace.map_err(SetupError::from)?)?)
 }
 
 /// Adds a record with the current time and the tags of the session.

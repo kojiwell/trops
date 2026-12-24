@@ -4,7 +4,7 @@ trops records the commands you run and the files you change, without you having 
 
 This repository is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), written in Rust for macOS and Linux and built together with AI. The program is still called `trops`, and will replace the current one.
 
-> **Status:** early work. The design is decided, but trops records the commands of a shell between `trops on` and `trops off`. File changes are not recorded yet, and there is no command to look at the records.
+> **Status:** early work. The design is decided, but only part of it works. Between `trops on` and `trops off`, trops records the commands of a shell and the files they change. There is no command to look at the records yet.
 
 ## What it will do
 
