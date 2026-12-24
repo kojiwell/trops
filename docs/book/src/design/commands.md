@@ -155,12 +155,13 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 By default it is a tidy table that leaves out small commands such as `ls`. `--all` shows everything.
 
 ```text
-TIME      EXIT  COMMAND              FILES
-10:02:03        sudo vim /etc/hosts  /etc/hosts (modified, root:root 0644)
-10:03:10  1     some-tool status
+TIME      ID  EXIT  COMMAND              FILES
+10:02:03  2         sudo vim /etc/hosts  /etc/hosts (modified, root:root 0644)
+10:03:10  4   1     some-tool status
 ```
 
-- **Columns:** time, exit code, command and changed files. The exit code is shown only when it is not 0. The host and the tags are shown only when they differ between the rows. `--all` adds the ID of each record.
+- **Columns:** time, ID, exit code, command and changed files. The exit code is shown only when it is not 0. The host and the tags are shown only when they differ between the rows.
+- **ID:** what `trops show` needs. In the session of this shell, it is only the number. When other sessions are shown, it is the whole ID.
 - **Small commands:** `ls`, `ll`, `la`, `cd`, `pwd`, `clear`, `history`, `which`, `man` and trops itself, except for `trops capture`. A line with several commands is small if all of them are. A small command that changed a file is shown.
 - **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`.
 - **Time:** local time. The date is added if not everything is from today.
@@ -204,7 +205,7 @@ If trops is not on in this shell, the first line says so. This is also the case 
 
 `trops show <record>` shows every field of a record. For a command, it also shows the diff of each file that the command changed.
 
-- In the session of the current shell, the number is enough: `trops show 12`. `trops log --all` shows the IDs.
+- In the session of the current shell, the number is enough: `trops show 12`. If trops is not on, a number is about the session that started last, as in `trops log`.
 - `--output` adds the output that was kept with `trops capture`.
 - With `--json`, the result is the same as from `trops log --json`, and each file record also has a `diff`. With `--output`, each output record also has its `text`.
 

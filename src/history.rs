@@ -7,7 +7,7 @@ use std::path::Path;
 use jiff::Timestamp;
 
 use crate::config::TropsDir;
-use crate::record::{Details, FileChange, Record, Session};
+use crate::record::{Details, FileChange, Record, Session, SessionId};
 use crate::root::Root;
 use crate::session_log::{self, LogError, UnreadableLine};
 
@@ -58,6 +58,13 @@ pub fn logs(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
         logs.extend(Log::new(contents.records, contents.unreadable));
     }
     Ok(logs)
+}
+
+/// The session that started last.
+pub fn newest(logs: &[Log]) -> Option<SessionId> {
+    let started = logs.iter().map(|log| &log.records[0]);
+    let last = started.max_by_key(|record| record.time)?;
+    Some(last.id.session.clone())
 }
 
 /// The newest record of a file.

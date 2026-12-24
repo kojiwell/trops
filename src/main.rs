@@ -62,7 +62,8 @@ enum Command {
     Log(LogOptions),
     /// Show one record in detail, with the changes in its files
     Show {
-        /// Its ID, or only its number if it is in the session of this shell
+        /// Its ID as shown by trops log. In the session of this shell, or in the
+        /// one that started last, the number is enough
         #[arg(value_name = "RECORD")]
         record: String,
         /// Also show the output that was kept with trops capture
@@ -223,7 +224,7 @@ struct LogOptions {
     /// Only the newest rows
     #[arg(long, value_name = "NUMBER")]
     limit: Option<NonZeroUsize>,
-    /// Show small commands too, and the ID of each record
+    /// Show small commands too
     #[arg(long)]
     all: bool,
     /// Print a table for an issue or a document
@@ -525,10 +526,9 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
         (None, _) if is_everywhere => None,
         (None, Some(session)) => Some(session),
         (None, None) => {
-            let started = logs.iter().map(|log| &log.records[0]);
-            let last = started.max_by_key(|record| record.time);
-            let last = last.ok_or("nothing was recorded yet. Run trops on first")?;
-            Some(last.id.session.clone())
+            let last =
+                history::newest(&logs).ok_or("nothing was recorded yet. Run trops on first")?;
+            Some(last)
         }
     };
     let (zone, now) = (TimeZone::system(), session::now());
@@ -555,7 +555,7 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
             width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
             zone,
             now,
-            ids: options.all,
+            near: current_session()?.or_else(|| history::newest(&logs)),
         };
         print(&table(&view.rows, &style))?;
     }
@@ -577,15 +577,18 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
 }
 
 fn run_show(record: &str, output: bool, json: bool) -> Result<(), Box<dyn Error>> {
-    let id: RecordId = match (record.parse(), current_session()?) {
-        (Ok(number), Some(session)) => RecordId { session, number },
-        (Ok(_), None) => {
-            return Err("not on in this shell, so the whole ID of the record is needed".into());
-        }
-        (Err(_), _) => record.parse()?,
-    };
     let dir = trops_dir()?;
     let logs = history::logs(&dir)?;
+    let id: RecordId = match record.parse() {
+        // The same session as in `trops log`.
+        Ok(number) => RecordId {
+            session: current_session()?
+                .or_else(|| history::newest(&logs))
+                .ok_or("nothing was recorded yet. Run trops on first")?,
+            number,
+        },
+        Err(_) => record.parse()?,
+    };
     let row = view::find(&logs, &id).ok_or(ShowError::NotFound(id))?;
     let repo = Repo::new(dir.repo());
     let text = if json {

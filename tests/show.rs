@@ -54,7 +54,8 @@ fn a_command_is_shown_with_its_diffs() {
         assert_contains(&text, part);
     }
 
-    let (text, _) = trops(&host, &["show", &format!("{id}-3")]);
+    // Without a shell that is on, a number is about the last session.
+    let (text, _) = trops(&host, &["show", "3"]);
     assert_contains(&text, &format!("Command:   {id}-2\n"));
     assert_contains(&text, "@@");
     let (text, _) = trops(&host, &["show", &format!("{id}-1")]);
@@ -84,7 +85,7 @@ fn a_record_that_is_not_there() {
     let (host, id) = changed();
     for (record, message) in [
         (format!("{id}-99"), "there is no record"),
-        ("2".to_owned(), "the whole ID"),
+        ("99".to_owned(), "there is no record"),
         ("???".to_owned(), "not a valid ID"),
     ] {
         let (text, error) = trops(&host, &["show", &record]);

@@ -74,12 +74,12 @@ trops off
 `trops log` shows a table of what you did, without small commands such as `ls`:
 
 ```text
-TIME      TAGS    COMMAND                          FILES
-10:02:03  app#12  echo 'color = red' > settings    /home/user1/trops-try/settings (created, user1:user1 0644)
-10:02:10  app#12  sed -i.bak s/red/blue/ settings  /home/user1/trops-try/settings (modified, user1:user1 0644)
+TIME      ID  COMMAND                          FILES
+10:02:03  3   echo 'color = red' > settings    /home/user1/trops-try/settings (created, user1:user1 0644)
+10:02:10  5   sed -i.bak s/red/blue/ settings  /home/user1/trops-try/settings (modified, user1:user1 0644)
 ```
 
-To see what a command changed, look up its ID with `trops log --all`, and then show it:
+To see what a command changed, show the record with its ID:
 
 ```sh
 trops show 5

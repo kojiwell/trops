@@ -10,10 +10,11 @@ fn log(host: &Host, args: &[&str]) -> (String, String) {
     (text(output.stdout), text(output.stderr))
 }
 
-/// Without the first column, which holds the time.
+/// Without the first two columns, which hold the time and the ID.
 fn rows(table: &str) -> Vec<String> {
     let rows = table.lines().skip(1);
-    rows.map(|line| line[10.min(line.len())..].trim().to_owned())
+    rows.map(|line| line[10.min(line.len())..].trim())
+        .map(|line| line.split_once(' ').unwrap().1.trim().to_owned())
         .collect()
 }
 
@@ -37,8 +38,7 @@ fn small_commands_are_left_out() {
 
         let (table, message) = log(&host, &["--all"]);
         assert_eq!(table.lines().count(), 6, "{table}");
-        let session = host.logs()[0][0].id.session.to_string();
-        assert_contains(&table, &format!("{session}-2"));
+        assert_contains(&table, "  2   ls\n");
         assert_eq!(message, "");
     }
 }

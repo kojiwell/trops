@@ -3,7 +3,7 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::record::{Change, Details, FileChange, FileState, Skipped};
+use crate::record::{Change, Details, FileChange, FileState, SessionId, Skipped};
 use crate::view::Row;
 
 /// Between two columns.
@@ -21,8 +21,9 @@ pub struct Style {
     pub width: Option<usize>,
     pub zone: TimeZone,
     pub now: Timestamp,
-    /// Show the ID of each record.
-    pub ids: bool,
+    /// The session that `trops show 12` is about. If all rows belong to it,
+    /// their numbers are enough.
+    pub near: Option<SessionId>,
 }
 
 pub fn table(rows: &[Row], style: &Style) -> String {
@@ -40,9 +41,17 @@ pub fn table(rows: &[Row], style: &Style) -> String {
             cells.push(column);
         }
     };
-    if style.ids {
-        add("ID", &|row| row.record.id.to_string());
-    }
+    let is_near = rows
+        .iter()
+        .all(|row| Some(&row.record.id.session) == style.near.as_ref());
+    add("ID", &|row| {
+        let id = &row.record.id;
+        if is_near {
+            id.number.to_string()
+        } else {
+            id.to_string()
+        }
+    });
     if hosts {
         add("HOST", &|row| row.session.host.clone());
     }
@@ -280,12 +289,12 @@ mod tests {
         Log::new(records, Vec::new()).unwrap()
     }
 
-    fn show(logs: &[Log], width: Option<usize>, now: &str, ids: bool) -> String {
+    fn show(logs: &[Log], width: Option<usize>, now: &str, near: bool) -> String {
         let style = Style {
             width,
             zone: TimeZone::fixed(jiff::tz::offset(9)),
             now: now.parse().unwrap(),
-            ids,
+            near: near.then(|| logs[0].records[0].id.session.clone()),
         };
         table(&select(logs, &Filter::default()).rows, &style)
     }
@@ -298,21 +307,21 @@ mod tests {
             line.replace(r#""exit":0,"ms":820"#, r#""exit":1,"ms":820"#)
         })];
         assert_eq!(
-            show(&logs, None, TODAY, false),
+            show(&logs, None, TODAY, true),
             [
-                "TIME      EXIT  COMMAND                               FILES\n",
-                "10:02:03        sudo vim /etc/hosts                   /etc/hosts (modified, root:root 0644)\n",
-                "10:03:10  1     some-tool --password [masked] status\n",
+                "TIME      ID  EXIT  COMMAND                               FILES\n",
+                "10:02:03  2         sudo vim /etc/hosts                   /etc/hosts (modified, root:root 0644)\n",
+                "10:03:10  4   1     some-tool --password [masked] status\n",
             ]
             .concat()
         );
         assert_eq!(
-            show(&logs, Some(50), TODAY, false),
+            show(&logs, Some(50), TODAY, true),
             [
-                "TIME      EXIT  COMMAND AND FILES\n",
-                "10:02:03        sudo vim /etc/hosts\n",
-                "                  /etc/hosts (modified, root:root…\n",
-                "10:03:10  1     some-tool --password [masked] sta…\n",
+                "TIME      ID  EXIT  COMMAND AND FILES\n",
+                "10:02:03  2         sudo vim /etc/hosts\n",
+                "                      /etc/hosts (modified, root:…\n",
+                "10:03:10  4   1     some-tool --password [masked]…\n",
             ]
             .concat()
         );
@@ -328,7 +337,7 @@ mod tests {
             .replace("status", "status 日本語日本語日本語\\nnext\\u001b[31mred")
         })];
         for width in 60..160 {
-            let table = show(&logs, Some(width), TODAY, true);
+            let table = show(&logs, Some(width), TODAY, false);
             assert!(table.contains("設定.conf") || width < 90, "{table}");
             assert!(!table.contains('\u{1b}'));
             for line in table.lines() {
@@ -345,7 +354,7 @@ mod tests {
             ("2026-12-24T15:00:00Z", "12-24 10:02  "),
             ("2027-02-01T00:00:00Z", "2026-12-24 10:02  "),
         ] {
-            let table = show(&logs, None, now, false);
+            let table = show(&logs, None, now, true);
             assert!(table.lines().nth(1).unwrap().starts_with(time), "{table}");
         }
     }
@@ -360,17 +369,17 @@ mod tests {
             sample(|line| line),
             sample(|line| other(line).replace("app#12", "app#13")),
         ];
-        let table = show(&logs, None, TODAY, false);
+        let table = show(&logs, None, TODAY, true);
         assert!(
-            table.starts_with("TIME      HOST   TAGS    COMMAND"),
+            table.starts_with("TIME      ID          HOST   TAGS    COMMAND"),
             "{table}"
         );
         assert!(
-            table.contains("10:02:03  host2  app#13  sudo vim"),
+            table.contains("10:02:03  r9t4c2vb-2  host2  app#13  sudo vim"),
             "{table}"
         );
 
-        let table = show(&logs[..1], None, TODAY, false);
-        assert!(table.starts_with("TIME      COMMAND"), "{table}");
+        let table = show(&logs[..1], None, TODAY, true);
+        assert!(table.starts_with("TIME      ID  COMMAND"), "{table}");
     }
 }
