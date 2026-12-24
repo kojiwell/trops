@@ -157,7 +157,13 @@ fn two_hosts_exchange_everything() {
     );
     assert_contains(&sync(&one), "from host2\n");
     // Now there is nothing new.
-    assert_eq!(sync(&one), "Sent:     0 records\nReceived: 0 records\n");
+    let count = two.logs()[0].len();
+    assert_eq!(
+        sync(&one),
+        format!(
+            "Sent:     0 records\nReceived: 0 records\n          {count} records from host2 already here\n"
+        )
+    );
 
     shared.assert_complete(&one, "host1");
     shared.assert_complete(&two, "host2");

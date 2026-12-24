@@ -362,6 +362,15 @@ pub fn is_taken(repo: &Repo, root: &Root, is_new: bool) -> Result<bool, SyncErro
     Ok(!repo.taken(std::slice::from_ref(root))?.is_empty())
 }
 
+/// How many records of each other host are here, such as 4 of `host2`.
+pub fn received_until_now(dir: &TropsDir) -> Result<Vec<(String, usize)>, SyncError> {
+    let repo = Repo::new(dir.repo());
+    let roots = own_roots(dir)?;
+    let mut records = repo.new_lines(None, &repo.head()?, "logs")?;
+    records.retain(|(root, _)| roots.iter().all(|own| own.folder() != *root));
+    Ok(records)
+}
+
 /// How many records the other hosts cannot see yet.
 pub fn unsent(dir: &TropsDir) -> Result<usize, SyncError> {
     let repo = Repo::new(dir.repo());
