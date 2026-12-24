@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use serde::Deserialize;
 
+use crate::git::GitError;
 use crate::record::{Actor, Details, FORMAT_VERSION, Record, RecordId, Session, SessionId};
 
 /// How much of the end of a log is read first, to find the last record.
@@ -23,6 +24,8 @@ pub enum LogError {
     NoSession { path: PathBuf },
     #[error("a session record can only be the first line of a log")]
     SecondSession,
+    #[error("cannot read the records of other hosts: {0}")]
+    Shared(#[from] GitError),
     #[error("a record is not valid JSON: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -224,6 +227,10 @@ pub fn read(path: &Path) -> Result<Contents, LogError> {
         path: path.to_owned(),
         source,
     })?;
+    Ok(parse(&bytes))
+}
+
+pub fn parse(bytes: &[u8]) -> Contents {
     let mut contents = Contents::default();
     for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
         if line.trim_ascii().is_empty() {
@@ -237,5 +244,5 @@ pub fn read(path: &Path) -> Result<Contents, LogError> {
             }),
         }
     }
-    Ok(contents)
+    contents
 }

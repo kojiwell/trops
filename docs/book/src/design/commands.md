@@ -200,7 +200,7 @@ TIME      ID  EXIT  COMMAND              FILES
 
 ### Finding work in other sessions
 
-`--tag`, `--host`, `--by` and `--since` look at all sessions, unless `--session` names one. If several options are given, all of them must match.
+`--tag`, `--host`, `--by` and `--since` look at all sessions of all hosts, unless `--session` names one. If several options are given, all of them must match.
 
 | Option | Shows |
 |---|---|

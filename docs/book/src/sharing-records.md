@@ -2,8 +2,6 @@
 
 Each host keeps its own records. With `trops sync`, the hosts exchange them through one Git repository that all of them can reach.
 
-> **Status:** the records can be exchanged. Looking up the work of another host with `trops log` does not work yet.
-
 ## Set it up
 
 1. Create an empty repository that is only for trops. **It must be private:** the records hold your command lines and the content of the files that you edit.
@@ -35,6 +33,15 @@ To do it now:
 ```sh
 trops sync      # send the new records of this host, and fetch those of the others
 trops status    # when the last sync was, and how many records wait to be sent
+```
+
+Then look up the work of all hosts, for example by a tag:
+
+```sh
+trops log --tag 'app#12'          # from every host, in one table
+trops log --host host2 --since 1d
+trops show r9t4c2vb-2             # with the diffs, also from another host
+trops tag --id r9t4c2vb-2 'app#12'  # tag work of another host; needs trops on
 ```
 
 - It is safe to stop a sync and run it again, and to work in other shells meanwhile.
