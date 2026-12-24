@@ -92,6 +92,12 @@ Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--l
 - If the line is not found, trops says so and keeps nothing. This happens when it has scrolled out of the memory of tmux, when the window was cleared, and when the command ends with a masked secret, because the end of the secret is not known.
 - Masking and the limit are the same as above.
 
+## Notes
+
+`trops note '<text>'` adds a remark to the session, for example why something was done. It has the tags that are set at that moment. Secrets are masked, and trops says so.
+
+In `trops log`, a note has a row of its own that starts with `(note)`. `trops show` shows it in full.
+
 ## Recording a file now
 
 `trops add` is for changes that trops cannot find by itself, for example those made by a script. Run it before and after the script to get a diff.

@@ -100,6 +100,7 @@ trops show 5
 | `trops diff <file>` | Compare a file as it is now with the last recorded copy |
 | `trops capture -- <command>` | Run a command and keep its output. `trops show <record> --output` shows it |
 | `trops capture --last` | Keep the output of the last command afterwards. Works inside tmux |
+| `trops note '<text>'` | Add a note to this session |
 | `trops add <file>` | Record a file now, for example after a script changed it |
 
 `trops <command> --help` explains the options. Some things to know:
