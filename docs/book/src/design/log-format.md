@@ -72,14 +72,14 @@ The trops directory of one user on one host:
 
 ```text
 $TROPS_DIR/
-├── config.toml   # settings
-├── live/         # logs being written
-├── repo/         # clone of the shared branch
-├── state/read/   # how far each AI session has read
-├── state/tags/   # the tags that are set in each session
-├── state/before/ # files as they were before the command that is running
+├── config.toml      # settings
+├── live/            # logs being written
+├── repo/            # clone of the shared branch
+├── state/read/      # how far each AI session has read
+├── state/tags/      # the tags that are set in each session
+├── state/before/    # files as they were before the command that is running
 ├── state/suspended/ # files of commands that were stopped with Ctrl-Z
-└── index.db      # search index; can be rebuilt at any time
+└── index.db         # search index; can be rebuilt at any time
 ```
 
 - `$TROPS_DIR` is `~/.local/share/trops` if it is not set. `trops setup` creates it, and only its user can enter it.

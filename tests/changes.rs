@@ -293,13 +293,14 @@ fn files_of_root_are_read_through_the_real_sudo() {
         "sudo sh -c 'umask 077; mkdir closed; echo old >closed/f; echo old >g'
 trops on
 sudo sed -i.bak s/old/new/ closed/f g
+sudo cp g h
 trops off
-sudo rm -r closed g g.bak",
+sudo rm -r closed g g.bak h",
     );
     let short = short(&host).join("\n");
     assert_contains(&short, r#"f: "old\n" -> "new\n""#);
     assert_contains(&short, r#"g: "old\n" -> "new\n""#);
-    assert_contains(&short, r#"g.bak: nothing -> "old\n""#);
+    assert_contains(&short, r#"h: nothing -> "new\n""#);
     assert!(changes(&host).iter().all(|(_, file)| {
         file.after.as_ref().unwrap().owner == "root" && !run.err.contains("trops:")
     }));
