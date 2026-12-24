@@ -30,6 +30,10 @@ eval "$(trops shell-init bash)"   # in ~/.bashrc
 
 - The session ID is in `TROPS_SESSION`, so programs started from the shell can find the session.
 - A shell started from another shell does not record until `trops on` is run in it, and then it gets its own session.
+- Bash 4.4 or later is needed. The `/bin/bash` of macOS is older.
+- A line that the shell keeps out of its history is not recorded either. This is the case for a line that starts with a space, if the shell is set up that way.
+- Recording adds about 9 ms before each prompt, measured on a laptop from 2022 with a local disk.
+- If trops cannot record a command, it says so once, and the shell goes on as usual.
 - If the older trops is active in the shell, the new one does not start, and says why.
 
 ## The full set

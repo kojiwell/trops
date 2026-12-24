@@ -94,6 +94,23 @@ impl Host {
     }
 }
 
+/// The commands in the only log: line, directory, exit code and duration.
+fn commands(host: &Host) -> Vec<trops::record::Command> {
+    let mut logs = host.logs();
+    assert_eq!(logs.len(), 1);
+    let records = logs.remove(0).into_iter();
+    records
+        .filter_map(|record| match record.details {
+            Details::Command(command) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+fn lines(host: &Host) -> Vec<String> {
+    commands(host).into_iter().map(|c| c.command).collect()
+}
+
 #[track_caller]
 fn assert_contains(text: &str, part: &str) {
     assert!(text.contains(part), "{part:?} is missing in:\n{text}");
@@ -218,5 +235,197 @@ fn without_the_shell_setup_the_program_explains_it() {
         assert!(!output.status.success());
         let message = String::from_utf8(output.stderr).unwrap();
         assert_contains(&message, "trops shell-init zsh");
+    }
+}
+
+#[test]
+fn commands_are_recorded_as_typed() {
+    let typed = [
+        r#"echo  "two  spaces"   'and $HOME' *"#,
+        r"printf '%s\n' a\ b | cat > out.txt; true && echo {1..3}",
+        "x=$(echo 'inner *') ; echo \"$x\"",
+        "(cd / && ls -d *) >/dev/null # comment",
+        "echo '日本語' `echo back`",
+        "sudo-is-not-here --flag=-1",
+        "for i in 1 2; do echo $i; done",
+    ];
+    for shell in SHELLS {
+        let host = Host::new();
+        let run = host.shell(
+            shell,
+            &format!(
+                "setopt interactivecomments 2>/dev/null\ntrops on\n{}\ntrops off\necho later",
+                typed.join("\n")
+            ),
+        );
+        assert_eq!(lines(&host), typed, "{shell}: {}", run.err);
+    }
+}
+
+#[test]
+fn directory_exit_code_and_duration() {
+    for shell in SHELLS {
+        let host = Host::new();
+        host.shell(
+            shell,
+            "trops on\nmkdir sub\ncd sub\n(exit 3)\nsleep 0.3\nfalse",
+        );
+
+        let commands = commands(&host);
+        let end = |index: usize| commands[index].cwd.rsplit('/').next().unwrap().to_owned();
+        assert_ne!(end(0), "sub");
+        // The directory where the command was started.
+        assert_ne!(end(1), "sub");
+        assert_eq!(end(2), "sub");
+        let codes: Vec<i32> = commands.iter().map(|command| command.exit).collect();
+        assert_eq!(codes, [0, 0, 3, 0, 1], "{shell}");
+        assert!(
+            (300..5000).contains(&commands[3].ms),
+            "{shell}: {}",
+            commands[3].ms
+        );
+        assert!(commands[2].ms < 300, "{shell}: {}", commands[2].ms);
+    }
+}
+
+#[test]
+fn empty_lines_are_not_recorded_but_repeated_ones_are() {
+    for (shell, setting) in [
+        ("zsh", "setopt hist_ignore_dups hist_ignore_space"),
+        ("zsh", "setopt hist_ignore_all_dups"),
+        ("bash", "HISTCONTROL=ignoreboth"),
+        ("bash", "HISTCONTROL=ignorespace"),
+        ("bash", "HISTCONTROL=ignoredups:erasedups"),
+        ("bash", "unset HISTCONTROL"),
+    ] {
+        let host = Host::new();
+        let run = host.shell(
+            shell,
+            &format!("{setting}\ntrops on\necho a\n\n\necho a\n\necho b\necho a\necho a\ntrops off\necho \"[${{HISTCONTROL-unset}}]\"\nhistory"),
+        );
+        assert_eq!(
+            lines(&host),
+            ["echo a", "echo a", "echo b", "echo a", "echo a"],
+            "{shell} {setting}: {}",
+            run.err
+        );
+        if let Some((_, value)) = setting.split_once("HISTCONTROL=") {
+            assert_contains(&run.out, &format!("[{value}]"));
+            // The history looks as if trops had not been there.
+            let kept = run
+                .out
+                .lines()
+                .filter(|line| line.ends_with("  echo a"))
+                .count();
+            let expected = match value {
+                "ignoreboth" => 2,
+                "ignorespace" => 4,
+                _ => 1,
+            };
+            assert_eq!(kept, expected, "{setting}:\n{}", run.out);
+        }
+    }
+}
+
+/// People start a line with a space to keep it out of the history.
+#[test]
+fn lines_kept_out_of_the_history_are_not_recorded() {
+    for (shell, setting) in [
+        ("zsh", "setopt hist_ignore_space"),
+        ("bash", "HISTCONTROL=ignoreboth"),
+        ("bash", "HISTCONTROL=ignorespace"),
+    ] {
+        let host = Host::new();
+        host.shell(
+            shell,
+            &format!("{setting}\ntrops on\necho a\n echo hidden\necho b"),
+        );
+        assert_eq!(lines(&host), ["echo a", "echo b"], "{shell} {setting}");
+    }
+}
+
+#[test]
+fn secrets_are_masked() {
+    for shell in SHELLS {
+        let host = Host::new();
+        host.shell(shell, "trops on\necho --password hunter2");
+        assert_eq!(lines(&host), ["echo --password [masked]"]);
+        let id = host.logs()[0][0].id.session.to_string();
+        let log = fs::read_to_string(host.dir().join(format!("live/{id}.jsonl"))).unwrap();
+        assert!(!log.contains("hunter2"));
+    }
+}
+
+#[test]
+fn a_failure_in_trops_does_not_break_the_shell() {
+    for shell in SHELLS {
+        let host = Host::new();
+        let run = host.shell(
+            shell,
+            "trops on\nrm -r \"$TROPS_DIR\"\necho one\nfalse\necho \"code=$?\"\ntrops off",
+        );
+        assert_contains(&run.out, "one");
+        assert_contains(&run.out, "code=1");
+        assert_contains(&run.out, "trops is off");
+        assert_eq!(
+            run.err.matches("was not recorded").count(),
+            1,
+            "{}",
+            run.err
+        );
+    }
+}
+
+/// Hooks that were there before see the same exit code, with trops on and
+/// after it is off.
+#[test]
+fn other_hooks_keep_working() {
+    for (shell, setting) in [
+        (
+            "zsh",
+            "mine() { print \"hook:$?\" }; pre() { print pre }; precmd_functions=(mine); preexec_functions=(pre)",
+        ),
+        ("bash", "PS0='pre\\n'; PROMPT_COMMAND='echo \"hook:$?\"'"),
+        (
+            "bash",
+            "PS0='pre\\n'; PROMPT_COMMAND=('echo \"hook:$?\"' 'echo second')",
+        ),
+    ] {
+        let host = Host::new();
+        let run = host.shell(
+            shell,
+            &format!("{setting}\n(exit 4)\ntrops on\n(exit 5)\ntrops off\n(exit 6)"),
+        );
+        for code in 4..=6 {
+            assert_contains(&run.out, &format!("hook:{code}"));
+        }
+        // Bash prints PS0 to the error output.
+        let shown = (run.out.clone() + &run.err)
+            .lines()
+            .filter(|line| line.ends_with("pre"))
+            .count();
+        assert!(shown >= 5, "{shell}: {shown}\n{}\n{}", run.out, run.err);
+        assert_eq!(lines(&host), ["(exit 5)"]);
+    }
+}
+
+#[test]
+fn nothing_is_left_after_off() {
+    for (shell, show) in [
+        (
+            "zsh",
+            "echo \"[$precmd_functions$preexec_functions]\"; typeset +m '__trops_*' | grep -v -e program",
+        ),
+        (
+            "bash",
+            "echo \"[$PROMPT_COMMAND$PS0]\"; compgen -v __trops_ | grep -v -e program -e ps0 -e empty",
+        ),
+    ] {
+        let host = Host::new();
+        let run = host.shell(
+            shell,
+            &format!("trops on\necho a\ntrops off\n{show}\necho end"),
+        );
+        assert_contains(&run.out, "[]\nend");
     }
 }

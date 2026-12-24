@@ -49,8 +49,37 @@ pub fn mask(text: &str) -> Masked {
     masked
 }
 
+/// Limits `\w`, `\s` and `\b` to ASCII. The tables for all languages take
+/// several times longer to prepare, and this runs for every command.
 fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("the pattern is fixed and covered by tests")
+    let mut ascii = String::with_capacity(pattern.len() * 2);
+    let mut in_brackets = false;
+    let mut chars = pattern.chars();
+    while let Some(char) = chars.next() {
+        match char {
+            '[' => in_brackets = true,
+            ']' => in_brackets = false,
+            '\\' => {
+                let escaped = chars.next().unwrap_or_default();
+                match (escaped, in_brackets) {
+                    ('w', true) => ascii.push_str("[:word:]"),
+                    ('w', false) => ascii.push_str("[[:word:]]"),
+                    ('s', true) => ascii.push_str("[:space:]"),
+                    ('s', false) => ascii.push_str("[[:space:]]"),
+                    ('b' | 'B', _) => {
+                        ascii.push_str("(?-u:\\");
+                        ascii.push(escaped);
+                        ascii.push(')');
+                    }
+                    _ => ascii.extend(['\\', escaped]),
+                }
+                continue;
+            }
+            _ => {}
+        }
+        ascii.push(char);
+    }
+    Regex::new(&ascii).expect("the pattern is fixed and covered by tests")
 }
 
 /// Secrets that can be recognized by their own form. The group is the secret.

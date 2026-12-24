@@ -1,9 +1,11 @@
 use std::env;
 use std::error::Error;
+use std::io::Read;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use trops::config::TropsDir;
+use trops::record::{self, Actor, SessionId};
 use trops::root::Name;
 use trops::shell::Shell;
 use trops::{session, setup, shell};
@@ -42,6 +44,18 @@ enum Command {
     /// For zsh, add this line to ~/.zshrc: eval "$(trops shell-init zsh)".
     /// For bash, add this line to ~/.bashrc: eval "$(trops shell-init bash)".
     ShellInit { shell: Shell },
+    /// Used by the shell setup: record the command line from the input
+    #[command(hide = true)]
+    RecordShell {
+        #[arg(long)]
+        session: SessionId,
+        #[arg(long)]
+        cwd: String,
+        #[arg(long)]
+        exit: i32,
+        #[arg(long)]
+        ms: u64,
+    },
 }
 
 fn main() -> ExitCode {
@@ -69,6 +83,22 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             );
         }
         Command::Setup { workspace } => run_setup(workspace)?,
+        Command::RecordShell {
+            session,
+            cwd,
+            exit,
+            ms,
+        } => {
+            let mut line = Vec::new();
+            std::io::stdin().read_to_end(&mut line)?;
+            let command = record::Command {
+                cwd,
+                command: String::from_utf8_lossy(&line).into_owned(),
+                exit,
+                ms,
+            };
+            session::record_command(&trops_dir()?, session, Actor::Human, command)?;
+        }
         Command::ShellInit { shell } => print!("{}", shell::init(shell, &env::current_exe()?)),
     }
     Ok(())
