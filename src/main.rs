@@ -194,6 +194,9 @@ enum Command {
         /// Used by trops itself
         #[arg(long, hide = true)]
         background: bool,
+        /// Used by trops itself
+        #[arg(long, hide = true, conflicts_with = "background")]
+        later: bool,
     },
     /// Print the shell setup
     ///
@@ -338,8 +341,31 @@ struct LogOptions {
     json: bool,
 }
 
+impl Command {
+    /// Whether this may add records, which the other hosts should get.
+    fn is_recording(&self) -> bool {
+        match self {
+            Self::Record { before, .. } | Self::RecordFile { before, .. } => !before,
+            Self::RecordShell { .. }
+            | Self::Hook { .. }
+            | Self::Note { .. }
+            | Self::Add { .. }
+            | Self::Tag { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+    let command = Cli::parse().command;
+    let is_recording = command.is_recording();
+    let result = run(command);
+    if is_recording && let Ok(dir) = trops_dir() {
+        // Without a message, because it would come back after every command.
+        // `trops status` shows how many records wait to be sent.
+        let _ = sync::start_sending(&dir);
+    }
+    match result {
         Ok(code) => code,
         Err(error) => {
             eprintln!("trops: {error}");
@@ -482,7 +508,8 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         }
         Command::Status { on } => run_status(on)?,
         Command::Setup { workspace, remote } => run_setup(workspace, remote.as_deref())?,
-        Command::Sync { background } => run_sync(background)?,
+        Command::Sync { later: true, .. } => sync::send_later(&trops_dir()?)?,
+        Command::Sync { background, .. } => run_sync(background)?,
         Command::RecordShell {
             session,
             cwd,

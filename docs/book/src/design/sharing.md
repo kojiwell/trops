@@ -61,9 +61,9 @@ These come from checking the layout against several workspaces and several users
 
 - **At `trops log`** (Decided): trops first fetches what the other hosts have sent, and then sends the records of this host. It waits at most 2 seconds for the first part. After that, it shows the log, and the sync goes on in the background.
 - **By hand:** `trops sync`, at any time.
-- **While work is recorded** (Open): a host where nobody runs `trops log` does not send its records by itself yet.
+- **After commands** (Decided): new records are sent in the background, at most once in 5 minutes. If the last sync was less than 5 minutes ago, a program in the background waits for the rest of that time. So the last commands before a break are sent too, and hosts where nobody runs `trops log` are covered.
 
-The prompt never waits for the network. If a sync fails, `trops status` says why, and the next `trops log` tries again, without waiting for it. A sync in the background cannot ask for a password, and it is stopped after 2 minutes. To turn it off, set `automatic = false` below `[sync]` in `config.toml`.
+The prompt never waits for the network. If a sync fails, `trops status` says why, and the next command or `trops log` tries again, without waiting for it. A sync in the background cannot ask for a password, and it is stopped after 2 minutes. To turn it off, set `automatic = false` below `[sync]` in `config.toml`. There, `seconds` changes the 5 minutes.
 
 ## When a root is already taken
 

@@ -567,9 +567,19 @@ fn setup_works_without_the_network() {
     shared.assert_complete(&one, "host1");
 }
 
+/// Turns on the sync at `trops log`, and that after commands. The latter runs
+/// at most once in this many seconds.
+fn sync_by_itself(host: &Host, seconds: u32) {
+    let path = host.dir().join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    let config = config.replace("automatic = false", "automatic = true");
+    let changed = config.replace("seconds = 300", &format!("seconds = {seconds}"));
+    fs::write(&path, changed).unwrap();
+}
+
 /// Waits for a sync in the background.
 fn wait_until(what: &str, is_done: impl Fn() -> bool) {
-    for _ in 0..200 {
+    for _ in 0..600 {
         if is_done() {
             return;
         }
@@ -600,6 +610,9 @@ fn the_log_syncs_by_itself() {
     for host in [&one, &two] {
         host.shell("bash", "trops on\necho 1 > f");
     }
+    for host in [&one, &two] {
+        sync_by_itself(host, 300);
+    }
     log(&one);
     wait_until("host1 is sent", || {
         shared.git(&["for-each-ref"]).contains("main") && shared.files().contains("host1/root.json")
@@ -617,14 +630,6 @@ fn the_log_syncs_by_itself() {
 fn the_automatic_sync_can_be_turned_off() {
     let shared = Shared::new();
     let one = Host::named("host1", &shared.path());
-    let config = one.dir().join("config.toml");
-    let changed = fs::read_to_string(&config).unwrap();
-    assert_contains(&changed, "automatic = true");
-    fs::write(
-        &config,
-        changed.replace("automatic = true", "automatic = false"),
-    )
-    .unwrap();
     one.shell("bash", "trops on\necho 1 > f");
     log(&one);
     std::thread::sleep(Duration::from_millis(1500));
@@ -641,6 +646,7 @@ fn a_silent_server_does_not_hold_up_the_log() {
     one.shell("bash", "trops on\necho 1 > f");
     let address = format!("git://{}/r.git", server.local_addr().unwrap());
     repo(&one, &["config", "remote.origin.url", &address]);
+    sync_by_itself(&one, 300);
 
     let time = log(&one);
     assert!(time < Duration::from_secs(8), "{time:?}");
@@ -667,4 +673,77 @@ fn a_silent_server_does_not_hold_up_the_log() {
     log(&one);
     wait_until("it was tried again", || !status().contains("Failed:"));
     shared.assert_complete(&one, "host1");
+}
+
+#[test]
+fn commands_are_sent_without_the_log() {
+    let shared = Shared::new();
+    for (index, shell) in common::SHELLS.iter().enumerate() {
+        let name = format!("host{index}");
+        let one = Host::named(&name, &shared.path());
+        sync_by_itself(&one, 3);
+        let is_complete = || {
+            let status = text(&trops(&one, &["status"]).stdout);
+            status.contains(", nothing to send")
+        };
+        let start = Instant::now();
+        // The last one is sent after the pause, although no other command
+        // follows.
+        one.shell(
+            shell,
+            "trops on\necho 1 > f\necho 2 > f\nsleep 1\necho 3 > f",
+        );
+        wait_until("all is sent", is_complete);
+        shared.assert_complete(&one, &name);
+        let sent = shared.git(&["log", "--format=%s", "main", "--", &name]);
+        let syncs = sent.lines().filter(|line| *line == "Record the logs");
+        // Not one for each command, however long all of this took.
+        let most = 1 + start.elapsed().as_secs() as usize / 3;
+        assert!(syncs.count() <= most, "{most}: {sent}");
+
+        // The work of an AI is recorded without a shell.
+        let output = trops(
+            &one,
+            &[
+                "on",
+                "--by",
+                "ai",
+                "--tool",
+                "some-agent",
+                "--print-session",
+            ],
+        );
+        let id = text(&output.stdout);
+        let args = ["record-command", "--exit", "0", "--", "make"];
+        let output = one
+            .command(TROPS)
+            .env("TROPS_SESSION", id.trim())
+            .args(args)
+            .output();
+        let output = output.unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        wait_until("the work of the AI is sent", is_complete);
+        shared.assert_complete(&one, &name);
+    }
+}
+
+/// The prompt comes back at once, also if the server says nothing.
+#[test]
+fn a_silent_server_does_not_hold_up_the_prompt() {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let shared = Shared::new();
+    let one = Host::named("host1", &shared.path());
+    let address = format!("git://{}/r.git", server.local_addr().unwrap());
+    repo(&one, &["config", "remote.origin.url", &address]);
+    sync_by_itself(&one, 0);
+
+    let start = Instant::now();
+    let run = one.shell("bash", "trops on\necho 1 > f\necho 2 > f\necho 3 > f");
+    let time = start.elapsed();
+    assert!(time < Duration::from_secs(20), "{time:?}");
+    assert!(!run.err.contains("trops:"), "{}", run.err);
+    let logs = one.logs();
+    let is_command = |record: &&Record| matches!(record.details, Details::Command(_));
+    assert_eq!(logs[0].iter().filter(is_command).count(), 3);
+    drop(server);
 }

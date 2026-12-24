@@ -25,7 +25,12 @@ trops on lab
 
 ## Use it
 
-`trops log` syncs by itself. It waits at most 2 seconds for the records of the other hosts, and sends those of this host in the background. By hand:
+Nothing has to be done by hand:
+
+- `trops log` first fetches the records of the other hosts. It waits at most 2 seconds for them.
+- After commands, new records are sent in the background, at most once in 5 minutes.
+
+To do it now:
 
 ```sh
 trops sync      # send the new records of this host, and fetch those of the others
@@ -34,8 +39,8 @@ trops status    # when the last sync was, and how many records wait to be sent
 
 - It is safe to stop a sync and run it again, and to work in other shells meanwhile.
 - If there is no network, nothing is lost. The records are sent with the next sync that works.
-- On a host where you never run `trops log`, run `trops sync` when you have finished your work.
-- The sync at `trops log` cannot ask for a password. Use an SSH key with an agent, or a credential helper of Git.
+- Before you shut down a host, run `trops sync` to send the last records at once. Otherwise they are sent the next time that you use trops there.
+- A sync in the background cannot ask for a password. Use an SSH key with an agent, or a credential helper of Git.
 - To sync only by hand, set `automatic = false` below `[sync]` in `config.toml`.
 - Everyone who can read the repository can read the records of every host. Once sent, a secret is hard to remove. See [Secrets](design/secrets.md) for what trops leaves out.
 
