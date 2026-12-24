@@ -410,3 +410,69 @@ fn files_of_commands_are_recorded() {
     assert_eq!(first.of.as_ref(), Some(&records[1].id));
     assert_eq!(commands(&host, &ai).len(), 3);
 }
+
+/// The example at the start of the page "Human and AI work" in the book.
+#[test]
+fn a_person_helps_an_ai_that_is_stuck() {
+    let host = Host::new();
+    let first = trops(&host, None, &["on", "--print-session"]).out;
+    trops(&host, Some(&first), &["tag", "app#12"]);
+    let ai = start(&host, Some(&first), "1234");
+    let hook = [HOOK, &["--exit", "1", "--", "some-tool status"]].concat();
+    trops(&host, Some(&ai), &hook);
+    let list = ["log", "--unread", "--limit", "20", "--json"];
+    assert_eq!(trops(&host, Some(&ai), &list).out, "");
+
+    let run = host.shell(
+        "zsh",
+        "trops on\ntrops tag app#12\ntrops capture -- echo port 8080 is taken",
+    );
+    assert_contains(&run.out, "port 8080 is taken");
+
+    let new = trops(&host, Some(&ai), &list).out;
+    let new: Vec<serde_json::Value> = new
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let kinds: Vec<_> = new.iter().map(|record| &record["kind"]).collect();
+    assert_eq!(kinds, ["command", "output"]);
+    let id = new[0]["id"].as_str().unwrap();
+    let output = trops(&host, Some(&ai), &["show", id, "--output"]).out;
+    assert_contains(&output, "\nport 8080 is taken");
+
+    trops(
+        &host,
+        Some(&ai),
+        &["note", "--by", "ai", "port 8080 is taken"],
+    );
+    let table = trops(&host, None, &["log", "--tag", "app#12"]).out;
+    assert_contains(&table, "(note) port 8080 is taken");
+    assert_eq!(trops(&host, Some(&ai), &list).out, "");
+}
+
+/// The skill must not teach options that do not exist.
+#[test]
+fn the_commands_in_the_skill_exist() {
+    let host = Host::new();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/integrations/claude-code/skills/trops-records/SKILL.md"
+    );
+    let skill = std::fs::read_to_string(path).unwrap();
+    let mut found = 0;
+    for part in skill
+        .split(['`', '\n'])
+        .filter(|part| part.starts_with("trops "))
+    {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        let help = trops(&host, None, &[words[1], "--help"]).out;
+        for option in words
+            .iter()
+            .filter(|word| word.starts_with("--") && word.len() > 2)
+        {
+            assert!(help.contains(option), "{option} is missing in: {part}");
+            found += 1;
+        }
+    }
+    assert!(found > 8);
+}
