@@ -190,7 +190,11 @@ enum Command {
     /// Exchange records with the other hosts
     ///
     /// Needs a shared repository: trops setup --remote <url>.
-    Sync,
+    Sync {
+        /// Used by trops itself
+        #[arg(long, hide = true)]
+        background: bool,
+    },
     /// Print the shell setup
     ///
     /// For zsh, add this line to ~/.zshrc: eval "$(trops shell-init zsh)".
@@ -478,7 +482,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         }
         Command::Status { on } => run_status(on)?,
         Command::Setup { workspace, remote } => run_setup(workspace, remote.as_deref())?,
-        Command::Sync => run_sync()?,
+        Command::Sync { background } => run_sync(background)?,
         Command::RecordShell {
             session,
             cwd,
@@ -716,6 +720,11 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
 }
 
 fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
+    // The log on this host can be shown in any case. `trops status` says why
+    // a sync did not work.
+    if let Err(error) = sync::start(&trops_dir()?) {
+        eprintln!("trops: cannot sync: {error}");
+    }
     if let Some(file) = &options.file {
         return run_file_log(file, &options);
     }
@@ -1118,11 +1127,14 @@ fn print(text: &str) -> std::io::Result<()> {
     }
 }
 
-fn run_sync() -> Result<(), Box<dyn Error>> {
+fn run_sync(background: bool) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
     // Finds out whether trops is set up.
     setup::host(&dir)?;
-    let done = sync::sync(&dir)?;
+    let done = sync::sync(&dir, background)?;
+    if background {
+        return Ok(());
+    }
     let records = |count| match count {
         1 => "1 record".to_owned(),
         count => format!("{count} records"),

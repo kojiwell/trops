@@ -57,6 +57,14 @@ These come from checking the layout against several workspaces and several users
 4. **Log entries refer to file content IDs (Git blob IDs), not commit IDs.** Rebasing changes commit IDs but not content IDs. Commits must not be squashed, because intermediate versions could be lost.
 5. **The separator must not be allowed in host names or workspace names.** Otherwise two different pairs could produce the same root.
 
+## When the sync runs
+
+- **At `trops log`** (Decided): trops first fetches what the other hosts have sent, and then sends the records of this host. It waits at most 2 seconds for the first part. After that, it shows the log, and the sync goes on in the background.
+- **By hand:** `trops sync`, at any time.
+- **While work is recorded** (Open): a host where nobody runs `trops log` does not send its records by itself yet.
+
+The prompt never waits for the network. If a sync fails, `trops status` says why, and the next `trops log` tries again, without waiting for it. A sync in the background cannot ask for a password, and it is stopped after 2 minutes. To turn it off, set `automatic = false` below `[sync]` in `config.toml`.
+
 ## When a root is already taken
 
 Everything that a host has sent is also part of its own Git history. If the shared branch has something else in the same root, it came from another machine. This also happens if the trops directory of a host was deleted and set up again, or went back to an older backup.

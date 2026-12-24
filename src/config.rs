@@ -118,6 +118,8 @@ pub struct Config {
     pub secret_files: secret_files::Settings,
     #[serde(default)]
     pub output: OutputSettings,
+    #[serde(default)]
+    pub sync: SyncSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -132,6 +134,19 @@ impl Default for OutputSettings {
         Self {
             max_bytes: 1_000_000,
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SyncSettings {
+    /// Sync when the log is shown.
+    pub automatic: bool,
+}
+
+impl Default for SyncSettings {
+    fn default() -> Self {
+        Self { automatic: true }
     }
 }
 
@@ -176,6 +191,10 @@ allow = []
 [output]
 # How much of one captured output is kept. A longer one loses its middle.
 max_bytes = 1000000
+
+[sync]
+# If there is a shared repository, `trops log` syncs with it.
+automatic = true
 "#
         )
     }
