@@ -32,9 +32,22 @@ eval "$(trops shell-init bash)"   # in ~/.bashrc
 - A shell started from another shell does not record until `trops on` is run in it, and then it gets its own session.
 - Bash 4.4 or later is needed. The `/bin/bash` of macOS is older.
 - A line that the shell keeps out of its history is not recorded either. This is the case for a line that starts with a space, if the shell is set up that way.
-- Recording adds about 9 ms before each prompt, measured on a laptop from 2022 with a local disk.
+- Recording adds about 15 ms to a command, and about 25 ms if it names files. Another 130 ms are added when a file did change. This was measured on a laptop from 2022 with a local disk.
 - If trops cannot record a command, it says so once, and the shell goes on as usual.
 - If the older trops is active in the shell, the new one does not start, and says why.
+
+## How file changes are found
+
+trops looks at the files that a command line names, before the command starts and after it ends. If a file is different, it stores both versions and writes a `file` record.
+
+- **Which files:** the words of the line, with quotes, variables, `~`, `{a,b}`, `*` and `>` read as the shell does. With `cp`, `mv` and similar commands, the files in the target directory are included. New files, deleted files, and changes to the owner or mode alone are recorded too.
+- **Which files are not found:** those that the line does not name, such as files changed inside a script, or by `make` or `git pull`. Directories are not searched, and folders such as `/etc` are not watched. Record such a file with `trops add <file>`.
+- **Commands that only read**, such as `cat`, `less` and `tail`, are not checked. Otherwise a growing log would look as if `tail -f` had changed it.
+- **Files that only root can read** are read with `sudo -n`, which never asks for a password, and only when the command itself was started with `sudo`. If that fails, the file is recorded without its content. This happens before the first `sudo` in a while, because no password has been given yet. If even the directory is closed, trops cannot tell that a file was there, so it says that the file was modified.
+- **Size:** files over 1 MB are recorded without their content. The same goes for the files after the first 20 MB of one command.
+- **After Ctrl-Z:** `fg` checks the files of the stopped command again.
+- **In the background:** for a command that ends with `&`, only what it changed before the next prompt is recorded.
+- **Others at the same time:** if someone else changes a named file while the command runs, trops cannot tell the two apart.
 
 ## The full set
 

@@ -22,6 +22,7 @@ function __trops_preexec {
     # The line as typed. It is empty if the history is turned off.
     __trops_line=${1:-$3}
     __trops_cwd=$PWD
+    __trops_before "$__trops_line" "$PWD"
     __trops_started=$EPOCHREALTIME
 }
 

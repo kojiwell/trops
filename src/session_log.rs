@@ -1,7 +1,7 @@
 //! The log file of one session: one record on each line, lines only added.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -19,9 +19,11 @@ pub enum LogError {
     Io { path: PathBuf, source: io::Error },
     #[error("{}: no record of session {session} found", path.display())]
     NoRecord { path: PathBuf, session: SessionId },
+    #[error("{}: the first line does not describe a session", path.display())]
+    NoSession { path: PathBuf },
     #[error("a session record can only be the first line of a log")]
     SecondSession,
-    #[error("cannot write the record as JSON: {0}")]
+    #[error("a record is not valid JSON: {0}")]
     Json(#[from] serde_json::Error),
 }
 
@@ -177,6 +179,24 @@ struct End {
     last_number: Option<u64>,
     /// The last line has no line break.
     unfinished: bool,
+}
+
+/// The first record of a log: who works where.
+pub fn session(path: &Path) -> Result<Session, LogError> {
+    let io = |source| LogError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mut line = Vec::new();
+    BufReader::new(File::open(path).map_err(io)?)
+        .read_until(b'\n', &mut line)
+        .map_err(io)?;
+    match serde_json::from_slice::<Record>(&line)?.details {
+        Details::Session(session) => Ok(session),
+        _ => Err(LogError::NoSession {
+            path: path.to_owned(),
+        }),
+    }
 }
 
 /// Everything found in a log file.

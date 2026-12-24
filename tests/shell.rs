@@ -257,7 +257,7 @@ fn a_failure_in_trops_does_not_break_the_shell() {
         assert_contains(&run.out, "code=1");
         assert_contains(&run.out, "trops is off");
         assert_eq!(
-            run.err.matches("was not recorded").count(),
+            run.err.matches("was not fully recorded").count(),
             1,
             "{}",
             run.err

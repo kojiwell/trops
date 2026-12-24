@@ -1,11 +1,14 @@
 //! Runs Git in the repository of trops.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+use sha1::{Digest, Sha1};
 
 use crate::config::TropsDir;
 
@@ -32,6 +35,15 @@ pub fn lock(dir: &TropsDir) -> io::Result<File> {
     Ok(file)
 }
 
+/// The ID that Git gives to a file with this content.
+pub fn blob_id(content: &[u8]) -> String {
+    let mut hash = Sha1::new();
+    hash.update(format!("blob {}\0", content.len()));
+    hash.update(content);
+    let bytes = hash.finalize();
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[derive(Debug, Clone)]
 pub struct Repo {
     path: PathBuf,
@@ -44,7 +56,13 @@ impl Repo {
 
     /// Creates the repository, or completes its settings if it exists.
     pub fn init(&self, user: &str, host: &str) -> Result<(), GitError> {
-        self.run(["init", "--quiet", "--initial-branch=main", "--template="])?;
+        self.run([
+            "init",
+            "--quiet",
+            "--initial-branch=main",
+            "--template=",
+            "--object-format=sha1",
+        ])?;
         // Commits are made in the background, so the user's own settings must
         // not stop them. The user's own email address stays out of the records.
         for (key, value) in [
@@ -78,43 +96,34 @@ impl Repo {
             .map_err(GitError::Attributes)
     }
 
-    /// The ID of the content of a file that was committed.
-    pub fn blob_id(&self, file: &Path) -> Result<String, GitError> {
-        let mut object = OsString::from("HEAD:");
-        object.push(file);
-        let id = self.run([OsStr::new("rev-parse"), OsStr::new("--verify"), &object])?;
-        Ok(String::from_utf8_lossy(&id).trim().to_owned())
-    }
-
     /// The content that belongs to an ID.
     pub fn content(&self, blob: &str) -> Result<Vec<u8>, GitError> {
         self.run(["cat-file", "blob", blob])
     }
 
-    /// Commits one file. The caller makes sure that nobody else uses the
-    /// repository at the same time. Does nothing if it is already committed as it is.
-    pub fn commit(&self, file: &Path, message: &str) -> Result<(), GitError> {
-        let file = file.as_os_str();
-        self.run([
-            OsStr::new("add"),
-            OsStr::new("--force"),
-            OsStr::new("--"),
-            file,
-        ])?;
-        let staged = self.run([
-            OsStr::new("diff"),
-            OsStr::new("--cached"),
-            OsStr::new("--name-only"),
-            OsStr::new("--"),
-            file,
-        ])?;
-        if !staged.is_empty() {
-            let message = format!("--message={message}");
-            self.run([
-                OsStr::new("commit"),
-                OsStr::new("--quiet"),
-                OsStr::new(&message),
-            ])?;
+    /// Commits these files, also when they were deleted. The caller makes sure
+    /// that nobody else uses the repository at the same time. Does nothing if
+    /// they are already committed as they are.
+    pub fn commit<P: AsRef<Path>>(&self, files: &[P], message: &str) -> Result<(), GitError> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let mut list = Vec::new();
+        for file in files {
+            list.extend_from_slice(file.as_ref().as_os_str().as_bytes());
+            list.push(0);
+        }
+        self.run_with_input(
+            [
+                "add",
+                "--force",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            &list,
+        )?;
+        if !self.run(["diff", "--cached", "--name-only"])?.is_empty() {
+            self.run(["commit", "--quiet", &format!("--message={message}")])?;
         }
         Ok(())
     }
@@ -123,6 +132,14 @@ impl Repo {
     pub fn run<A: AsRef<OsStr>>(
         &self,
         args: impl IntoIterator<Item = A>,
+    ) -> Result<Vec<u8>, GitError> {
+        self.run_with_input(args, &[])
+    }
+
+    fn run_with_input<A: AsRef<OsStr>>(
+        &self,
+        args: impl IntoIterator<Item = A>,
+        input: &[u8],
     ) -> Result<Vec<u8>, GitError> {
         let mut command = Command::new("git");
         command.arg("-C").arg(&self.path);
@@ -143,7 +160,15 @@ impl Repo {
         command.env("GIT_LITERAL_PATHSPECS", "1");
         command.args(args);
 
-        let output = command.output().map_err(GitError::Start)?;
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(GitError::Start)?;
+        // If Git stops before it has read everything, its own message says why.
+        let _ = child.stdin.take().expect("it is a pipe").write_all(input);
+        let output = child.wait_with_output().map_err(GitError::Start)?;
         if output.status.success() {
             return Ok(output.stdout);
         }

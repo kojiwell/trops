@@ -72,6 +72,16 @@ impl TropsDir {
         self.tags_state().join(format!("{session}.json"))
     }
 
+    /// The files that a running command may change, as they were before it.
+    pub fn before(&self, session: &SessionId) -> PathBuf {
+        self.0.join(format!("state/before/{session}"))
+    }
+
+    /// The files of programs that were stopped with Ctrl-Z.
+    pub fn suspended(&self, session: &SessionId) -> PathBuf {
+        self.0.join(format!("state/suspended/{session}.json"))
+    }
+
     /// How far each AI session has read.
     pub fn read_state(&self) -> PathBuf {
         self.0.join("state/read")

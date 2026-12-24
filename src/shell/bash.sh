@@ -1,11 +1,12 @@
 
 # Bash expands PS0 when a line starts to run, but not for an empty line. This
-# text sets a variable and shows nothing.
+# text looks at the files of the line, sets a variable, and shows nothing.
 if [ -n "${EPOCHREALTIME-}" ]; then
     __trops_ps0='${__trops_empty:$((__trops_started=${EPOCHREALTIME//[!0-9]/},0)):0}'
 else
     __trops_ps0='${__trops_empty:$((__trops_started=SECONDS*1000000+1,0)):0}'
 fi
+__trops_ps0='$(__trops_ps0_before)'$__trops_ps0
 
 function __trops_hooks_on {
     if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404)); then
@@ -58,6 +59,20 @@ function __trops_read_history {
     entry=${entry#"$__trops_number"}
     # A space, or a star for a changed line, and then one more space.
     __trops_line=${entry#??}
+}
+
+# Runs in a shell of its own, so it cannot change any variable here.
+function __trops_ps0_before {
+    local old_number=$__trops_number old_line=$__trops_line
+    __trops_read_history
+    if [ "$__trops_number" = "$old_number" ] && [ "$__trops_line" = "$old_line" ]; then
+        case ":${HISTCONTROL-}:" in
+            *:erasedups:*) ;;
+            # Kept out of the history, so it will not be recorded.
+            *) return ;;
+        esac
+    fi
+    __trops_before "$__trops_line" "$PWD"
 }
 
 function __trops_prompt {

@@ -83,7 +83,7 @@ pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupErro
         let json = serde_json::to_string(&root).expect("a root is always valid JSON");
         write(&dir.repo().join(&root_file), &(json + "\n"))?;
     }
-    repo.commit(&root_file, &format!("Set up {}", root.folder()))?;
+    repo.commit(&[&root_file], &format!("Set up {}", root.folder()))?;
 
     Ok(Setup {
         root,
