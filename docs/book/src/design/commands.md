@@ -65,6 +65,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops capture --last` | Keep the output of the last command |
 | `trops note '<text>'` | Add a note; `--by ai` when an AI writes it |
 | `trops add <file>` | Record a file now |
+| `trops remove <file>` | Stop recording a file |
 | `trops setup` | Set up this host; `--workspace <name>` and `--remote <url>` are optional |
 | `trops shell-init zsh` | Print the shell setup, for zsh or bash |
 | `trops sync` | Exchange records with the other hosts |
@@ -156,6 +157,14 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 ## Recording a file now
 
 `trops add` is for changes that trops cannot find by itself, for example those made by a script. Run it before and after the script to get a diff.
+
+`trops remove` is for a file that should not be recorded any more, for example because it changes all the time.
+
+- From then on, no change of the file is recorded, whoever makes it: a command, an editor or an AI. The commands themselves are still recorded.
+- What was recorded earlier stays, also in the shared repository. `trops log <file>` still shows it, and `trops files` marks the file with `not recorded any more`.
+- `trops add <file>` records the file as it is now, and records its changes again from then on.
+- It counts for this host and user, in every workspace. It does not need `trops on`.
+- It takes files, not directories.
 
 - It compares the file with the version that was last recorded in the same workspace, and records the change. The diff can therefore show changes that others made in between.
 - A file that has not changed is not recorded again. A file that is gone is recorded as deleted.

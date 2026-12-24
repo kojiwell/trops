@@ -106,6 +106,7 @@ trops show 5
 | `trops capture --last` | Keep the output of the last command afterwards. Works inside tmux |
 | `trops note '<text>'` | Add a note to this session |
 | `trops add <file>` | Record a file now, for example after a script changed it |
+| `trops remove <file>` | Stop recording a file. Its history stays |
 
 `trops <command> --help` explains the options. Some things to know:
 

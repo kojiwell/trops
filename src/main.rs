@@ -20,6 +20,7 @@ use trops::history::Log;
 use trops::hook::{ClaudeCode, Work};
 use trops::mask::mask;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
+use trops::removed::{self, Removed};
 use trops::root::{Name, Root};
 use trops::shell::Shell;
 use trops::show::{self, ShowError, Versions};
@@ -172,6 +173,14 @@ enum Command {
     /// Use this for files that changed without being named on a command line,
     /// for example by a script.
     Add {
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Stop recording files
+    ///
+    /// Later changes of these files are not recorded. What was recorded until
+    /// now stays. To record a file again, use trops add.
+    Remove {
         #[arg(value_name = "FILE", required = true)]
         files: Vec<PathBuf>,
     },
@@ -439,6 +448,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             }
         }
         Command::Add { files } => run_add(&files)?,
+        Command::Remove { files } => run_remove(&files)?,
         Command::Log(options) => run_log(options)?,
         Command::Show {
             record,
@@ -471,7 +481,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             };
             let rows = view::select(&logs, &filter).rows;
             let path = path.map(|path| full_path(&path)).transpose()?;
-            let files = file_list::list(&rows, path.as_deref());
+            let files = file_list::list(&rows, path.as_deref(), &Removed::load(&dir)?);
             if files.is_empty() {
                 eprintln!("Nothing to show.");
             } else if json {
@@ -738,11 +748,52 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
             }
         };
         println!("{} {result}", added.path.display());
+        if removed::set(&dir, &added.path, false)? {
+            println!("From now on, its changes are recorded again.");
+        }
     }
     match failed {
         0 => Ok(()),
         1 => Err("one file was not recorded".into()),
         _ => Err(format!("{failed} files were not recorded").into()),
+    }
+}
+
+fn run_remove(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    // Finds out whether trops is set up.
+    setup::host(&dir)?;
+    let logs = history::logs(&dir)?;
+    let mut failed = false;
+    for file in files {
+        let path = full_path(file).unwrap_or_else(|_| file.clone());
+        let was_recorded = logs.iter().flat_map(|log| &log.records).any(|record| {
+            matches!(&record.details, Details::File(file) if Path::new(&file.path) == path)
+        });
+        if path.is_dir() && !was_recorded {
+            eprintln!(
+                "trops: {} is a directory. Name the files in it",
+                path.display()
+            );
+            failed = true;
+        } else if !path.exists() && !was_recorded {
+            eprintln!(
+                "trops: {} does not exist, and was never recorded",
+                path.display()
+            );
+            failed = true;
+        } else if removed::set(&dir, &path, true)? {
+            println!(
+                "{} is not recorded from now on. Earlier records stay. To record it again: trops add",
+                path.display()
+            );
+        } else {
+            println!("{} was already removed.", path.display());
+        }
+    }
+    match failed {
+        true => Err("not every file was removed".into()),
+        false => Ok(()),
     }
 }
 
@@ -866,6 +917,9 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
         let (repo, show) = (&repo, &show_style());
         let diffs = options.diff.then_some(Diffs { repo, style: show });
         print(&versions::table(&history, &rows, &style, diffs.as_ref())?)?;
+    }
+    if Removed::load(&dir)?.contains(&path) {
+        eprintln!("This file is not recorded any more. To record it again: trops add");
     }
     warn_of_earlier(earlier);
     warn_of_unreadable(&logs);
