@@ -29,6 +29,11 @@ fn changes(host: &Host) -> Vec<(String, Change)> {
         .collect()
 }
 
+/// Records of two sessions in the same second have no order.
+fn next_second() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
 fn trops(host: &Host, args: &[&str]) -> Output {
     host.command(TROPS).args(args).output().unwrap()
 }
@@ -68,6 +73,7 @@ fn a_removed_file_is_left_alone_until_it_is_added_again() {
         assert_contains(&json, "\"removed\":true");
 
         // The version of now is recorded, and then every change.
+        next_second();
         let run = host.shell(shell, "trops on\ntrops add f\necho 4 >f");
         assert_contains(&run.out, "/f was recorded.\n");
         assert_contains(&run.out, "its changes are recorded again");
@@ -86,6 +92,7 @@ fn lines_that_do_both() {
     let host = Host::new();
     host.shell("bash", "trops on\necho 1 >f\necho 2 >f; trops remove f");
     assert_eq!(changes(&host).len(), 1);
+    next_second();
     host.shell("bash", "trops on\necho 3 >f; trops add f");
     let last = files(&host).pop().unwrap();
     let blob = last.after.unwrap().blob.unwrap();
