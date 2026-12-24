@@ -79,7 +79,9 @@ TIME      ID  COMMAND                          FILES
 10:02:10  5   sed -i.bak s/red/blue/ settings  /home/user1/trops-try/settings (modified, user1:user1 0644)
 ```
 
-To see what a command changed, show the record with its ID:
+`trops diff settings` shows what the last change did to the file.
+
+To see everything about one command, show the record with its ID:
 
 ```sh
 trops show 5
@@ -98,7 +100,7 @@ trops show 5
 | `trops log --markdown` | Print the table for an issue or a document |
 | `trops show <record>` | Show one record, with the diffs of its files |
 | `trops log <file>` | Show the history of a file. With `--diff`, also what each change was |
-| `trops diff <file>` | Compare a file as it is now with the last recorded copy |
+| `trops diff <file>` | Show what the last change did to a file. `trops diff <file> <version>` compares with an older version from its history |
 | `trops capture -- <command>` | Run a command and keep its output. `trops show <record> --output` shows it |
 | `trops capture --last` | Keep the output of the last command afterwards. Works inside tmux |
 | `trops note '<text>'` | Add a note to this session |

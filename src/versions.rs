@@ -40,6 +40,16 @@ pub enum Gap<'a> {
     },
 }
 
+/// One state of the file.
+#[derive(Debug, Clone, Copy)]
+pub struct Version<'a> {
+    pub state: &'a FileState,
+    /// Of the record that has it.
+    pub time: Timestamp,
+    /// Otherwise the file was already like this before that record.
+    pub is_recorded: bool,
+}
+
 /// The changes of one file, the oldest one first.
 #[derive(Debug, Default)]
 pub struct History<'a> {
@@ -97,17 +107,53 @@ impl<'a> History<'a> {
         Self { entries }
     }
 
-    /// All content IDs, the oldest one first. One can be there several times.
-    pub fn blobs(&self) -> impl Iterator<Item = &'a str> {
-        let states = self.entries.iter().flat_map(|entry| {
+    /// Every state of the file that was seen, the oldest one first.
+    pub fn versions(&self) -> impl Iterator<Item = Version<'a>> {
+        self.entries.iter().flat_map(|entry| {
+            let version = |state, is_recorded| Version {
+                state,
+                time: entry.record.time,
+                is_recorded,
+            };
             let gap = match entry.gap {
                 Some(Gap::First(state)) => Some(state),
                 Some(Gap::Outside { to, .. }) => to,
                 None => None,
             };
-            [gap, entry.file.after.as_ref()]
-        });
-        states.flatten().filter_map(|state| state.blob.as_deref())
+            let gap = gap.map(|state| version(state, false));
+            let after = entry.file.after.as_ref();
+            [gap, after.map(|state| version(state, true))]
+                .into_iter()
+                .flatten()
+        })
+    }
+
+    fn blobs(&self) -> impl Iterator<Item = &'a str> {
+        self.versions()
+            .filter_map(|version| version.state.blob.as_deref())
+    }
+
+    /// The newest version whose content ID starts with this text. Otherwise
+    /// what it could be, which is nothing if there is no such version.
+    pub fn find(&self, text: &str) -> Result<Version<'a>, Vec<&'a str>> {
+        let mut found: Vec<Version> = self
+            .versions()
+            .filter(|version| {
+                let blob = version.state.blob.as_deref();
+                !text.is_empty() && blob.is_some_and(|blob| blob.starts_with(text))
+            })
+            .collect();
+        let mut choices: Vec<&str> = found
+            .iter()
+            .filter_map(|version| version.state.blob.as_deref())
+            .map(|blob| self.short(blob))
+            .collect();
+        choices.sort_unstable();
+        choices.dedup();
+        match found.pop() {
+            Some(version) if choices.len() == 1 => Ok(version),
+            _ => Err(choices),
+        }
     }
 
     /// As short as possible, but different for each version of this file.
@@ -126,28 +172,31 @@ impl<'a> History<'a> {
     }
 }
 
-/// The times have no parts of a second. If two sessions changed the file in
+/// The times have no parts of a second. If several sessions changed the file in
 /// the same one, the versions tell which change came first.
 fn join_the_same_second(entries: &mut [Entry]) {
-    for index in 1..entries.len() {
+    for index in 0..entries.len() {
         let (done, rest) = entries.split_at_mut(index);
-        let last = &done[index - 1];
-        let fits = |entry: &Entry| entry.file.before == last.file.after;
-        if fits(&rest[0]) {
-            continue;
-        }
         let same = rest.partition_point(|entry| entry.record.time == rest[0].record.time);
-        let next = (1..same).find(|&next| {
-            let id = &rest[next].record.id;
-            // Within one session, the order is known.
-            let is_first = rest[..next]
-                .iter()
-                .all(|entry| entry.record.id.session != id.session);
-            is_first && fits(&rest[next])
-        });
-        if let Some(next) = next {
-            rest[..=next].rotate_right(1);
-        }
+        let session = |place: usize| &rest[place].record.id.session;
+        // Within one session, the order is known.
+        let firsts: Vec<usize> = (0..same)
+            .filter(|&place| (0..place).all(|before| session(before) != session(place)))
+            .collect();
+        let fits = |place: &usize| match done.last() {
+            Some(last) => rest[*place].file.before == last.file.after,
+            None => false,
+        };
+        // Otherwise one that does not go on from another change.
+        let starts = |place: &usize| {
+            (0..same).all(|other| {
+                session(other) == session(*place)
+                    || rest[other].file.after != rest[*place].file.before
+            })
+        };
+        let next = firsts.iter().copied().find(fits);
+        let next = next.or_else(|| firsts.iter().copied().find(starts));
+        rest[..=next.unwrap_or(0)].rotate_right(1);
     }
 }
 
@@ -287,5 +336,57 @@ impl Diffs<'_> {
             (Some(from), Some(to)) => self.style.diff(&diff::unified(&from, &to)),
             _ => String::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn log(session: &str, changes: &[(&str, &str)]) -> Log {
+        let line = |number: usize, rest: String| {
+            let line = format!(
+                r#"{{"v":1,"id":"{session}-{number}","time":"2026-12-24T10:00:00Z","actor":{{"type":"human"}},"tags":[],{rest}}}"#
+            );
+            serde_json::from_str(&line).unwrap()
+        };
+        let start =
+            r#""kind":"session","host":"host1","workspace":null,"user":"user1","parent":null"#;
+        let mut records = vec![line(1, start.to_owned())];
+        for (index, (from, to)) in changes.iter().enumerate() {
+            let state = |blob| {
+                format!(r#"{{"blob":"{blob}","owner":"user1","group":"user1","mode":"0644"}}"#)
+            };
+            let (from, to) = (state(from), state(to));
+            let rest = format!(
+                r#""kind":"file","path":"/f","change":"modified","before":{from},"after":{to}"#
+            );
+            records.push(line(index + 2, rest));
+        }
+        Log::new(records, Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn changes_of_the_same_second_are_in_order() {
+        let root: Root =
+            serde_json::from_str(r#"{"host":"host1","user":"user1","workspace":null}"#).unwrap();
+        // The names of the sessions must not matter.
+        for names in [
+            ["aaaa", "bbbb", "cccc"],
+            ["cccc", "bbbb", "aaaa"],
+            ["bbbb", "cccc", "aaaa"],
+        ] {
+            let logs = [
+                log(names[0], &[("1", "2"), ("3", "4")]),
+                log(names[1], &[("2", "3")]),
+                log(names[2], &[("4", "5"), ("5", "6")]),
+            ];
+            let history = History::new(&logs, &root, Path::new("/f"));
+            let after = history
+                .versions()
+                .map(|version| version.state.blob.as_deref());
+            let after: Vec<&str> = after.flatten().collect();
+            assert_eq!(after, ["1", "2", "3", "4", "5", "6"], "{names:?}");
+        }
     }
 }

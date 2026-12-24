@@ -59,7 +59,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops log` | Show this session as a table |
 | `trops log <file>` | Show the history of one file |
 | `trops show <record>` | Show the details and the diff of one record; `--output` adds the captured output |
-| `trops diff <file>` | Compare a file as it is now with the last recorded copy |
+| `trops diff <file>` | Show what the last change did to a file; `trops diff <file> <version>` compares with a version from its history |
 | `trops capture -- <command>` | Run a command and keep its output |
 | `trops capture --last` | Keep the output of the last command |
 | `trops note '<text>'` | Add a note; `--by ai` when an AI writes it |
@@ -252,7 +252,19 @@ If trops is not on in this shell, the first line says so. This is also the case 
 - `--output` adds the output that was kept with `trops capture`.
 - With `--json`, the result is the same as from `trops log --json`, and each file record also has a `diff`. With `--output`, each output record also has its `text`.
 
-`trops diff <file>` compares a file as it is now with the version that was last recorded in the same workspace. It shows changes to the owner, group and mode as well.
+`trops diff` compares two versions of a file. The versions are the short content IDs that `trops log <file>` shows.
+
+```sh
+trops diff /etc/hosts                    # the version before the last recorded change, and now
+trops diff /etc/hosts 5626abf            # this version, and now
+trops diff /etc/hosts 5626abf 2bdf67a    # two versions
+```
+
+- After an edit, `trops diff <file>` therefore shows what the edit changed.
+- If the file was changed again without trops, this is included, and trops says so. To see only that part, give the last recorded version.
+- If the last change created the file, everything in it is new. After the first `trops add`, no earlier version is known, so the file is compared with the one that was added.
+- It shows changes to the owner, group and mode as well.
+- Any part of an ID is enough from its start, if it fits only one version of this file.
 
 Both show the diff in the form of `diff -u`. In a terminal, it has colours unless `NO_COLOR` is set, and control characters in a file are made visible, such as `^[`.
 
