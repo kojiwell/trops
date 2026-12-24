@@ -7,6 +7,7 @@ pub mod command_line;
 pub mod config;
 pub mod diff;
 pub mod export;
+pub mod file_list;
 pub mod files;
 pub mod git;
 pub mod history;
