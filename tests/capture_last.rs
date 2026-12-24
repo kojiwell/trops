@@ -56,7 +56,21 @@ impl<'a> Tmux<'a> {
         command
     }
 
+    /// What is typed before the prompt appears would look like output.
+    #[track_caller]
     fn type_line(&self, line: &str) {
+        let start = Instant::now();
+        loop {
+            let screen = self.screen();
+            if screen.trim_end().ends_with(['>', ']']) {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "no prompt in:\n{screen}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         for keys in [&["-l", line] as &[&str], &["Enter"]] {
             let status = self.command().arg("send-keys").args(keys).status();
             assert!(status.unwrap().success());
