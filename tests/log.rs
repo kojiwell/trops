@@ -177,11 +177,30 @@ fn markdown_can_be_pasted() {
         .unwrap();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        r"| Time | Host | Exit | Command | Files |
-| --- | --- | --- | --- | --- |
-| 2026-12-01 10:01 +09:00 | `host1` | 0 | `make a` |  |
-| 2026-12-01 10:02 +09:00 | `host1` | 2 | `` echo `a\|b` \| sort @user1 `` | `/etc/a` (modified, root:root 0644 → 0600) |
-| 2026-12-02 10:01 +09:00 | `host2` | 0 | `make b` |  |
+        r"| Time | Host | By | Exit | Command | Files |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-01 10:01 +09:00 | `host1` | `human` | 0 | `make a` |  |
+| 2026-12-01 10:02 +09:00 | `host1` | `human` | 2 | `` echo `a\|b` \| sort @user1 `` | `/etc/a` (modified, root:root 0644 → 0600) |
+| 2026-12-02 10:01 +09:00 | `host2` | `some-agent` | 0 | `make b` |  |
 "
     );
+}
+
+/// A person and an AI in one table.
+#[test]
+fn who_did_the_work() {
+    let host = Host::new();
+    host.shell("bash", "trops on\necho one");
+    host.shell("bash", "trops on --by ai --tool some-agent\necho two");
+    let (table, _) = log(&host, &["--since", "1d"]);
+    assert_contains(table.lines().next().unwrap(), "  BY  ");
+    assert_contains(&table, "  human       echo one\n");
+    assert_contains(&table, "  some-agent  echo two\n");
+    let (table, _) = log(&host, &["--since", "1d", "--markdown"]);
+    assert_contains(&table, "| Time | By | Exit |");
+    assert_contains(&table, "| `some-agent` | 0 | `echo two` |");
+    for by in ["ai", "human"] {
+        let (table, _) = log(&host, &["--by", by]);
+        assert!(!table.contains(" BY "), "{table}");
+    }
 }
