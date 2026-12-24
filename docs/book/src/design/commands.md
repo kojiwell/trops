@@ -106,6 +106,26 @@ trops on --by ai --tool some-agent --tool-session 1234 --print-session
 - All commands that write a record use the actor of the session, so `trops note`, `trops add` and `trops tag --id` need no option for it. `--by ai` is refused in the session of a person.
 - `trops status` in the shell of an AI says which tool it is.
 
+## Recording the commands of an AI
+
+`trops record-command` records a command that has already run. A hook of an AI tool calls it after each command:
+
+```sh
+trops record-command --by ai --tool some-agent --exit 0 -- 'make test'
+```
+
+| Option | Meaning |
+|---|---|
+| `--exit <code>` | the exit code; always needed |
+| `--ms <number>` | how long it ran, in milliseconds |
+| `--cwd <directory>` | where it ran, if not in the current directory |
+| `--tool-session <id>` | the ID that the tool itself uses, as for `trops on` |
+
+- **Which session:** the one in `TROPS_SESSION` if it belongs to this tool. If it belongs to a person, the AI gets one session of its own below it. With `--tool-session`, that ID decides.
+- **Secrets:** the command is masked like any other. Without a command, `record-command` reads it from the input. This is better for hooks, because the arguments of a program can be seen by other users of the host.
+- **Captured output:** `trops capture` writes no command record, so there is one record here too. The output is attached to it. If `--ms` is missing, trops takes the newest output for each `trops capture` in the line. An output from inside a script is then not attached.
+- **Changed files** are not recorded by this command yet.
+
 ## Notes
 
 `trops note '<text>'` adds a remark to the session, for example why something was done. It has the tags that are set at that moment. Secrets are masked, and trops says so.

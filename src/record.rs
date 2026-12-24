@@ -155,8 +155,9 @@ pub struct Command {
     pub cwd: String,
     pub command: String,
     pub exit: i32,
-    /// How long the command ran, in milliseconds.
-    pub ms: u64,
+    /// How long the command ran, in milliseconds. Not every AI tool says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

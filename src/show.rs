@@ -114,7 +114,7 @@ pub fn record(
             add("Directory", Some(command.cwd.clone()));
             add("Command", Some(command.command.clone()));
             add("Exit code", Some(command.exit.to_string()));
-            add("Duration", Some(duration(command.ms)));
+            add("Duration", command.ms.map(duration));
             for (_, output) in row.outputs.iter().filter(|_| !with_output) {
                 let size = format!("{} bytes. Add --output to see it", output.bytes);
                 add("Output", Some(size));

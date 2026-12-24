@@ -77,7 +77,7 @@ fn every_kind_is_written_and_read_back() {
             cwd: "/home/user1".into(),
             command: "printf 'a  \"b\"\n\\t' > *.txt # 日本語".into(),
             exit: 130,
-            ms: 41200,
+            ms: Some(41200),
         })),
         entry(Details::File(FileChange {
             of: Some("k7m2q9x4-2".parse().unwrap()),
