@@ -35,6 +35,8 @@ pub enum SetupError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("{0} is not set up yet. Run: {1}")]
+    NotSetUp(String, String),
     #[error("cannot find the name of the current user")]
     NoUser,
     #[error(transparent)]
@@ -62,11 +64,7 @@ pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupErro
         Some(config) => config.host,
         None => Name::of_this_host()?,
     };
-    let root = Root {
-        host,
-        user: user_name(rustix::process::geteuid().as_raw()).ok_or(SetupError::NoUser)?,
-        workspace,
-    };
+    let root = root_of_this_user(host, workspace)?;
     let root_file = Path::new(&root.folder()).join("root.json");
     let is_new_root = !is_root_ours(&dir.repo().join(&root_file), &root)?;
 
@@ -91,6 +89,32 @@ pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupErro
     Ok(Setup {
         root,
         is_new: is_new_directory || is_new_root,
+    })
+}
+
+/// The root for new records. It must have been set up before.
+pub fn existing_root(dir: &TropsDir, workspace: Option<Name>) -> Result<Root, SetupError> {
+    let advice = match &workspace {
+        Some(workspace) => format!("trops setup --workspace {workspace}"),
+        None => "trops setup".to_owned(),
+    };
+    let Some(config) = existing_config(dir)? else {
+        return Err(SetupError::NotSetUp("trops".to_owned(), advice));
+    };
+    let root = root_of_this_user(config.host, workspace)?;
+    let file = dir.repo().join(root.folder()).join("root.json");
+    if is_root_ours(&file, &root)? {
+        Ok(root)
+    } else {
+        Err(SetupError::NotSetUp(root.folder(), advice))
+    }
+}
+
+fn root_of_this_user(host: Name, workspace: Option<Name>) -> Result<Root, SetupError> {
+    Ok(Root {
+        host,
+        user: user_name(rustix::process::geteuid().as_raw()).ok_or(SetupError::NoUser)?,
+        workspace,
     })
 }
 

@@ -5,7 +5,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use trops::config::TropsDir;
 use trops::root::Name;
-use trops::setup::setup;
+use trops::shell::Shell;
+use trops::{session, setup, shell};
 
 /// Record the commands you run and the files you change.
 #[derive(Parser)]
@@ -17,6 +18,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start recording in this shell (alias: ontrops)
+    On {
+        /// Use the records of this workspace
+        workspace: Option<Name>,
+        /// Used by the shell setup: start a session and print its ID
+        #[arg(long, hide = true)]
+        print_session: bool,
+    },
+    /// Stop recording in this shell (alias: offtrops)
+    Off,
     /// Set up this host
     ///
     /// Creates the trops directory, which is $TROPS_DIR or
@@ -26,13 +37,15 @@ enum Command {
         #[arg(long, value_name = "NAME")]
         workspace: Option<Name>,
     },
+    /// Print the shell setup
+    ///
+    /// For zsh, add this line to ~/.zshrc: eval "$(trops shell-init zsh)".
+    /// For bash, add this line to ~/.bashrc: eval "$(trops shell-init bash)".
+    ShellInit { shell: Shell },
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
-        Command::Setup { workspace } => run_setup(workspace),
-    };
-    match result {
+    match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("trops: {error}");
@@ -41,9 +54,36 @@ fn main() -> ExitCode {
     }
 }
 
+fn run(command: Command) -> Result<(), Box<dyn Error>> {
+    match command {
+        Command::On {
+            workspace,
+            print_session: true,
+        } => println!("{}", session::start(&trops_dir()?, workspace)?),
+        // A program cannot change the shell that started it, so these two are
+        // handled by the shell setup.
+        Command::On { .. } | Command::Off => {
+            return Err(
+                "this shell is not set up. Run: eval \"$(trops shell-init zsh)\", or bash instead of zsh"
+                    .into(),
+            );
+        }
+        Command::Setup { workspace } => run_setup(workspace)?,
+        Command::ShellInit { shell } => print!("{}", shell::init(shell, &env::current_exe()?)),
+    }
+    Ok(())
+}
+
+fn trops_dir() -> Result<TropsDir, Box<dyn Error>> {
+    Ok(TropsDir::from_env(
+        env::var_os("TROPS_DIR"),
+        env::var_os("HOME"),
+    )?)
+}
+
 fn run_setup(workspace: Option<Name>) -> Result<(), Box<dyn Error>> {
-    let dir = TropsDir::from_env(env::var_os("TROPS_DIR"), env::var_os("HOME"))?;
-    let done = setup(&dir, workspace)?;
+    let dir = trops_dir()?;
+    let done = setup::setup(&dir, workspace)?;
     if done.is_new {
         println!("trops is set up.");
     } else {

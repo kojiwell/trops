@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::record::SessionId;
 use crate::root::Name;
 use crate::secret_files;
 
@@ -46,6 +47,10 @@ impl TropsDir {
     /// Logs that are being written.
     pub fn live(&self) -> PathBuf {
         self.0.join("live")
+    }
+
+    pub fn live_log(&self, session: &SessionId) -> PathBuf {
+        self.live().join(format!("{session}.jsonl"))
     }
 
     /// The clone of the shared branch.
