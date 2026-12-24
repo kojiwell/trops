@@ -222,6 +222,44 @@ impl Repo {
         Ok(new)
     }
 
+    /// The roots in the shared branch that were not written from here, although
+    /// they have the same name. Another machine uses them.
+    ///
+    /// All that this host has sent is part of its own history too. So anything
+    /// else in such a folder came from somewhere else.
+    pub fn taken<'a>(&self, own: &'a [Root]) -> Result<Vec<&'a Root>, GitError> {
+        let Some(upstream) = self.upstream()? else {
+            return Ok(Vec::new());
+        };
+        let head = self.text(["for-each-ref", "--format=%(objectname)", "refs/heads/main"])?;
+        let base = match head.trim() {
+            "" => None,
+            head => match self.text(["merge-base", head, &upstream]) {
+                Ok(base) => Some(base.trim().to_owned()),
+                // Git says nothing if there is none.
+                Err(GitError::Failed { message, .. }) if message.is_empty() => None,
+                Err(error) => return Err(error),
+            },
+        };
+        let folders = || own.iter().map(Root::folder);
+        let theirs = self.find(&upstream, folders())?;
+        let sent = match base {
+            Some(base) => self.find(&base, folders())?,
+            None => vec![None; own.len()],
+        };
+        let roots = own.iter().zip(theirs.into_iter().zip(sent));
+        let taken = roots.filter(|(_, (theirs, sent))| theirs.is_some() && theirs != sent);
+        Ok(taken.map(|(root, _)| root).collect())
+    }
+
+    /// Keeps the commits up to now, also when they leave the branch.
+    pub fn keep(&self, root: &Root) -> Result<(), GitError> {
+        let head = self.text(["rev-parse", "HEAD"])?.trim().to_owned();
+        let name = format!("refs/trops/kept/{}/{head}", root.folder());
+        self.run(["update-ref", &name, &head])?;
+        Ok(())
+    }
+
     /// Copies every commit that is not in `upstream` yet, with its time and
     /// message. None are joined, so each version of a file stays.
     fn replay(&self, upstream: &str, head: &str, own: &[Root]) -> Result<String, GitError> {

@@ -34,6 +34,10 @@ pub enum SyncError {
         "the branch main of the shared repository holds other things, such as {0}/. trops needs a repository of its own"
     )]
     NotForRecords(String),
+    #[error(
+        "{0} is already used in the shared repository, by another machine with the same name or by an earlier setup of this one. Nothing was sent. Choose a workspace of your own: trops setup --workspace <name>"
+    )]
+    Taken(String),
     #[error("{}: {source}", path.display())]
     Io { path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -51,6 +55,9 @@ pub struct Exchanged {
     pub received: usize,
     /// Where the received ones come from, such as `host2`.
     pub from: Vec<String>,
+    /// Roots of this host that were not sent, because another machine uses
+    /// the same name. From now on they are only kept here.
+    pub left_out: Vec<String>,
 }
 
 /// How the last sync ended.
@@ -111,7 +118,8 @@ pub fn sync(dir: &TropsDir) -> Result<Exchanged, SyncError> {
 
 fn exchange(dir: &TropsDir, repo: &Repo) -> Result<Exchanged, SyncError> {
     let before = repo.upstream()?;
-    let roots = own_roots(dir)?;
+    let mut roots = own_roots(dir)?;
+    let mut left_out = Vec::new();
     copy_logs(dir, repo, &roots)?;
 
     let mut failures = 0;
@@ -125,6 +133,17 @@ fn exchange(dir: &TropsDir, repo: &Repo) -> Result<Exchanged, SyncError> {
         }
         let head = {
             let _lock = lock(dir)?;
+            let taken: Vec<Root> = repo.taken(&roots)?.into_iter().cloned().collect();
+            if let Some(first) = taken.first()
+                && taken.len() == roots.len()
+            {
+                return Err(SyncError::Taken(first.folder()));
+            }
+            for root in &taken {
+                repo.keep(root)?;
+                left_out.push(root.folder());
+            }
+            roots.retain(|root| !taken.contains(root));
             repo.rebase(upstream.as_deref(), &roots)?
         };
         if upstream.as_ref() == Some(&head) {
@@ -151,7 +170,10 @@ fn exchange(dir: &TropsDir, repo: &Repo) -> Result<Exchanged, SyncError> {
 
     let _lock = lock(dir)?;
     repo.pack(LOOSE_OBJECTS)?;
-    let mut exchanged = Exchanged::default();
+    let mut exchanged = Exchanged {
+        left_out,
+        ..Exchanged::default()
+    };
     for (root, records) in repo.new_lines(before.as_deref(), &head, "logs")? {
         if roots.iter().any(|own| own.folder() == root) {
             exchanged.sent += records;
@@ -163,6 +185,20 @@ fn exchange(dir: &TropsDir, repo: &Repo) -> Result<Exchanged, SyncError> {
     Ok(exchanged)
 }
 
+/// Asks the shared repository whether another machine uses this root. `is_new`
+/// if it is not on this host yet.
+pub fn is_taken(repo: &Repo, root: &Root, is_new: bool) -> Result<bool, SyncError> {
+    repo.fetch()?;
+    if let Some(upstream) = repo.upstream()? {
+        check_purpose(repo, &upstream)?;
+        if is_new {
+            let found = repo.find(&upstream, [root.folder()].into_iter())?;
+            return Ok(found.iter().any(Option::is_some));
+        }
+    }
+    Ok(!repo.taken(std::slice::from_ref(root))?.is_empty())
+}
+
 /// How many records the other hosts cannot see yet.
 pub fn unsent(dir: &TropsDir) -> Result<usize, SyncError> {
     let repo = Repo::new(dir.repo());
@@ -170,8 +206,12 @@ pub fn unsent(dir: &TropsDir) -> Result<usize, SyncError> {
         Some(upstream) => repo.sizes(&upstream)?,
         None => Default::default(),
     };
+    let roots = own_roots(dir)?;
     let mut records = 0;
     for (path, place) in logs(dir)? {
+        if !roots.iter().any(|root| place.starts_with(root.folder())) {
+            continue;
+        }
         let from = sent.get(&place).copied().unwrap_or(0);
         let count = || {
             let mut file = File::open(&path)?;
