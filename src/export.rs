@@ -3,7 +3,7 @@
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
-use crate::record::{Details, Record};
+use crate::record::{Details, FileChange, Record};
 use crate::table::{File, clean, differs, what};
 use crate::view::Row;
 
@@ -58,14 +58,19 @@ fn code(text: &str) -> String {
 }
 
 /// One record on each line, in the format of the logs. A command is followed
-/// by the files that it changed.
-pub fn json(rows: &[Row]) -> Result<String, serde_json::Error> {
+/// by the files that it changed. `diff` can add what changed in a file.
+pub fn json<E: From<serde_json::Error>>(
+    rows: &[Row],
+    diff: impl Fn(&FileChange) -> Result<Option<String>, E>,
+) -> Result<String, E> {
     #[derive(Serialize)]
     struct Line<'a> {
         #[serde(flatten)]
         record: &'a Record,
         host: &'a str,
         workspace: &'a Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        diff: Option<String>,
     }
 
     let mut text = String::new();
@@ -81,6 +86,10 @@ pub fn json(rows: &[Row]) -> Result<String, serde_json::Error> {
                 record: &record,
                 host: &row.session.host,
                 workspace: &row.session.workspace,
+                diff: match &record.details {
+                    Details::File(file) => diff(file)?,
+                    _ => None,
+                },
             })?;
             text.push('\n');
         }

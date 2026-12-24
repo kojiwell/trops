@@ -51,7 +51,7 @@ pub fn add(
             source,
         }),
     })?;
-    let before = history::last_state(dir, &root, &path)?;
+    let before = history::last(dir, &root, &path)?.and_then(|last| last.file.after);
     let now = store.record(&path, &secret_files_of(dir, home)?)?;
 
     let change = match (&before, &now.state) {

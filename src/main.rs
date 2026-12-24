@@ -1,7 +1,7 @@
 use std::env;
 use std::error::Error;
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,9 +11,11 @@ use jiff::tz::TimeZone;
 use trops::add::add;
 use trops::changes::{Changes, answer_look};
 use trops::config::TropsDir;
-use trops::record::{self, Actor, Change, SessionId, Target};
+use trops::git::Repo;
+use trops::record::{self, Actor, Change, RecordId, SessionId, Target};
 use trops::root::Name;
 use trops::shell::Shell;
+use trops::show::{self, ShowError};
 use trops::since::Since;
 use trops::table::{Style, table};
 use trops::tags::{self, TagName};
@@ -46,6 +48,17 @@ enum Command {
     /// is not on. With --tag, --host, --by or --since, looks at all sessions.
     /// Small commands such as ls are left out.
     Log(LogOptions),
+    /// Show one record in detail, with the changes in its files
+    Show {
+        /// Its ID, or only its number if it is in the session of this shell
+        #[arg(value_name = "RECORD")]
+        record: String,
+        /// Print one JSON object on each line
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare a file as it is now with the last recorded copy
+    Diff { file: PathBuf },
     /// Tag the work from now on
     ///
     /// Without a tag, shows the tags that are set. New tags replace the ones
@@ -190,6 +203,22 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         }
         Command::Add { files } => run_add(&files)?,
         Command::Log(options) => run_log(options)?,
+        Command::Show { record, json } => run_show(&record, json)?,
+        Command::Diff { file } => {
+            let dir = trops_dir()?;
+            let root = match current_session()? {
+                Some(session) => session::root(&dir, &session)?,
+                None => setup::existing_root(&dir, None)?,
+            };
+            let home = home();
+            print(&show::since_last(
+                &dir,
+                &root,
+                home.as_deref(),
+                &file,
+                &show_style(),
+            )?)?;
+        }
         Command::Setup { workspace } => run_setup(workspace)?,
         Command::RecordShell {
             session,
@@ -321,7 +350,9 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
     if view.rows.is_empty() {
         eprintln!("Nothing to show.");
     } else if options.json {
-        print(&export::json(&view.rows)?)?;
+        print(&export::json(&view.rows, |_| {
+            Ok::<_, serde_json::Error>(None)
+        })?)?;
     } else if options.markdown {
         print(&export::markdown(&view.rows, &zone))?;
     } else {
@@ -348,6 +379,36 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
         eprintln!("trops: {unreadable} lines in the logs could not be read.");
     }
     Ok(())
+}
+
+fn run_show(record: &str, json: bool) -> Result<(), Box<dyn Error>> {
+    let id: RecordId = match (record.parse(), current_session()?) {
+        (Ok(number), Some(session)) => RecordId { session, number },
+        (Ok(_), None) => {
+            return Err("not on in this shell, so the whole ID of the record is needed".into());
+        }
+        (Err(_), _) => record.parse()?,
+    };
+    let dir = trops_dir()?;
+    let logs = history::logs(&dir)?;
+    let row = view::find(&logs, &id).ok_or(ShowError::NotFound(id))?;
+    let repo = Repo::new(dir.repo());
+    let text = if json {
+        export::json(&[row], |file| show::file_diff(file, &repo).map(Some))?
+    } else {
+        show::record(&row, &repo, &show_style())?
+    };
+    print(&text)?;
+    Ok(())
+}
+
+fn show_style() -> show::Style {
+    let terminal = std::io::stdout().is_terminal();
+    show::Style {
+        zone: TimeZone::system(),
+        terminal,
+        colours: terminal && env::var_os("NO_COLOR").is_none_or(|value| value.is_empty()),
+    }
 }
 
 /// Like `print!`, but it is fine if the reader stops early, such as `head`.

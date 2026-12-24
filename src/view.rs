@@ -134,6 +134,26 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
     view
 }
 
+/// One record of any kind. A command comes with its files.
+pub fn find<'a>(logs: &'a [Log], id: &RecordId) -> Option<Row<'a>> {
+    let log = logs
+        .iter()
+        .find(|log| log.records[0].id.session == id.session)?;
+    let record = log.records.iter().find(|record| record.id == *id)?;
+    let files = log.records.iter().filter_map(|other| match &other.details {
+        Details::File(file) if other.id == *id || file.of.as_ref() == Some(id) => {
+            Some((other, file))
+        }
+        _ => None,
+    });
+    Some(Row {
+        record,
+        session: &log.session,
+        tags: tags_of(record, &tags_added(logs)),
+        files: files.collect(),
+    })
+}
+
 /// The tags that were added afterwards, for each record and session.
 fn tags_added(logs: &[Log]) -> HashMap<&Target, Vec<&String>> {
     let mut added: HashMap<&Target, Vec<&String>> = HashMap::new();

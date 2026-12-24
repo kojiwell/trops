@@ -4,8 +4,10 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use jiff::Timestamp;
+
 use crate::config::TropsDir;
-use crate::record::{Details, FileState, Record, Session};
+use crate::record::{Details, FileChange, Record, Session};
 use crate::root::Root;
 use crate::session_log::{self, LogError, UnreadableLine};
 
@@ -58,25 +60,32 @@ pub fn logs(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
     Ok(logs)
 }
 
-/// How a file was when this root last recorded it. Nothing if it was never
-/// recorded, or if it was deleted then.
-pub fn last_state(dir: &TropsDir, root: &Root, path: &Path) -> Result<Option<FileState>, LogError> {
+/// The newest record of a file.
+#[derive(Debug, Clone)]
+pub struct Last {
+    pub time: Timestamp,
+    pub file: FileChange,
+}
+
+/// When and how this root last recorded a file. Nothing if it never did.
+pub fn last(dir: &TropsDir, root: &Root, path: &Path) -> Result<Option<Last>, LogError> {
     let path = path.to_string_lossy();
     let logs = logs(dir)?;
     let last = logs
         .iter()
         .filter(|log| {
             log.session.workspace.as_deref() == root.workspace.as_ref().map(AsRef::as_ref)
-                && log.session.host == root.host.to_string()
+                && log.session.host == root.host.as_ref()
                 && log.session.user == root.user
         })
         .flat_map(|log| &log.records)
         .filter_map(|record| match &record.details {
-            Details::File(file) if file.path == path => {
-                Some(((record.time, record.id.number), file))
-            }
+            Details::File(file) if file.path == path => Some((record, file)),
             _ => None,
         })
-        .max_by_key(|(key, _)| *key);
-    Ok(last.and_then(|(_, file)| file.after.clone()))
+        .max_by_key(|(record, _)| (record.time, record.id.number));
+    Ok(last.map(|(record, file)| Last {
+        time: record.time,
+        file: file.clone(),
+    }))
 }

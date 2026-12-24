@@ -125,6 +125,17 @@ TIME      EXIT  COMMAND              FILES
 - `--json` prints one record on each line, in the format of [the log](log-format.md#one-log-line). A command is followed by the files that it changed. There are two differences: `tags` includes the tags that were added afterwards, and every record has the `host` and `workspace` of its session.
 - Both leave out small commands, unless `--all` is given. What was left out is said on the error output, so it does not get mixed up with the result.
 
+## Looking at one record or one file
+
+`trops show <record>` shows every field of a record. For a command, it also shows the diff of each file that the command changed.
+
+- In the session of the current shell, the number is enough: `trops show 12`. `trops log --all` shows the IDs.
+- With `--json`, the result is the same as from `trops log --json`, and each file record also has a `diff`.
+
+`trops diff <file>` compares a file as it is now with the version that was last recorded in the same workspace. It shows changes to the owner, group and mode as well.
+
+Both show the diff in the form of `diff -u`. In a terminal, it has colours unless `NO_COLOR` is set, and control characters in a file are made visible, such as `^[`.
+
 ## Not in the first version
 
 The web view (`trops view --web` in the current trops) comes later.
