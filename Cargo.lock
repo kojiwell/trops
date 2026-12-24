@@ -527,6 +527,7 @@ dependencies = [
  "globset",
  "jiff",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
