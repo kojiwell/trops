@@ -30,7 +30,15 @@ You need macOS or Linux, with:
 
 If you use the older trops, first read [Moving from the older trops](#moving-from-the-older-trops).
 
-1. Get the source and build it. The program is installed as `~/.cargo/bin/trops`.
+1. Install the program from [crates.io](https://crates.io/crates/trops). Cargo builds it and puts it in `~/.cargo/bin/trops`.
+
+   ```sh
+   cargo install trops --version 1.0.0-alpha.0 --locked
+   ```
+
+   The version is needed because this is an alpha version: without it, Cargo looks only for finished versions.
+
+   To get the newest state of the work instead, build it from the source:
 
    ```sh
    git clone https://github.com/kojiwell/trops.git
