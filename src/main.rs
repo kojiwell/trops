@@ -1,19 +1,22 @@
 use std::env;
 use std::error::Error;
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use jiff::tz::TimeZone;
 use trops::add::add;
 use trops::changes::{Changes, answer_look};
 use trops::config::TropsDir;
 use trops::record::{self, Actor, Change, SessionId, Target};
 use trops::root::Name;
 use trops::shell::Shell;
+use trops::table::{Style, table};
 use trops::tags::{self, TagName};
-use trops::{session, setup, shell};
+use trops::view::{self, Filter};
+use trops::{history, session, setup, shell};
 
 /// Record the commands you run and the files you change.
 #[derive(Parser)]
@@ -35,6 +38,15 @@ enum Command {
     },
     /// Stop recording in this shell (alias: offtrops)
     Off,
+    /// Show the work of this session as a table
+    ///
+    /// If trops is not on in this shell, shows the session that started last.
+    /// Small commands such as ls are left out.
+    Log {
+        /// Show small commands too, and the ID of each record
+        #[arg(long)]
+        all: bool,
+    },
     /// Tag the work from now on
     ///
     /// Without a tag, shows the tags that are set. New tags replace the ones
@@ -147,6 +159,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             }
         }
         Command::Add { files } => run_add(&files)?,
+        Command::Log { all } => run_log(all)?,
         Command::Setup { workspace } => run_setup(workspace)?,
         Command::RecordShell {
             session,
@@ -238,6 +251,55 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
         0 => Ok(()),
         1 => Err("one file was not recorded".into()),
         _ => Err(format!("{failed} files were not recorded").into()),
+    }
+}
+
+fn run_log(all: bool) -> Result<(), Box<dyn Error>> {
+    let logs = history::logs(&trops_dir()?)?;
+    let session = match current_session()? {
+        Some(session) => session,
+        None => {
+            let started = logs.iter().map(|log| &log.records[0]);
+            let last = started.max_by_key(|record| record.time);
+            last.ok_or("nothing was recorded yet. Run trops on first")?
+                .id
+                .session
+                .clone()
+        }
+    };
+    let filter = Filter {
+        session: Some(session),
+        all,
+    };
+    let view = view::select(&logs, &filter);
+    if view.rows.is_empty() {
+        eprintln!("Nothing to show.");
+    } else {
+        let style = Style {
+            width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
+            zone: TimeZone::system(),
+            now: session::now(),
+            ids: all,
+        };
+        print(&table(&view.rows, &style))?;
+    }
+    match view.hidden {
+        0 => {}
+        1 => eprintln!("One small command is not shown. Use --all to see it."),
+        hidden => eprintln!("{hidden} small commands are not shown. Use --all to see them."),
+    }
+    let unreadable: usize = logs.iter().map(|log| log.unreadable.len()).sum();
+    if unreadable > 0 {
+        eprintln!("trops: {unreadable} lines in the logs could not be read.");
+    }
+    Ok(())
+}
+
+/// Like `print!`, but it is fine if the reader stops early, such as `head`.
+fn print(text: &str) -> std::io::Result<()> {
+    match std::io::stdout().write_all(text.as_bytes()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error),
+        _ => Ok(()),
     }
 }
 

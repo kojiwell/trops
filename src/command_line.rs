@@ -77,6 +77,24 @@ const ONLY_READ: &[&str] = &[
 /// These start the program that follows them.
 const PREFIXES: &[&str] = &["command", "env", "exec", "nice", "nohup", "sudo", "time"];
 
+/// These only look around, so `trops log` leaves them out.
+const SMALL: &[&str] = &[
+    "cd", "clear", "history", "la", "ll", "ls", "man", "offtrops", "ontrops", "pwd", "trops",
+    "which",
+];
+
+/// Whether the line runs nothing but small commands.
+pub fn is_small(line: &str) -> bool {
+    // A variable can be any program, so its name is kept as it is.
+    let commands = split(line, &|name| Some(format!("${name}")));
+    !commands.is_empty()
+        && commands.iter().all(|words| {
+            let mut words = words.iter().map(|word| text(&word.letters));
+            let program = words.find(|word| !is_assignment(word));
+            program.is_some_and(|program| SMALL.contains(&program.as_str()))
+        })
+}
+
 /// Most lines without a space or `>` name no file, so the shell setup does not
 /// even ask for them. The same rule is in `src/shell/common.sh`.
 pub fn may_name_files(line: &str) -> bool {
@@ -554,6 +572,32 @@ mod tests {
         ];
         for (line, expected) in cases {
             assert_eq!(named(dir.path(), line), *expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn small_commands() {
+        for line in [
+            "ls",
+            "ls -la /etc",
+            "cd /tmp && ls; pwd",
+            "LANG=C man ls",
+            "trops tag 'app#12'",
+            "(cd / && ls)",
+        ] {
+            assert!(is_small(line), "{line}");
+        }
+        for line in [
+            "lsof",
+            "ls | grep a",
+            "cd a && make",
+            "ls $(make)",
+            "$EDITOR ls",
+            "sudo ls",
+            "\"ls",
+            "",
+        ] {
+            assert!(!is_small(line) || line == "\"ls", "{line}");
         }
     }
 

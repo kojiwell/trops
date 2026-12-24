@@ -17,6 +17,20 @@ pub struct Log {
     pub unreadable: Vec<UnreadableLine>,
 }
 
+impl Log {
+    /// Nothing if the first record does not describe a session.
+    pub fn new(records: Vec<Record>, unreadable: Vec<UnreadableLine>) -> Option<Self> {
+        let Details::Session(session) = &records.first()?.details else {
+            return None;
+        };
+        Some(Self {
+            session: session.clone(),
+            records,
+            unreadable,
+        })
+    }
+}
+
 /// All logs on this host, in no special order. A file without a session record
 /// at its start is not a log.
 pub fn logs(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
@@ -39,13 +53,7 @@ pub fn logs(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
             continue;
         }
         let contents = session_log::read(&path)?;
-        if let Some(Details::Session(session)) = contents.records.first().map(|r| &r.details) {
-            logs.push(Log {
-                session: session.clone(),
-                unreadable: contents.unreadable,
-                records: contents.records,
-            });
-        }
+        logs.extend(Log::new(contents.records, contents.unreadable));
     }
     Ok(logs)
 }

@@ -1,0 +1,376 @@
+//! Writes rows as a table for the terminal.
+
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use crate::record::{Change, Details, FileChange, FileState, Skipped};
+use crate::view::Row;
+
+/// Between two columns.
+const GAP: usize = 2;
+/// Without a terminal, longer commands do not make the column wider.
+const WIDE: usize = 80;
+/// Before a file that is shown below its command.
+const INDENT: &str = "  ";
+/// A column that has to be cut keeps at least this much.
+const NARROW: usize = 12;
+
+#[derive(Debug, Clone)]
+pub struct Style {
+    /// Of the terminal. Nothing is cut without it.
+    pub width: Option<usize>,
+    pub zone: TimeZone,
+    pub now: Timestamp,
+    /// Show the ID of each record.
+    pub ids: bool,
+}
+
+pub fn table(rows: &[Row], style: &Style) -> String {
+    let times = Times::new(rows, style);
+    let hosts = differs(rows, |row| row.session.host.clone());
+    let tags = differs(rows, |row| row.tags.clone());
+
+    // All columns but the last one, which holds several lines.
+    let mut heads = vec!["TIME"];
+    let mut cells: Vec<Vec<String>> = vec![rows.iter().map(|row| times.show(row)).collect()];
+    let mut add = |head, show: &dyn Fn(&Row) -> String| {
+        let column: Vec<String> = rows.iter().map(|row| clean(&show(row))).collect();
+        if column.iter().any(|cell| !cell.is_empty()) {
+            heads.push(head);
+            cells.push(column);
+        }
+    };
+    if style.ids {
+        add("ID", &|row| row.record.id.to_string());
+    }
+    if hosts {
+        add("HOST", &|row| row.session.host.clone());
+    }
+    if tags {
+        add("TAGS", &|row| row.tags.join(","));
+    }
+    add("EXIT", &|row| match &row.record.details {
+        Details::Command(command) if command.exit != 0 => command.exit.to_string(),
+        _ => String::new(),
+    });
+    let fixed: usize = heads
+        .iter()
+        .zip(&cells)
+        .map(|(h, c)| widest(h, c) + GAP)
+        .sum();
+    let commands: Vec<String> = rows.iter().map(|row| clean(&what(row))).collect();
+    let files: Vec<Vec<File>> = rows
+        .iter()
+        .map(|row| row.files.iter().map(|file| File::new(file)).collect())
+        .collect();
+    let has_files = files.iter().any(|files| !files.is_empty());
+    let space = style
+        .width
+        .map(|width| width.saturating_sub(fixed).max(NARROW));
+    let file = files.iter().flatten().map(File::width).max().unwrap_or(0);
+    // The files are next to the commands if there is enough room for both.
+    let is_beside = space.is_none_or(|space| widest("COMMAND", &commands) + GAP + file <= space);
+    let file_width = space
+        .filter(|_| !is_beside)
+        .map(|space| space - INDENT.len());
+    let (head, last_head) = match (has_files, is_beside) {
+        (false, _) => ("COMMAND", ""),
+        (true, true) => ("COMMAND", "FILES"),
+        (true, false) => ("COMMAND AND FILES", ""),
+    };
+    heads.push(head);
+    cells.push(commands.iter().map(|c| cut_end(c, space)).collect());
+
+    let widths: Vec<usize> = heads
+        .iter()
+        .zip(&cells)
+        .map(|(head, column)| widest(head, column).min(WIDE.max(space.unwrap_or(0))))
+        .collect();
+    let mut text = String::new();
+    let mut line = |cells: &[&str], last: &str| {
+        let mut line = String::new();
+        for (cell, width) in cells.iter().zip(&widths) {
+            line.push_str(cell);
+            let space = width.saturating_sub(cell.width()) + GAP;
+            line.extend(std::iter::repeat_n(' ', space));
+        }
+        line.push_str(last);
+        text.push_str(line.trim_end());
+        text.push('\n');
+    };
+    line(&heads, last_head);
+    for (index, files) in files.iter().enumerate() {
+        let row: Vec<&str> = cells.iter().map(|column| column[index].as_str()).collect();
+        let mut files = files.iter().map(|file| file.show(file_width));
+        let first = if is_beside { files.next() } else { None };
+        line(&row, &first.unwrap_or_default());
+        for file in files {
+            let below = format!("{INDENT}{file}");
+            let mut cells = vec![""; row.len()];
+            if is_beside {
+                line(&cells, &file);
+            } else {
+                cells.pop();
+                cells.push(&below);
+                line(&cells, "");
+            }
+        }
+    }
+    text
+}
+
+/// The command, or what the record is instead.
+fn what(row: &Row) -> String {
+    match &row.record.details {
+        Details::Command(command) => command.command.clone(),
+        Details::Note(note) => format!("(note) {}", note.text),
+        Details::File(_) => "(file)".to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// How the time is shown. The date is left out if everything is from today.
+struct Times {
+    zone: TimeZone,
+    format: &'static str,
+}
+
+impl Times {
+    fn new(rows: &[Row], style: &Style) -> Self {
+        let now = style.now.to_zoned_datetime(style.zone.clone());
+        let all = |same: fn(&ZonedDateTime, &ZonedDateTime) -> bool| {
+            let local = |row: &Row| row.record.time.to_zoned_datetime(style.zone.clone());
+            rows.iter().all(|row| same(&local(row), &now))
+        };
+        let format = if all(|time, now| time.date() == now.date()) {
+            "%H:%M:%S"
+        } else if all(|time, now| time.year() == now.year()) {
+            "%m-%d %H:%M"
+        } else {
+            "%Y-%m-%d %H:%M"
+        };
+        Self {
+            zone: style.zone.clone(),
+            format,
+        }
+    }
+
+    fn show(&self, row: &Row) -> String {
+        let time = row.record.time.to_zoned_datetime(self.zone.clone());
+        time.strftime(self.format).to_string()
+    }
+}
+
+struct File {
+    path: String,
+    /// Such as `(modified, root:root 0644)`.
+    about: String,
+}
+
+impl File {
+    fn new(file: &FileChange) -> Self {
+        let change = match file.change {
+            Change::Added => "added",
+            Change::Created => "created",
+            Change::Modified => "modified",
+            Change::Deleted => "deleted",
+        };
+        let mut about = change.to_owned();
+        if let Some(skipped) = file.skipped {
+            about.push_str(match skipped {
+                Skipped::Secret => ", secret",
+                Skipped::Unreadable => ", unreadable",
+                Skipped::TooLarge => ", too large",
+            });
+        }
+        let who = |state: &FileState| format!("{}:{}", state.owner, state.group);
+        let both = |before: Option<String>, after: String| match before {
+            Some(before) if before != after => format!("{before} -> {after}"),
+            _ => after,
+        };
+        if let Some(after) = file.after.as_ref().or(file.before.as_ref()) {
+            let before = file.before.as_ref();
+            about += ", ";
+            about += &both(before.map(who), who(after));
+            about += " ";
+            about += &both(before.map(|state| state.mode.clone()), after.mode.clone());
+        }
+        Self {
+            path: clean(&file.path),
+            about: format!("({about})"),
+        }
+    }
+
+    fn width(&self) -> usize {
+        self.path.width() + 1 + self.about.width()
+    }
+
+    /// The name of a file is at the end of its path, so that is kept.
+    fn show(&self, width: Option<usize>) -> String {
+        let path_width = width.map(|width| width.saturating_sub(self.about.width() + 1));
+        match path_width {
+            Some(path) if path < NARROW => {
+                let path = cut_start(&self.path, Some(NARROW));
+                cut_end(&format!("{path} {}", self.about), width)
+            }
+            _ => format!("{} {}", cut_start(&self.path, path_width), self.about),
+        }
+    }
+}
+
+fn differs<T: PartialEq>(rows: &[Row], value: impl Fn(&Row) -> T) -> bool {
+    let mut values = rows.iter().map(value);
+    let first = values.next();
+    values.any(|value| Some(value) != first)
+}
+
+fn widest(head: &str, cells: &[String]) -> usize {
+    let cells = cells.iter().map(|cell| cell.width());
+    cells.max().unwrap_or(0).max(head.width())
+}
+
+/// One line without control characters. They could change the terminal.
+fn clean(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let text = lines.join(" ↵ ");
+    let replace = |c: char| if c.is_control() { ' ' } else { c };
+    text.chars().map(replace).collect()
+}
+
+fn cut_end(text: &str, width: Option<usize>) -> String {
+    match width {
+        Some(width) if text.width() > width => fitting(text.chars(), width - 1) + "…",
+        _ => text.to_owned(),
+    }
+}
+
+fn cut_start(text: &str, width: Option<usize>) -> String {
+    match width {
+        Some(width) if text.width() > width => {
+            let end = fitting(text.chars().rev(), width - 1);
+            std::iter::once('…').chain(end.chars().rev()).collect()
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// As many characters as there is room for. Some take the space of two.
+fn fitting(text: impl Iterator<Item = char>, width: usize) -> String {
+    let mut used = 0;
+    text.take_while(|c| {
+        used += c.width().unwrap_or(0);
+        used <= width
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::Log;
+    use crate::view::{Filter, select};
+
+    /// The sample log of the book.
+    fn sample(change: impl Fn(String) -> String) -> Log {
+        let text = include_str!("../docs/examples/k7m2q9x4.jsonl");
+        let lines = text.lines().map(|line| change(line.to_owned()));
+        let records: Vec<_> = lines
+            .map(|line| serde_json::from_str(&line).unwrap())
+            .collect();
+        Log::new(records, Vec::new()).unwrap()
+    }
+
+    fn show(logs: &[Log], width: Option<usize>, now: &str, ids: bool) -> String {
+        let style = Style {
+            width,
+            zone: TimeZone::fixed(jiff::tz::offset(9)),
+            now: now.parse().unwrap(),
+            ids,
+        };
+        table(&select(logs, &Filter::default()).rows, &style)
+    }
+
+    const TODAY: &str = "2026-12-24T12:00:00Z";
+
+    #[test]
+    fn the_sample_log() {
+        let logs = [sample(|line| {
+            line.replace(r#""exit":0,"ms":820"#, r#""exit":1,"ms":820"#)
+        })];
+        assert_eq!(
+            show(&logs, None, TODAY, false),
+            [
+                "TIME      EXIT  COMMAND                               FILES\n",
+                "10:02:03        sudo vim /etc/hosts                   /etc/hosts (modified, root:root 0644)\n",
+                "10:03:10  1     some-tool --password [masked] status\n",
+            ]
+            .concat()
+        );
+        assert_eq!(
+            show(&logs, Some(50), TODAY, false),
+            [
+                "TIME      EXIT  COMMAND AND FILES\n",
+                "10:02:03        sudo vim /etc/hosts\n",
+                "                  /etc/hosts (modified, root:root…\n",
+                "10:03:10  1     some-tool --password [masked] sta…\n",
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn no_line_is_wider_than_the_terminal() {
+        let logs = [sample(|line| {
+            line.replace(
+                "/etc/hosts",
+                "/srv/日本語/a/very/long/way/down/to/日本語の設定.conf",
+            )
+            .replace("status", "status 日本語日本語日本語\\nnext\\u001b[31mred")
+        })];
+        for width in 60..160 {
+            let table = show(&logs, Some(width), TODAY, true);
+            assert!(table.contains("設定.conf") || width < 90, "{table}");
+            assert!(!table.contains('\u{1b}'));
+            for line in table.lines() {
+                assert!(line.width() <= width, "{width}: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn dates_are_added_when_needed() {
+        let logs = [sample(|line| line)];
+        for (now, time) in [
+            (TODAY, "10:02:03  "),
+            ("2026-12-24T15:00:00Z", "12-24 10:02  "),
+            ("2027-02-01T00:00:00Z", "2026-12-24 10:02  "),
+        ] {
+            let table = show(&logs, None, now, false);
+            assert!(table.lines().nth(1).unwrap().starts_with(time), "{table}");
+        }
+    }
+
+    #[test]
+    fn hosts_and_tags_are_shown_when_they_differ() {
+        let other = |line: String| {
+            line.replace("k7m2q9x4", "r9t4c2vb")
+                .replace("host1", "host2")
+        };
+        let logs = [
+            sample(|line| line),
+            sample(|line| other(line).replace("app#12", "app#13")),
+        ];
+        let table = show(&logs, None, TODAY, false);
+        assert!(
+            table.starts_with("TIME      HOST   TAGS    COMMAND"),
+            "{table}"
+        );
+        assert!(
+            table.contains("10:02:03  host2  app#13  sudo vim"),
+            "{table}"
+        );
+
+        let table = show(&logs[..1], None, TODAY, false);
+        assert!(table.starts_with("TIME      COMMAND"), "{table}");
+    }
+}

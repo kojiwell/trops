@@ -57,7 +57,7 @@ Even after setting it up, the information was hard to bring together in one plac
 | The program is called `trops` and replaces the current one | Decided |
 | The full set of commands and options | Decided |
 | How file changes are found, and how files of root are read | Decided |
-| `trops log` shows a tidy table by default | Decided |
+| `trops log` shows a tidy table by default: its columns, and the small commands it leaves out | Decided |
 | No web view in the first version | Decided |
 | Runs on both macOS and Linux | Decided |
 | Repository is private for now | Decided |

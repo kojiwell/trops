@@ -15,5 +15,7 @@ pub mod session;
 pub mod session_log;
 pub mod setup;
 pub mod shell;
+pub mod table;
 pub mod tags;
 pub mod users;
+pub mod view;

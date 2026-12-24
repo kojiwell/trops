@@ -93,6 +93,19 @@ Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--l
 
 By default it is a tidy table that leaves out small commands such as `ls`. `--all` shows everything.
 
+```text
+TIME      EXIT  COMMAND              FILES
+10:02:03        sudo vim /etc/hosts  /etc/hosts (modified, root:root 0644)
+10:03:10  1     some-tool status
+```
+
+- **Columns:** time, exit code, command and changed files. The exit code is shown only when it is not 0. The host and the tags are shown only when they differ between the rows. `--all` adds the ID of each record.
+- **Small commands:** `ls`, `ll`, `la`, `cd`, `pwd`, `clear`, `history`, `which`, `man` and trops itself. A line with several commands is small if all of them are. A small command that changed a file is shown.
+- **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`.
+- **Time:** local time. The date is added if not everything is from today.
+- **Width:** the table fits the terminal. If there is no room for the files next to the commands, they are shown below them. Long commands lose their end, and long paths lose their start. Nothing is cut when the output goes to a file or another program.
+- **Which session:** the one of this shell. If trops is not on, it is the session that started last.
+
 ## Not in the first version
 
 The web view (`trops view --web` in the current trops) comes later.
