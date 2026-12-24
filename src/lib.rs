@@ -27,4 +27,5 @@ pub mod tags;
 pub mod tmux;
 pub mod unread;
 pub mod users;
+pub mod versions;
 pub mod view;

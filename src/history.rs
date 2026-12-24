@@ -10,6 +10,7 @@ use crate::config::TropsDir;
 use crate::record::{Actor, Details, FileChange, Record, Session, SessionId};
 use crate::root::Root;
 use crate::session_log::{self, LogError, UnreadableLine};
+use crate::versions::History;
 
 /// The log of one session.
 #[derive(Debug)]
@@ -77,23 +78,10 @@ pub struct Last {
 
 /// When and how this root last recorded a file. Nothing if it never did.
 pub fn last(dir: &TropsDir, root: &Root, path: &Path) -> Result<Option<Last>, LogError> {
-    let path = path.to_string_lossy();
     let logs = logs(dir)?;
-    let last = logs
-        .iter()
-        .filter(|log| {
-            log.session.workspace.as_deref() == root.workspace.as_ref().map(AsRef::as_ref)
-                && log.session.host == root.host.as_ref()
-                && log.session.user == root.user
-        })
-        .flat_map(|log| &log.records)
-        .filter_map(|record| match &record.details {
-            Details::File(file) if file.path == path => Some((record, file)),
-            _ => None,
-        })
-        .max_by_key(|(record, _)| (record.time, record.id.number));
-    Ok(last.map(|(record, file)| Last {
-        time: record.time,
-        file: file.clone(),
+    let last = History::new(&logs, root, path).entries.pop();
+    Ok(last.map(|entry| Last {
+        time: entry.record.time,
+        file: entry.file.clone(),
     }))
 }

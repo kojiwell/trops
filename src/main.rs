@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 use std::ffi::OsString;
@@ -13,17 +14,19 @@ use jiff::tz::TimeZone;
 use trops::add::add;
 use trops::changes::{Changes, Key, answer_look};
 use trops::config::{Config, TropsDir};
+use trops::files::full_path;
 use trops::git::Repo;
 use trops::history::Log;
 use trops::hook::{ClaudeCode, Work};
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
-use trops::root::Name;
+use trops::root::{Name, Root};
 use trops::shell::Shell;
 use trops::show::{self, ShowError};
 use trops::since::Since;
 use trops::table::{Style, table};
 use trops::tags::{self, TagName};
 use trops::unread::State;
+use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
 use trops::{capture, diff, export, history, output, session, session_log, setup, shell, tmux};
 
@@ -243,6 +246,13 @@ struct Who {
 
 #[derive(Args)]
 struct LogOptions {
+    /// Show the history of this file instead, from all sessions of the
+    /// workspace. Compare its versions with trops diff
+    #[arg(conflicts_with_all = ["host", "unread", "markdown"])]
+    file: Option<PathBuf>,
+    /// Show what each change of the file was
+    #[arg(long, requires = "file")]
+    diff: bool,
     /// Only work with this tag
     #[arg(long)]
     tag: Option<TagName>,
@@ -363,10 +373,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::Capture { command, .. } => return run_capture(&command),
         Command::Diff { file } => {
             let dir = trops_dir()?;
-            let root = match current_session()? {
-                Some(session) => session::root(&dir, &session)?,
-                None => setup::existing_root(&dir, None)?,
-            };
+            let root = current_root(&dir)?;
             let home = home();
             print(&show::since_last(
                 &dir,
@@ -611,6 +618,9 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
 }
 
 fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
+    if let Some(file) = &options.file {
+        return run_file_log(file, &options);
+    }
     if options.unread {
         return run_unread(options);
     }
@@ -647,11 +657,7 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
     };
     let view = view::select(&logs, &filter);
     print_rows(&logs, &view.rows, zone, options.json, options.markdown)?;
-    match view.earlier {
-        0 => {}
-        1 => eprintln!("One earlier row is not shown, because of --limit."),
-        earlier => eprintln!("{earlier} earlier rows are not shown, because of --limit."),
-    }
+    warn_of_earlier(view.earlier);
     match view.hidden {
         0 => {}
         1 => eprintln!("One small command is not shown. Use --all to see it."),
@@ -659,6 +665,93 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
     }
     warn_of_unreadable(&logs);
     Ok(())
+}
+
+/// The history of one file.
+fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    let root = current_root(&dir)?;
+    let logs = history::logs(&dir)?;
+    let path = full_path(file)?;
+    let history = History::new(&logs, &root, &path);
+    if history.entries.is_empty() {
+        return Err(ShowError::NeverRecorded(path).into());
+    }
+    let (zone, now) = (TimeZone::system(), session::now());
+    let since = options
+        .since
+        .as_ref()
+        .map(|since| since.timestamp(now, &zone));
+    let filter = Filter {
+        session: options.session.clone(),
+        tag: options.tag.clone().map(String::from),
+        by: options.by,
+        since: since.transpose()?,
+        all: true,
+        ..Filter::default()
+    };
+    // One row for each change, with the tags of its command.
+    let mut tags = HashMap::new();
+    for row in view::select(&logs, &filter).rows {
+        for (record, _) in row.files {
+            tags.insert(&record.id, row.tags.clone());
+        }
+    }
+    let entries = history.entries.iter();
+    let mut rows: Vec<Row> = entries
+        .filter_map(|entry| {
+            Some(Row {
+                record: entry.record,
+                session: entry.session,
+                tags: tags.remove(&entry.record.id)?,
+                files: vec![(entry.record, entry.file)],
+                outputs: Vec::new(),
+            })
+        })
+        .collect();
+    let limit = options.limit.map_or(rows.len(), NonZeroUsize::get);
+    let earlier = rows.len().saturating_sub(limit);
+    rows.drain(..earlier);
+
+    let repo = Repo::new(dir.repo());
+    if rows.is_empty() {
+        eprintln!("Nothing to show.");
+    } else if options.json {
+        let diff = |file: &_| {
+            let diff = options.diff.then(|| show::file_diff(file, &repo));
+            diff.transpose()
+        };
+        print(&export::json(&rows, diff, |_| Ok(None))?)?;
+    } else {
+        let style = Style {
+            width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
+            zone,
+            now,
+            near: current_session()?.or_else(|| history::newest(&logs)),
+        };
+        let (repo, show) = (&repo, &show_style());
+        let diffs = options.diff.then_some(Diffs { repo, style: show });
+        print(&versions::table(&history, &rows, &style, diffs.as_ref())?)?;
+    }
+    warn_of_earlier(earlier);
+    warn_of_unreadable(&logs);
+    Ok(())
+}
+
+fn warn_of_earlier(earlier: usize) {
+    match earlier {
+        0 => {}
+        1 => eprintln!("One earlier row is not shown, because of --limit."),
+        earlier => eprintln!("{earlier} earlier rows are not shown, because of --limit."),
+    }
+}
+
+/// The root of the session of this shell, or the usual one.
+fn current_root(dir: &TropsDir) -> Result<Root, Box<dyn Error>> {
+    Ok(match current_session()? {
+        Some(session) => session::root(dir, &session)?,
+        None => setup::existing_root(dir, None)?,
+    })
 }
 
 fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {

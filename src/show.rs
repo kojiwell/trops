@@ -68,7 +68,7 @@ impl Style {
         }
     }
 
-    fn diff(&self, diff: &str) -> String {
+    pub(crate) fn diff(&self, diff: &str) -> String {
         if self.terminal {
             diff::for_terminal(diff, self.colours)
         } else {
@@ -261,7 +261,9 @@ pub fn since_last(
         }
     }
     if text.is_empty() {
-        text = format!("{name} has not changed since {recorded}.\n");
+        text = format!(
+            "{name} has not changed since {recorded}.\nTo see its earlier changes: trops log --diff {name}\n"
+        );
     }
     Ok(text)
 }
