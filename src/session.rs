@@ -1,11 +1,12 @@
-//! Starts sessions.
+//! Starts sessions, and adds records to them.
 
 use jiff::{Timestamp, Unit};
 
 use crate::config::TropsDir;
-use crate::record::{Actor, Session, SessionId};
+use crate::mask::mask;
+use crate::record::{Actor, Command, Details, RecordId, Session, SessionId};
 use crate::root::Name;
-use crate::session_log::{LogError, SessionLog};
+use crate::session_log::{Entry, LogError, SessionLog};
 use crate::setup::{SetupError, existing_root};
 
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +38,22 @@ pub fn start(dir: &TropsDir, workspace: Option<Name>) -> Result<SessionId, Sessi
         session,
     )?;
     Ok(id)
+}
+
+/// Records a command that has ended.
+pub fn record_command(
+    dir: &TropsDir,
+    id: SessionId,
+    actor: Actor,
+    mut command: Command,
+) -> Result<RecordId, LogError> {
+    command.command = mask(&command.command).text;
+    SessionLog::open(dir.live_log(&id), id).append(Entry {
+        time: now(),
+        actor,
+        tags: Vec::new(),
+        details: Details::Command(command),
+    })
 }
 
 /// The current time. Records show whole seconds.

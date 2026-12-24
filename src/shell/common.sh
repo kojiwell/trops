@@ -28,8 +28,12 @@ function __trops_on {
         printf '%s\n' "trops: already on, session $__trops_session. Run trops off first to start another one." >&2
         return 1
     fi
+    __trops_hooks_on || return
     local id
-    id=$("$__trops_program" on --print-session "$@") || return
+    if ! id=$("$__trops_program" on --print-session "$@"); then
+        __trops_hooks_off
+        return 1
+    fi
     # Not exported, because a shell started from here does not record by itself.
     __trops_session=$id
     export TROPS_SESSION=$id
@@ -45,8 +49,23 @@ function __trops_off {
         printf '%s\n' "trops: not on in this shell." >&2
         return 1
     fi
+    __trops_hooks_off
     printf '%s\n' "trops is off. Session: $__trops_session"
-    unset __trops_session TROPS_SESSION
+    unset __trops_session __trops_warned TROPS_SESSION
 }
 
+# Records one command: line, directory, exit code and milliseconds.
+function __trops_record {
+    local message
+    # The line goes through a pipe, so that it does not show up in the list of
+    # running programs.
+    message=$(printf '%s' "$1" | "$__trops_program" record-shell \
+        --session "$__trops_session" --cwd "$2" --exit "$3" --ms "$4" 2>&1) && return
+    # Once is enough. The shell must stay usable without trops.
+    if [ -z "${__trops_warned-}" ]; then
+        __trops_warned=1
+        printf '%s\n' "trops: this command was not recorded, and later ones may be missing too: $message" >&2
+    fi
+}
+@HOOKS@
 fi

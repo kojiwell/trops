@@ -16,10 +16,13 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
-      # macOS already has it.
+      # Linux has no zsh, and the bash of macOS is too old.
       - name: Install zsh
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy zsh
+      - name: Install bash
+        if: runner.os == 'macOS'
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet bash
       # Installs the version and components in rust-toolchain.toml.
       - run: rustup toolchain install
       - name: Formatting
