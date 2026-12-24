@@ -3,16 +3,21 @@
 //! Recording goes on during a sync. The repository is only locked for the short
 //! steps on this host, never while waiting for the network.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use nix::sys::signal::{Signal, killpg};
 use serde::{Deserialize, Serialize};
 
-use crate::config::TropsDir;
+use crate::config::{Config, ConfigError, TropsDir};
 use crate::files::{self, FileError};
 use crate::git::{self, GitError, Repo};
 use crate::root::Root;
@@ -23,6 +28,10 @@ use crate::session_log::{self, LogError};
 const TRIES: u32 = 30;
 /// How often to try again when the push fails although nobody else pushed.
 const FAILURES: u32 = 3;
+/// How long `trops log` waits for the records of the other hosts, in ms.
+const PATIENCE: u16 = 2000;
+/// A sync in the background is stopped after this time.
+const BACKGROUND_LIMIT: Duration = Duration::from_secs(120);
 /// With more single objects than this, they are put into one file.
 const LOOSE_OBJECTS: usize = 4000;
 
@@ -40,6 +49,8 @@ pub enum SyncError {
     Taken(String),
     #[error("{}: {source}", path.display())]
     Io { path: PathBuf, source: io::Error },
+    #[error(transparent)]
+    Config(#[from] ConfigError),
     #[error(transparent)]
     File(#[from] FileError),
     #[error(transparent)]
@@ -86,7 +97,10 @@ impl State {
 /// Sends the new records of this host, and fetches those of the others.
 ///
 /// It can be stopped at any point and run again.
-pub fn sync(dir: &TropsDir) -> Result<Exchanged, SyncError> {
+///
+/// In the `background`, it says with an empty line when it has the records of
+/// the others. It gives up if another sync is running, or after some time.
+pub fn sync(dir: &TropsDir, background: bool) -> Result<Exchanged, SyncError> {
     let repo = Repo::new(dir.repo());
     if repo.remote()?.is_none() {
         return Err(SyncError::NoRemote);
@@ -99,9 +113,23 @@ pub fn sync(dir: &TropsDir) -> Result<Exchanged, SyncError> {
         .mode(0o600)
         .open(&path);
     let lock = lock.map_err(io_error(&path))?;
-    lock.lock().map_err(io_error(&path))?;
+    match background {
+        false => lock.lock().map_err(io_error(&path))?,
+        true => match lock.try_lock() {
+            Ok(()) => stop_later(dir.clone()),
+            // The other one does the work.
+            Err(TryLockError::WouldBlock) => return Ok(Exchanged::default()),
+            Err(TryLockError::Error(error)) => return Err(io_error(&path)(error)),
+        },
+    }
 
-    let result = exchange(dir, &repo);
+    let result = exchange(dir, &repo, || {
+        if background {
+            // Nobody may be waiting any more.
+            let _ = io::stdout().write_all(b"\n");
+            let _ = io::stdout().flush();
+        }
+    });
     let state = match &result {
         Ok(_) => State {
             done: Some(session::now()),
@@ -116,7 +144,60 @@ pub fn sync(dir: &TropsDir) -> Result<Exchanged, SyncError> {
     result
 }
 
-fn exchange(dir: &TropsDir, repo: &Repo) -> Result<Exchanged, SyncError> {
+/// Starts a sync that goes on by itself, and waits a moment for the records of
+/// the other hosts. Does nothing without a shared repository, or if the user
+/// has turned this off.
+pub fn start(dir: &TropsDir) -> Result<(), SyncError> {
+    if !Config::read(&dir.config())?.sync.automatic || Repo::new(dir.repo()).remote()?.is_none() {
+        return Ok(());
+    }
+    let program = std::env::current_exe().map_err(io_error(Path::new("trops")))?;
+    let mut command = Command::new(program);
+    command
+        .args(["sync", "--background"])
+        .env("TROPS_DIR", dir.path())
+        // It cannot ask for a password, neither here nor in a window.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Without a terminal, so it is not stopped together with the shell.
+    unsafe {
+        command.pre_exec(|| {
+            nix::unistd::setsid()?;
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().map_err(io_error(Path::new("trops")))?;
+    let answer = child.stdout.take().expect("it is a pipe");
+    // After a failure, for example without a network, waiting is of no use.
+    if State::load(dir).error.is_none() {
+        // Also ends if the sync ends.
+        let _ = poll(
+            &mut [PollFd::new(answer.as_fd(), PollFlags::POLLIN)],
+            PollTimeout::from(PATIENCE),
+        );
+    }
+    Ok(())
+}
+
+/// Stops this program with all that it has started, such as Git and SSH. A
+/// connection that hangs must not keep the lock for ever.
+fn stop_later(dir: TropsDir) {
+    std::thread::spawn(move || {
+        std::thread::sleep(BACKGROUND_LIMIT);
+        let state = State {
+            error: Some("the shared repository did not answer in time".to_owned()),
+            ..State::load(&dir)
+        };
+        let _ = state.save(&dir);
+        let _ = killpg(nix::unistd::getpgrp(), Signal::SIGTERM);
+    });
+}
+
+fn exchange(dir: &TropsDir, repo: &Repo, received: impl Fn()) -> Result<Exchanged, SyncError> {
     let before = repo.upstream()?;
     let mut roots = own_roots(dir)?;
     let mut left_out = Vec::new();
@@ -146,6 +227,7 @@ fn exchange(dir: &TropsDir, repo: &Repo) -> Result<Exchanged, SyncError> {
             roots.retain(|root| !taken.contains(root));
             repo.rebase(upstream.as_deref(), &roots)?
         };
+        received();
         if upstream.as_ref() == Some(&head) {
             break head;
         }

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use common::{Host, TROPS, assert_contains};
+use std::time::{Duration, Instant};
+
 use tempfile::TempDir;
 use trops::record::{Details, Record};
 
@@ -562,5 +564,107 @@ fn setup_works_without_the_network() {
     let shared = Shared::new();
     one.setup(&["--remote", shared.path().to_str().unwrap()]);
     sync(&one);
+    shared.assert_complete(&one, "host1");
+}
+
+/// Waits for a sync in the background.
+fn wait_until(what: &str, is_done: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if is_done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("this did not happen: {what}");
+}
+
+fn log(host: &Host) -> Duration {
+    let start = Instant::now();
+    let output = trops(host, &["log"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_contains(&text(&output.stdout), "echo 1 > f");
+    start.elapsed()
+}
+
+#[test]
+fn the_log_syncs_by_itself() {
+    let shared = Shared::new();
+    let (one, two) = (
+        Host::named("host1", &shared.path()),
+        Host::named("host2", &shared.path()),
+    );
+    let has = |host: &Host, name: &str| {
+        let names = repo(host, &["ls-tree", "--name-only", "HEAD"]);
+        names.lines().any(|line| line == name)
+    };
+    for host in [&one, &two] {
+        host.shell("bash", "trops on\necho 1 > f");
+    }
+    log(&one);
+    wait_until("host1 is sent", || {
+        shared.git(&["for-each-ref"]).contains("main") && shared.files().contains("host1/root.json")
+    });
+    log(&two);
+    wait_until("host2 has the records of host1", || has(&two, "host1"));
+    wait_until("host2 is sent", || {
+        shared.files().contains("host2/root.json")
+    });
+    log(&one);
+    wait_until("host1 has the records of host2", || has(&one, "host2"));
+}
+
+#[test]
+fn the_automatic_sync_can_be_turned_off() {
+    let shared = Shared::new();
+    let one = Host::named("host1", &shared.path());
+    let config = one.dir().join("config.toml");
+    let changed = fs::read_to_string(&config).unwrap();
+    assert_contains(&changed, "automatic = true");
+    fs::write(
+        &config,
+        changed.replace("automatic = true", "automatic = false"),
+    )
+    .unwrap();
+    one.shell("bash", "trops on\necho 1 > f");
+    log(&one);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!one.dir().join("state/sync.json").exists());
+    sync(&one);
+}
+
+/// A server that takes the connection, and then says nothing.
+#[test]
+fn a_silent_server_does_not_hold_up_the_log() {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let shared = Shared::new();
+    let one = Host::named("host1", &shared.path());
+    one.shell("bash", "trops on\necho 1 > f");
+    let address = format!("git://{}/r.git", server.local_addr().unwrap());
+    repo(&one, &["config", "remote.origin.url", &address]);
+
+    let time = log(&one);
+    assert!(time < Duration::from_secs(8), "{time:?}");
+    // The first one is still waiting, and a second one does not join it.
+    let time = log(&one);
+    assert!(time < Duration::from_secs(8), "{time:?}");
+    let run = one.shell("bash", "trops on\necho 1 > f\ntrops log");
+    assert_contains(&run.out, "echo 1 > f");
+
+    // Gone, so the sync ends with an error.
+    drop(server);
+    let status = || text(&trops(&one, &["status"]).stdout);
+    wait_until("the failure is shown", || status().contains("Failed:"));
+
+    // The next one works again.
+    repo(
+        &one,
+        &[
+            "config",
+            "remote.origin.url",
+            shared.path().to_str().unwrap(),
+        ],
+    );
+    log(&one);
+    wait_until("it was tried again", || !status().contains("Failed:"));
     shared.assert_complete(&one, "host1");
 }

@@ -69,3 +69,5 @@ Even after setting it up, the information was hard to bring together in one plac
 | Sharing between hosts: one branch, one folder per host | Decided |
 | Optional workspace to split records on one host | Decided |
 | Rules that keep the sharing layout safe | Decided |
+| Sync when `trops log` is run | Decided |
+| Sync while work is recorded | Open |
