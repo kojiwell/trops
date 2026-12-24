@@ -1,0 +1,112 @@
+//! The trops directory, and the settings in its `config.toml`.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::root::Name;
+use crate::secret_files;
+
+/// Where everything of one user on one host is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TropsDir(PathBuf);
+
+#[derive(Debug, thiserror::Error)]
+pub enum DirectoryError {
+    #[error("cannot tell where to keep the records: set TROPS_DIR or HOME")]
+    Unknown,
+    #[error("cannot find the current directory: {0}")]
+    Current(#[from] io::Error),
+}
+
+impl TropsDir {
+    /// `$TROPS_DIR`, or `~/.local/share/trops` if it is not set.
+    pub fn from_env(
+        trops_dir: Option<OsString>,
+        home: Option<OsString>,
+    ) -> Result<Self, DirectoryError> {
+        let given = |value: Option<OsString>| value.filter(|value| !value.is_empty());
+        let path = given(trops_dir)
+            .map(PathBuf::from)
+            .or_else(|| given(home).map(|home| Path::new(&home).join(".local/share/trops")))
+            .ok_or(DirectoryError::Unknown)?;
+        Ok(Self(std::path::absolute(path)?))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn config(&self) -> PathBuf {
+        self.0.join("config.toml")
+    }
+
+    /// Logs that are being written.
+    pub fn live(&self) -> PathBuf {
+        self.0.join("live")
+    }
+
+    /// The clone of the shared branch.
+    pub fn repo(&self) -> PathBuf {
+        self.0.join("repo")
+    }
+
+    /// How far each AI session has read.
+    pub fn read_state(&self) -> PathBuf {
+        self.0.join("state/read")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Written at setup, so that the root stays the same when the name of the
+    /// host changes, for example on another network.
+    pub host: Name,
+    #[serde(default)]
+    pub secret_files: secret_files::Settings,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read {}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+    #[error("cannot understand {}: {source}", path.display())]
+    Toml {
+        path: PathBuf,
+        source: Box<toml::de::Error>,
+    },
+}
+
+impl Config {
+    pub fn read(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+        toml::from_str(&text).map_err(|source| ConfigError::Toml {
+            path: path.to_owned(),
+            source: Box::new(source),
+        })
+    }
+
+    /// The text of a new `config.toml`.
+    pub fn new_file(host: &Name) -> String {
+        format!(
+            r#"# Settings of trops on this host.
+
+# The name of this host in the records. It is part of the folder name in the
+# shared branch, so changing it starts a new folder at the next setup.
+host = "{host}"
+
+[secret_files]
+# More files to record without their content, such as "*.secret" or "/srv/vault/".
+add = []
+# Files to record although they are on the default list, such as "*.pem".
+allow = []
+"#
+        )
+    }
+}
