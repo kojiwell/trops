@@ -5,9 +5,10 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use trops::config::TropsDir;
-use trops::record::{self, Actor, SessionId};
+use trops::record::{self, Actor, SessionId, Target};
 use trops::root::Name;
 use trops::shell::Shell;
+use trops::tags::{self, TagName};
 use trops::{session, setup, shell};
 
 /// Record the commands you run and the files you change.
@@ -30,6 +31,21 @@ enum Command {
     },
     /// Stop recording in this shell (alias: offtrops)
     Off,
+    /// Tag the work from now on
+    ///
+    /// Without a tag, shows the tags that are set. New tags replace the ones
+    /// that were set before.
+    Tag {
+        /// For example an issue or task ID, such as 'app#12'
+        #[arg(value_name = "TAG")]
+        tags: Vec<TagName>,
+        /// Remove the tags
+        #[arg(long, conflicts_with_all = ["tags", "id"])]
+        clear: bool,
+        /// Tag an earlier record or session instead
+        #[arg(long, requires = "tags")]
+        id: Option<Target>,
+    },
     /// Set up this host
     ///
     /// Creates the trops directory, which is $TROPS_DIR or
@@ -82,6 +98,25 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                     .into(),
             );
         }
+        Command::Tag {
+            tags,
+            id: Some(target),
+            ..
+        } => {
+            let record = tags::add_to(&trops_dir()?, current_session()?, target, tags)?;
+            println!("Tagged in record {record}.");
+        }
+        Command::Tag { tags, clear, .. } => {
+            let dir = trops_dir()?;
+            let session = current_session()?.ok_or("not on in this shell. Run trops on first")?;
+            if clear || !tags.is_empty() {
+                tags::set(&dir, &session, tags)?;
+            }
+            match tags::current(&dir, &session)?.as_slice() {
+                [] => println!("No tags are set."),
+                tags => println!("Tags: {}", tags.join(", ")),
+            }
+        }
         Command::Setup { workspace } => run_setup(workspace)?,
         Command::RecordShell {
             session,
@@ -102,6 +137,14 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         Command::ShellInit { shell } => print!("{}", shell::init(shell, &env::current_exe()?)),
     }
     Ok(())
+}
+
+/// The session of the shell that started this program.
+fn current_session() -> Result<Option<SessionId>, Box<dyn Error>> {
+    match env::var("TROPS_SESSION") {
+        Ok(id) if !id.is_empty() => Ok(Some(id.parse()?)),
+        _ => Ok(None),
+    }
 }
 
 fn trops_dir() -> Result<TropsDir, Box<dyn Error>> {

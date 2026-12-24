@@ -68,6 +68,7 @@ $TROPS_DIR/
 ├── live/         # logs being written
 ├── repo/         # clone of the shared branch
 ├── state/read/   # how far each AI session has read
+├── state/tags/   # the tags that are set in each session
 └── index.db      # search index; can be rebuilt at any time
 ```
 

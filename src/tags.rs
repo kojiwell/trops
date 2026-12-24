@@ -1,0 +1,113 @@
+//! The tags of a session, and tags for earlier work.
+
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use crate::config::TropsDir;
+use crate::record::{Actor, Details, RecordId, SessionId, Tag, Target};
+use crate::session::{self, SessionError};
+use crate::session_log;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("not a valid tag: {0:?}. A tag has no spaces and no commas")]
+pub struct InvalidTag(String);
+
+/// One tag, such as `app#12`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagName(String);
+
+impl FromStr for TagName {
+    type Err = InvalidTag;
+
+    fn from_str(text: &str) -> Result<Self, InvalidTag> {
+        let is_separator = |c: char| c.is_whitespace() || c.is_control() || c == ',';
+        if text.is_empty() || text.contains(is_separator) {
+            Err(InvalidTag(text.to_owned()))
+        } else {
+            Ok(Self(text.to_owned()))
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TagError {
+    #[error("{}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+    #[error("cannot understand {}: {source}", path.display())]
+    Broken {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("there is no record or session {0}")]
+    NotFound(Target),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+}
+
+/// The tags for new records of this session.
+pub fn current(dir: &TropsDir, session: &SessionId) -> Result<Vec<String>, TagError> {
+    let path = dir.tags(session);
+    match fs::read(&path) {
+        Ok(json) => {
+            serde_json::from_slice(&json).map_err(|source| TagError::Broken { path, source })
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(source) => Err(TagError::Io { path, source }),
+    }
+}
+
+/// Replaces the tags for new records of this session.
+pub fn set(dir: &TropsDir, session: &SessionId, tags: Vec<TagName>) -> Result<(), TagError> {
+    let path = dir.tags(session);
+    let json = serde_json::to_vec(&names(tags)).expect("a list of texts is always valid JSON");
+    // A command that ends right now must not see half a file.
+    let new = path.with_extension(format!("{}.new", std::process::id()));
+    fs::create_dir_all(dir.tags_state())
+        .and_then(|()| fs::write(&new, json))
+        .and_then(|()| fs::rename(&new, &path))
+        .map_err(|source| TagError::Io { path, source })
+}
+
+/// Tags an earlier record or session. Nothing that was written is changed: a
+/// new record says what the tags belong to.
+pub fn add_to(
+    dir: &TropsDir,
+    session: Option<SessionId>,
+    target: Target,
+    tags: Vec<TagName>,
+) -> Result<RecordId, TagError> {
+    let owner = match &target {
+        Target::Session(id) => id,
+        Target::Record(id) => &id.session,
+    };
+    let exists = match session_log::read(&dir.live_log(owner)) {
+        Ok(contents) => match &target {
+            Target::Session(_) => true,
+            Target::Record(id) => contents.records.iter().any(|record| record.id == *id),
+        },
+        Err(_) => false,
+    };
+    if !exists {
+        return Err(TagError::NotFound(target));
+    }
+    // Without a session of its own, the new record goes to the tagged one.
+    let session = session.unwrap_or_else(|| owner.clone());
+    let details = Details::Tag(Tag {
+        of: target,
+        add: names(tags),
+    });
+    Ok(session::append(dir, session, Actor::Human, details)?)
+}
+
+/// Without repeated ones.
+fn names(tags: Vec<TagName>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for TagName(name) in tags {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}

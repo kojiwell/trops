@@ -8,6 +8,7 @@ use crate::record::{Actor, Command, Details, RecordId, Session, SessionId};
 use crate::root::Name;
 use crate::session_log::{Entry, LogError, SessionLog};
 use crate::setup::{SetupError, existing_root};
+use crate::tags;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -17,6 +18,8 @@ pub enum SessionError {
     Random(#[from] getrandom::Error),
     #[error(transparent)]
     Log(#[from] LogError),
+    #[error("cannot read the tags: {0}")]
+    Tags(String),
 }
 
 /// Starts a session of a person, and creates its log.
@@ -46,14 +49,26 @@ pub fn record_command(
     id: SessionId,
     actor: Actor,
     mut command: Command,
-) -> Result<RecordId, LogError> {
+) -> Result<RecordId, SessionError> {
     command.command = mask(&command.command).text;
-    SessionLog::open(dir.live_log(&id), id).append(Entry {
+    append(dir, id, actor, Details::Command(command))
+}
+
+/// Adds a record with the current time and the tags of the session.
+pub fn append(
+    dir: &TropsDir,
+    id: SessionId,
+    actor: Actor,
+    details: Details,
+) -> Result<RecordId, SessionError> {
+    let tags = tags::current(dir, &id).map_err(|error| SessionError::Tags(error.to_string()))?;
+    let log = SessionLog::open(dir.live_log(&id), id);
+    Ok(log.append(Entry {
         time: now(),
         actor,
-        tags: Vec::new(),
-        details: Details::Command(command),
-    })
+        tags,
+        details,
+    })?)
 }
 
 /// The current time. Records show whole seconds.

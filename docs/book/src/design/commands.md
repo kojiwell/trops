@@ -58,6 +58,14 @@ eval "$(trops shell-init bash)"   # in ~/.bashrc
 
 Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
 
+## Tags
+
+- `trops tag 'app#12'` replaces the tags that were set before. Several can be given: `trops tag 'app#12' 'app#13'`.
+- `trops tag` alone shows the tags that are set.
+- The tags belong to the session, so other sessions keep their own.
+- A tag has no spaces and no commas.
+- With `--id`, a new `tag` record is written to the current session, or to the tagged one if trops is not on.
+
 ## What `trops log` shows
 
 By default it is a tidy table that leaves out small commands such as `ls`. `--all` shows everything.
