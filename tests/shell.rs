@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::path::Path;
 
 use common::{Host, SHELLS, TROPS, assert_contains, commands, lines};
 use trops::record::Details;
@@ -124,6 +125,41 @@ fn without_the_shell_setup_the_program_explains_it() {
         assert!(!output.status.success());
         let message = String::from_utf8(output.stderr).unwrap();
         assert_contains(&message, "trops shell-init zsh");
+    }
+}
+
+#[test]
+fn a_copy_of_the_functions_without_the_variables_works() {
+    let bin = Path::new(TROPS).parent().unwrap().display();
+    let path = format!("{bin}:{}", std::env::var("PATH").unwrap());
+    for shell in SHELLS {
+        let host = Host::new();
+        host.shell(shell, "trops on\ntrops tag 'app#12'\ntrue one");
+        let session = host.logs()[0][0].id.session.to_string();
+
+        // As in the shells that an AI tool starts from this one.
+        let run = host.shell_with(
+            shell,
+            &[("PATH", &path), ("TROPS_SESSION", &session)],
+            "unset __trops_program __trops_session\n\
+             trops log\necho \"log=$?\"\n\
+             trops status\necho \"status=$?\"\n\
+             trops on\necho \"on=$?\"\n\
+             trops off\necho \"off=$?\"",
+        );
+
+        assert_contains(&run.out, "true one");
+        assert_contains(&run.out, "log=0");
+        assert_contains(
+            &run.out,
+            &format!("{session}, of the shell that started this one"),
+        );
+        assert_contains(&run.out, "status=0");
+        // These need the whole setup. They explain it, and change nothing.
+        assert_contains(&run.err, "this shell is not set up");
+        assert_contains(&run.out, "on=1");
+        assert_contains(&run.out, "off=1");
+        assert_eq!(host.logs().len(), 1);
     }
 }
 

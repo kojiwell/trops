@@ -6,6 +6,12 @@ else
 __trops_program=@TROPS@
 
 function trops {
+    # Some tools, such as AI agents, copy the functions of a shell into their
+    # own shells, but not the variables. The program alone is enough there.
+    if [ -z "${__trops_program-}" ]; then
+        command trops "$@"
+        return
+    fi
     case "${1-}" in
         on) shift; __trops_on "$@" ;;
         off) shift; __trops_off "$@" ;;
