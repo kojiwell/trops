@@ -56,6 +56,7 @@ Even after setting it up, the information was hard to bring together in one plac
 | Clearer names for six draft commands and options | Decided |
 | The program is called `trops` and replaces the current one | Decided |
 | The full set of commands and options | Decided |
+| How the files that an AI edits are recorded: `trops record-file`, called before and after | Decided |
 | How file changes are found, and how files of root are read | Decided |
 | `trops log` shows a tidy table by default: its columns, and the small commands it leaves out | Decided |
 | No web view in the first version | Decided |

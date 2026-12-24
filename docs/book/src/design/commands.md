@@ -67,6 +67,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops shell-init zsh` | Print the shell setup, for zsh or bash |
 | `trops sync` | Exchange records with the other hosts |
 | `trops status` | Show the workspace, session, tags and sync state |
+| `trops record-file <file>` | Used by hooks: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
 Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
@@ -124,7 +125,21 @@ trops record-command --by ai --tool some-agent --exit 0 -- 'make test'
 - **Which session:** the one in `TROPS_SESSION` if it belongs to this tool. If it belongs to a person, the AI gets one session of its own below it. With `--tool-session`, that ID decides.
 - **Secrets:** the command is masked like any other. Without a command, `record-command` reads it from the input. This is better for hooks, because the arguments of a program can be seen by other users of the host.
 - **Captured output:** `trops capture` writes no command record, so there is one record here too. The output is attached to it. If `--ms` is missing, trops takes the newest output for each `trops capture` in the line. An output from inside a script is then not attached.
-- **Changed files** are not recorded by this command yet.
+- **Changed files** are found if the hook also calls the command with `--before` just before it runs, in the same directory and with the same command line: `trops record-command --before --by ai --tool some-agent -- 'make test'`. Without this call, only the command is recorded.
+
+### Edits without a command
+
+Many AI tools change files directly. Their hook calls `trops record-file` twice for each edit:
+
+```sh
+trops record-file --before --by ai --tool some-agent /etc/hosts
+trops record-file --by ai --tool some-agent /etc/hosts
+```
+
+- The diff shows only this edit, because it compares the file before and after it. New and deleted files are recorded as well.
+- Several edits and commands can go on at the same time.
+- If there was no call with `--before`, trops compares the file with the version that was last recorded, like `trops add`.
+- The record belongs to no command, so it has no `of` field.
 
 ## Notes
 
