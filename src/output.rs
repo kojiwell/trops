@@ -232,9 +232,9 @@ pub fn record(
         masked: output.masked,
     });
     let id = session::append(dir, session.clone(), actor.clone(), details)?;
-    let (start, _) = session_log::session(&dir.live_log(session))?;
+    let (first, _) = session_log::first(&dir.live_log(session))?;
     let root = session::root(dir, session)?;
-    let month = start.strftime("%Y-%m").to_string();
+    let month = first.time.strftime("%Y-%m").to_string();
     let place = Path::new("output").join(month).join(format!("{id}.txt"));
     let store = Store::new(dir, &root);
     let message = format!("Record the output of {command}");

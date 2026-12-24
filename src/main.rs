@@ -37,8 +37,19 @@ enum Command {
     On {
         /// Use the records of this workspace
         workspace: Option<Name>,
-        /// Used by the shell setup: start a session and print its ID
-        #[arg(long, hide = true)]
+        /// Who works in this session
+        #[arg(long, default_value = "human")]
+        by: By,
+        /// The name of the AI tool, with --by ai
+        #[arg(long, value_name = "NAME", required_if_eq("by", "ai"), value_parser = tool_name)]
+        tool: Option<String>,
+        /// The ID that the AI tool itself uses. The same ID leads to the same
+        /// session again
+        #[arg(long, value_name = "ID", requires = "tool")]
+        tool_session: Option<String>,
+        /// Only start a session and print its ID, for hooks and for the shell
+        /// setup
+        #[arg(long)]
         print_session: bool,
     },
     /// Stop recording in this shell (alias: offtrops)
@@ -106,6 +117,9 @@ enum Command {
     Note {
         /// In quotes, if it has spaces
         text: String,
+        /// Who writes it, if it is not the one who works in this session
+        #[arg(long)]
+        by: Option<By>,
     },
     /// Record files now
     ///
@@ -205,8 +219,24 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
     match command {
         Command::On {
             workspace,
+            by,
+            tool,
+            tool_session,
             print_session: true,
-        } => println!("{}", session::start(&trops_dir()?, workspace)?),
+        } => {
+            let (dir, parent) = (trops_dir()?, current_session()?);
+            let id = match (by, tool, tool_session) {
+                (By::Ai, Some(tool), Some(id)) => {
+                    session::of_tool(&dir, workspace, &tool, &id, parent.as_ref())?
+                }
+                (By::Ai, Some(tool), None) => {
+                    session::start(&dir, workspace, Actor::Ai { tool }, parent.as_ref())?
+                }
+                (By::Human, None, _) => session::start(&dir, workspace, Actor::Human, None)?,
+                _ => return Err("--tool is only for --by ai".into()),
+            };
+            println!("{id}");
+        }
         // A program cannot change the shell that started it, so these two are
         // handled by the shell setup.
         Command::On { .. } | Command::Off => {
@@ -234,9 +264,16 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 tags => println!("Tags: {}", tags.join(", ")),
             }
         }
-        Command::Note { text } => {
+        Command::Note { text, by } => {
             let (dir, session) = (trops_dir()?, required_session()?);
-            let (id, masked) = session::note(&dir, session, Actor::Human, &text)?;
+            let actor = match (by, session::actor(&dir, &session)?) {
+                (Some(By::Human), _) => Actor::Human,
+                (Some(By::Ai), Actor::Human) => {
+                    return Err("this is the session of a person. An AI needs a session of its own: trops on --by ai --tool <name> --print-session".into());
+                }
+                (_, actor) => actor,
+            };
+            let (id, masked) = session::note(&dir, session, actor, &text)?;
             match masked {
                 0 => println!("Noted in record {id}."),
                 _ => println!("Noted in record {id}. A secret in it was masked."),
@@ -282,11 +319,12 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 ms,
             };
             let dir = trops_dir()?;
-            let id = session::record_command(&dir, session.clone(), Actor::Human, command)?;
+            let actor = session::actor(&dir, &session)?;
+            let id = session::record_command(&dir, session.clone(), actor.clone(), command)?;
             // One of them must not stop the other.
             let files = changes(&dir, &session);
-            let files = files.after(&line, Path::new(&cwd), exit, &Actor::Human, &id);
-            output::attach(&dir, &Actor::Human, &id, Duration::from_millis(ms))?;
+            let files = files.after(&line, Path::new(&cwd), exit, &actor, &id);
+            output::attach(&dir, &actor, &id, Duration::from_millis(ms))?;
             files?;
         }
         Command::BeforeShell { session, cwd } => {
@@ -301,6 +339,14 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::ShellInit { shell } => print!("{}", shell::init(shell, &env::current_exe()?)),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn tool_name(text: &str) -> Result<String, &'static str> {
+    if text.trim().is_empty() || text.contains(char::is_control) {
+        Err("give the tool a name of one line")
+    } else {
+        Ok(text.trim().to_owned())
+    }
 }
 
 fn read_line() -> std::io::Result<String> {
@@ -508,7 +554,7 @@ fn run_capture_last() -> Result<(), Box<dyn Error>> {
         println!("Not kept.");
         return Ok(());
     }
-    output::record(&dir, &Actor::Human, id, text)?;
+    output::record(&dir, &session::actor(&dir, &session)?, id, text)?;
     println!("Kept. To see it: trops show {id} --output");
     Ok(())
 }
@@ -533,13 +579,22 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     let session = current_session()?;
     let mut fields = Vec::new();
     let workspace = |name: Option<&str>| name.unwrap_or("none").to_owned();
-    if let (true, Some(session)) = (on, &session) {
+    // The work of an AI is recorded by hooks, so no shell has to be on.
+    let actor = session.as_ref().map(|id| session::actor(&dir, id));
+    let ai = match actor {
+        Some(Ok(Actor::Ai { tool })) => Some(tool),
+        _ => None,
+    };
+    if let (true, Some(session)) = (on || ai.is_some(), &session) {
         let contents = session_log::read(&dir.live_log(session))?;
         let first = contents.records.first().ok_or("the log is empty")?;
         let start = first.time.to_zoned_datetime(TimeZone::system());
         let start = start.strftime("%Y-%m-%d %H:%M");
         fields.push(("Recording", "on".to_owned()));
         fields.push(("Session", format!("{session}, since {start}")));
+        if let Some(tool) = ai {
+            fields.push(("By", format!("AI ({tool})")));
+        }
         fields.push(("Records", contents.records.len().to_string()));
         match tags::current(&dir, session)?.as_slice() {
             [] => fields.push(("Tags", "none".to_owned())),

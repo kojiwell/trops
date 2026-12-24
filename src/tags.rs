@@ -66,8 +66,12 @@ pub fn current(dir: &TropsDir, session: &SessionId) -> Result<Vec<String>, TagEr
 
 /// Replaces the tags for new records of this session.
 pub fn set(dir: &TropsDir, session: &SessionId, tags: Vec<TagName>) -> Result<(), TagError> {
+    write(dir, session, &names(tags))
+}
+
+pub fn write(dir: &TropsDir, session: &SessionId, tags: &[String]) -> Result<(), TagError> {
     let path = dir.tags(session);
-    let json = serde_json::to_vec(&names(tags)).expect("a list of texts is always valid JSON");
+    let json = serde_json::to_vec(tags).expect("a list of texts is always valid JSON");
     // A command that ends right now must not see half a file.
     let new = path.with_extension(format!("{}.new", std::process::id()));
     fs::create_dir_all(dir.tags_state())
@@ -99,12 +103,18 @@ pub fn add_to(
         return Err(TagError::NotFound(target));
     }
     // Without a session of its own, the new record goes to the tagged one.
-    let session = session.unwrap_or_else(|| owner.clone());
+    let (session, actor) = match session {
+        Some(session) => {
+            let actor = session::actor(dir, &session)?;
+            (session, actor)
+        }
+        None => (owner.clone(), Actor::Human),
+    };
     let details = Details::Tag(Tag {
         of: target,
         add: names(tags),
     });
-    Ok(session::append(dir, session, Actor::Human, details)?)
+    Ok(session::append(dir, session, actor, details)?)
 }
 
 /// Without repeated ones.

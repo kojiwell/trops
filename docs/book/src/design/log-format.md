@@ -78,6 +78,7 @@ $TROPS_DIR/
 ├── live/            # logs being written
 ├── repo/            # clone of the shared branch
 ├── state/read/      # how far each AI session has read
+├── state/tools/  # which session belongs to a session of an AI tool
 ├── state/tags/      # the tags that are set in each session
 ├── state/before/    # files as they were before the command that is running
 ├── state/output/ # captured output of the command that is running
