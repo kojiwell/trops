@@ -45,6 +45,8 @@ impl By {
 pub struct Row<'a> {
     pub record: &'a Record,
     pub session: &'a Session,
+    /// The work was done on another host.
+    pub is_from_elsewhere: bool,
     /// Including those that were added afterwards.
     pub tags: Vec<String>,
     pub files: Vec<(&'a Record, &'a FileChange)>,
@@ -123,6 +125,7 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
             view.rows.push(Row {
                 record,
                 session: &log.session,
+                is_from_elsewhere: log.is_from_elsewhere,
                 tags,
                 files,
                 outputs: outputs.remove(&record.id).unwrap_or_default(),
@@ -166,6 +169,7 @@ pub fn find<'a>(logs: &'a [Log], id: &RecordId) -> Option<Row<'a>> {
         outputs: outputs.collect(),
         record,
         session: &log.session,
+        is_from_elsewhere: log.is_from_elsewhere,
         tags: tags_of(record, &tags_added(logs)),
         files: files.collect(),
     })

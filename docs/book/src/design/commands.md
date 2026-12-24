@@ -190,7 +190,7 @@ TIME      ID  EXIT  COMMAND              FILES
 10:03:10  4   1     some-tool status
 ```
 
-- **Columns:** time, ID, exit code, command and changed files. The exit code is shown only when it is not 0. The host and the tags are shown only when they differ between the rows.
+- **Columns:** time, ID, exit code, command and changed files. The exit code is shown only when it is not 0. The tags are shown only when they differ between the rows. The host is shown when it differs, or when a row comes from another host.
 - **ID:** what `trops show` needs. In the session of this shell, it is only the number. When other sessions are shown, it is the whole ID.
 - **Small commands:** `ls`, `ll`, `la`, `cd`, `pwd`, `clear`, `history`, `which`, `man` and trops itself, except for `trops capture`. A line with several commands is small if all of them are. A small command that changed a file is shown.
 - **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`.
