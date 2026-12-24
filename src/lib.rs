@@ -17,6 +17,7 @@ pub mod output;
 pub mod record;
 pub mod removed;
 pub mod root;
+pub mod running;
 pub mod secret_files;
 pub mod session;
 pub mod session_log;

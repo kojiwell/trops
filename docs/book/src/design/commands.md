@@ -69,7 +69,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops setup` | Set up this host; `--workspace <name>` and `--remote <url>` are optional |
 | `trops shell-init zsh` | Print the shell setup, for zsh or bash |
 | `trops sync` | Exchange records with the other hosts |
-| `trops status` | Show the workspace, session, tags and sync state |
+| `trops status` | Show the workspace, session, tags and sync state, and the AI sessions of this host |
 | `trops record-file <file>` | Used by hooks and editors: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
@@ -180,7 +180,8 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 - `trops tag` alone shows the tags that are set.
 - The tags belong to the session, so other sessions keep their own.
 - A tag has no spaces and no commas.
-- With `--id`, a new `tag` record is written to the current session, or to the tagged one if trops is not on.
+- With `--id`, a new `tag` record is written to the current session, or to the tagged one if trops is not on. trops says what was tagged: `Tagged session p3w8d5nh (some-agent, 9 records) with app#12.`
+- A session of this host that is tagged with `--id` can still be in use. The tag is therefore also added to those that are set there, so that `trops status` and `trops log --unread` in that session know it. This is how a person gives a tag to a running AI.
 
 ## What `trops log` shows
 
@@ -277,6 +278,18 @@ Sync:      last 2026-12-24 10:00, 4 records to send
 
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
 - Without a shared repository, `Shared` says so, and `Sync` is left out.
+
+Below it are the AI sessions of this host that a person may want to tag:
+
+```text
+AI sessions on this host in the last 12 hours:
+  ID        TOOL        STARTED           LAST RECORD       TAGS  DIRECTORY
+  p3w8d5nh  some-agent  2026-12-24 10:06  2026-12-24 10:07  none  /home/user1/app
+To tag one: trops tag --id <ID> '<tag>'
+```
+
+- trops does not know when an AI has ended. It lists those with a record in the last 12 hours, at most 5, the newest work first.
+- The directory is the one of the last command. The session of the shell itself is not repeated here.
 
 If trops is not on in this shell, the first line says so. This is also the case in a shell that was started from one that records, because it does not record by itself.
 

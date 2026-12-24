@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use crate::config::TropsDir;
 use crate::history;
-use crate::record::{Actor, Details, RecordId, SessionId, Tag, Target};
+use crate::record::{Actor, Details, SessionId, Tag, Target};
 use crate::session::{self, SessionError};
 use crate::session_log::LogError;
 
@@ -85,14 +85,26 @@ pub fn write(dir: &TropsDir, session: &SessionId, tags: &[String]) -> Result<(),
         .map_err(|source| TagError::Io { path, source })
 }
 
+/// What was tagged by `add_to`.
+#[derive(Debug)]
+pub struct Tagged {
+    /// Who worked in the session that was tagged, or that the record is in.
+    pub actor: Actor,
+    /// How many records the session had.
+    pub records: usize,
+}
+
 /// Tags an earlier record or session. Nothing that was written is changed: a
 /// new record says what the tags belong to.
+///
+/// A session can still be in use. Then the tags are also added to those that
+/// are set there, so that whoever works in it sees them.
 pub fn add_to(
     dir: &TropsDir,
     session: Option<SessionId>,
     target: Target,
     tags: Vec<TagName>,
-) -> Result<RecordId, TagError> {
+) -> Result<Tagged, TagError> {
     let owner = match &target {
         Target::Session(id) => id,
         Target::Record(id) => &id.session,
@@ -118,11 +130,28 @@ pub fn add_to(
         None if log.is_from_elsewhere => return Err(TagError::Elsewhere(target)),
         None => (owner.clone(), Actor::Human),
     };
+    let tagged = Tagged {
+        actor: log.records[0].actor.clone(),
+        records: log.records.len(),
+    };
+    let running = match &target {
+        Target::Session(id) if !log.is_from_elsewhere => Some(id.clone()),
+        _ => None,
+    };
+    let add = names(tags);
     let details = Details::Tag(Tag {
         of: target,
-        add: names(tags),
+        add: add.clone(),
     });
-    Ok(session::append(dir, session, actor, details)?)
+    session::append(dir, session, actor, details)?;
+    if let Some(id) = running {
+        let mut tags = current(dir, &id)?;
+        let new = add.into_iter().filter(|tag| !tags.contains(tag));
+        let new: Vec<String> = new.collect();
+        tags.extend(new);
+        write(dir, &id, &tags)?;
+    }
+    Ok(tagged)
 }
 
 /// Without repeated ones.
