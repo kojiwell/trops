@@ -21,7 +21,7 @@ use trops::hook::{ClaudeCode, Work};
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::root::{Name, Root};
 use trops::shell::Shell;
-use trops::show::{self, ShowError};
+use trops::show::{self, ShowError, Versions};
 use trops::since::Since;
 use trops::table::{Style, table};
 use trops::tags::{self, TagName};
@@ -80,8 +80,19 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Compare a file as it is now with the last recorded copy
-    Diff { file: PathBuf },
+    /// Show what the last change did to a file, or compare its versions
+    ///
+    /// Compares the file as it is now with the version before the last recorded
+    /// change, or with the one that you choose.
+    Diff {
+        file: PathBuf,
+        /// A version, as shown by trops log <FILE>
+        #[arg(value_name = "VERSION")]
+        from: Option<String>,
+        /// Compare with this version, and not with the file as it is now
+        #[arg(value_name = "OTHER VERSION")]
+        to: Option<String>,
+    },
     /// Run a command as usual, and keep its output
     ///
     /// The output is masked and limited in size before it is stored. Use
@@ -371,17 +382,24 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         } => run_show(&record, output, json)?,
         Command::Capture { last: true, .. } => run_capture_last()?,
         Command::Capture { command, .. } => return run_capture(&command),
-        Command::Diff { file } => {
+        Command::Diff { file, from, to } => {
             let dir = trops_dir()?;
             let root = current_root(&dir)?;
+            let logs = history::logs(&dir)?;
+            let path = full_path(&file)?;
+            let history = History::new(&logs, &root, &path);
+            let versions = match (&from, &to) {
+                (None, _) => Versions::LastChange,
+                (Some(from), None) => Versions::Since(from),
+                (Some(from), Some(to)) => Versions::Between(from, to),
+            };
             let home = home();
-            print(&show::since_last(
-                &dir,
-                &root,
-                home.as_deref(),
-                &file,
-                &show_style(),
-            )?)?;
+            let style = show_style();
+            let result = show::compare(&dir, &history, home.as_deref(), &path, versions, &style)?;
+            print(&result.text)?;
+            for note in result.notes {
+                eprintln!("{note}");
+            }
         }
         Command::Status { on } => run_status(on)?,
         Command::Setup { workspace } => run_setup(workspace)?,

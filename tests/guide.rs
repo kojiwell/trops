@@ -27,7 +27,7 @@ fn a_first_session() {
             "echo 'color = red' > settings",
             "/trops-try/settings (created, ",
             "/trops-try/settings (modified, ",
-            "/trops-try/settings has not changed since ",
+            "/trops-try/settings (before the change on ",
             "@@ -1 +1 @@\n-color = red\n+color = blue\n",
             "trops is off. Session: ",
         ] {

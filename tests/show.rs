@@ -95,7 +95,7 @@ fn a_record_that_is_not_there() {
 }
 
 #[test]
-fn a_file_is_compared_with_its_last_copy() {
+fn what_the_last_change_did() {
     let host = Host::new();
     let file = host.home.path().join("f");
     fs::write(&file, "a\n").unwrap();
@@ -103,17 +103,103 @@ fn a_file_is_compared_with_its_last_copy() {
     assert_contains(&diff().1, "/f was not recorded yet. Use trops add");
 
     host.shell("zsh", "trops on\necho b >>f");
-    assert_contains(&diff().0, "/f has not changed since 20");
+    let (text, message) = diff();
+    assert_eq!(message, "");
+    assert!(text.starts_with("--- "), "{text}");
+    assert_contains(&text, "/f (before the change on 20");
+    assert_contains(&text, "/f (now)\n@@ -1 +1,2 @@\n a\n+b\n");
 
+    // Then without trops.
     fs::write(&file, "a\nb\nc\n").unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     let (text, message) = diff();
-    assert_eq!(message, "");
+    assert_contains(&message, "outside trops. That part is included");
     assert!(text.starts_with("Mode: 0644 -> 0600\n--- "), "{text}");
-    assert_contains(&text, "/f (now)\n@@ -1,2 +1,3 @@\n a\n b\n+c\n");
+    assert_contains(&text, "\n a\n+b\n+c\n");
+
+    fs::write(&file, "a\n").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let (text, message) = diff();
+    assert_contains(
+        &text,
+        "/f is the same in both versions: before the change on 20",
+    );
+    assert_contains(&message, "To see its history: trops log --diff ");
 
     fs::remove_file(&file).unwrap();
-    assert_contains(&diff().0, "/f was deleted since 20");
+    assert_contains(&diff().0, "/f (now, deleted)\n@@ -1 +0,0 @@\n-a\n");
+}
+
+#[test]
+fn new_added_and_deleted_files() {
+    let host = Host::new();
+    fs::write(host.home.path().join("old"), "a\n").unwrap();
+    host.shell(
+        "zsh",
+        "trops on\necho a >new\ntrops add old\necho x >gone; rm gone\ntouch t; echo y >t2; rm t2",
+    );
+    let (text, message) = trops(&host, &["diff", "new"]);
+    assert_eq!(message, "");
+    assert_contains(&text, "/new (no file before 20");
+    assert_contains(&text, "@@ -0,0 +1 @@\n+a\n");
+    let (text, message) = trops(&host, &["diff", "old"]);
+    assert_contains(&text, "/old is the same in both versions: added 20");
+    assert_contains(&message, "No earlier version is known");
+    // An empty file is not the same as no file.
+    assert_contains(&trops(&host, &["diff", "t"]).0, "/t (no file before 20");
+
+    host.shell("zsh", "trops on\nrm new");
+    let (text, message) = trops(&host, &["diff", "new"]);
+    assert_eq!(message, "");
+    assert_contains(&text, "/new (now, deleted)\n@@ -1 +0,0 @@\n-a\n");
+}
+
+#[test]
+fn chosen_versions_are_compared() {
+    let host = Host::new();
+    let file = host.home.path().join("f");
+    fs::write(&file, "a\n").unwrap();
+    host.shell("zsh", "trops on\necho b >>f\necho c >>f");
+    // The content IDs of "a\n", "a\nb\n" and "a\nb\nc\n".
+    let (a, ab, abc) = ("7898192", "422c2b7", "de98044");
+
+    let (text, message) = trops(&host, &["diff", "f", a]);
+    assert_eq!(message, "");
+    assert_contains(&text, &format!("/f ({a}, before 20"));
+    assert_contains(&text, "/f (now)\n@@ -1 +1,3 @@\n a\n+b\n+c\n");
+    let (text, _) = trops(&host, &["diff", "f", abc, ab]);
+    assert_contains(&text, &format!("/f ({ab}, recorded 20"));
+    assert_contains(&text, "\n b\n-c\n");
+    // As a comparison with the last recorded version.
+    assert_contains(&trops(&host, &["diff", "f", abc]).0, "is the same in both");
+    fs::remove_file(&file).unwrap();
+    assert_contains(&trops(&host, &["diff", "f", a, ab]).0, "\n a\n+b\n");
+
+    for version in ["1234567", "g", "", "0000"] {
+        let (text, message) = trops(&host, &["diff", "f", version]);
+        assert_eq!(text, "");
+        assert_contains(&message, &format!("there is no version {version} of "));
+        assert_contains(&message, "To see its versions: trops log ");
+    }
+}
+
+#[test]
+fn a_version_must_be_clear() {
+    let host = Host::new();
+    host.shell(
+        "zsh",
+        "trops on\nfor i in {1..17}; do echo $i >f; trops add f; done",
+    );
+    let (_, message) = (0..16)
+        .map(|digit| trops(&host, &["diff", "f", &format!("{digit:x}")]))
+        .find(|(_, message)| message.contains("several versions"))
+        .expect("17 versions have only 16 first characters");
+    let choices = message.split(": ").last().unwrap();
+    assert!(choices.split(", ").count() > 1, "{message}");
+    assert!(
+        choices.trim().split(", ").all(|id| id.len() == 7),
+        "{message}"
+    );
 }
 
 #[test]

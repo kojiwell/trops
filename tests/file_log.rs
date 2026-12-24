@@ -142,7 +142,4 @@ fn a_file_without_a_history() {
     assert_contains(&message, "/f was not recorded yet");
     let (_, message) = trops(&host, &["log", "--diff"]);
     assert_contains(&message, "<FILE>");
-    // After an edit there is nothing to compare, so the way here is shown.
-    host.shell("zsh", "trops on\necho a >f");
-    assert_contains(&trops(&host, &["diff", "f"]).0, "trops log --diff");
 }

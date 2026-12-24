@@ -40,6 +40,16 @@ pub enum Gap<'a> {
     },
 }
 
+/// One state of the file.
+#[derive(Debug, Clone, Copy)]
+pub struct Version<'a> {
+    pub state: &'a FileState,
+    /// Of the record that has it.
+    pub time: Timestamp,
+    /// Otherwise the file was already like this before that record.
+    pub is_recorded: bool,
+}
+
 /// The changes of one file, the oldest one first.
 #[derive(Debug, Default)]
 pub struct History<'a> {
@@ -97,17 +107,53 @@ impl<'a> History<'a> {
         Self { entries }
     }
 
-    /// All content IDs, the oldest one first. One can be there several times.
-    pub fn blobs(&self) -> impl Iterator<Item = &'a str> {
-        let states = self.entries.iter().flat_map(|entry| {
+    /// Every state of the file that was seen, the oldest one first.
+    pub fn versions(&self) -> impl Iterator<Item = Version<'a>> {
+        self.entries.iter().flat_map(|entry| {
+            let version = |state, is_recorded| Version {
+                state,
+                time: entry.record.time,
+                is_recorded,
+            };
             let gap = match entry.gap {
                 Some(Gap::First(state)) => Some(state),
                 Some(Gap::Outside { to, .. }) => to,
                 None => None,
             };
-            [gap, entry.file.after.as_ref()]
-        });
-        states.flatten().filter_map(|state| state.blob.as_deref())
+            let gap = gap.map(|state| version(state, false));
+            let after = entry.file.after.as_ref();
+            [gap, after.map(|state| version(state, true))]
+                .into_iter()
+                .flatten()
+        })
+    }
+
+    fn blobs(&self) -> impl Iterator<Item = &'a str> {
+        self.versions()
+            .filter_map(|version| version.state.blob.as_deref())
+    }
+
+    /// The newest version whose content ID starts with this text. Otherwise
+    /// what it could be, which is nothing if there is no such version.
+    pub fn find(&self, text: &str) -> Result<Version<'a>, Vec<&'a str>> {
+        let mut found: Vec<Version> = self
+            .versions()
+            .filter(|version| {
+                let blob = version.state.blob.as_deref();
+                !text.is_empty() && blob.is_some_and(|blob| blob.starts_with(text))
+            })
+            .collect();
+        let mut choices: Vec<&str> = found
+            .iter()
+            .filter_map(|version| version.state.blob.as_deref())
+            .map(|blob| self.short(blob))
+            .collect();
+        choices.sort_unstable();
+        choices.dedup();
+        match found.pop() {
+            Some(version) if choices.len() == 1 => Ok(version),
+            _ => Err(choices),
+        }
     }
 
     /// As short as possible, but different for each version of this file.

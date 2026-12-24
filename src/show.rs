@@ -9,13 +9,12 @@ use jiff::tz::TimeZone;
 use crate::changes::{ChangesError, secret_files_of};
 use crate::config::TropsDir;
 use crate::diff;
-use crate::files::{self, Found, FoundFile};
+use crate::files::{self, Found};
 use crate::git::{GitError, Repo};
-use crate::history::{self, Last};
-use crate::record::{Actor, Details, FileChange, FileState, Output, RecordId, Skipped};
-use crate::root::Root;
+use crate::record::{Actor, Change, Details, FileChange, FileState, Output, RecordId, Skipped};
 use crate::session_log::LogError;
 use crate::table::File;
+use crate::versions::History;
 use crate::view::Row;
 
 #[derive(Debug, thiserror::Error)]
@@ -24,8 +23,10 @@ pub enum ShowError {
     NotFound(RecordId),
     #[error("{} was not recorded yet. Use trops add to record it", .0.display())]
     NeverRecorded(PathBuf),
-    #[error("{} was deleted when it was last recorded, so there is no copy to compare with", .0.display())]
-    Deleted(PathBuf),
+    #[error("there is no version {version} of {path}. To see its versions: trops log {path}", path = path.display())]
+    NoVersion { path: PathBuf, version: String },
+    #[error("{version} is the start of several versions: {choices}")]
+    Ambiguous { version: String, choices: String },
     #[error("{} is not a regular file", .0.display())]
     NotAFile(PathBuf),
     #[error("{} was recorded without its content, because it {reason}", path.display())]
@@ -192,78 +193,176 @@ fn duration(ms: u64) -> String {
     }
 }
 
-/// What changed in a file since it was last recorded.
-pub fn since_last(
+/// Which versions of a file to compare.
+#[derive(Debug, Clone, Copy)]
+pub enum Versions<'a> {
+    /// The one before the last recorded change, and the file as it is now.
+    LastChange,
+    Since(&'a str),
+    Between(&'a str, &'a str),
+}
+
+/// The difference, and what the user should know about it.
+#[derive(Debug, Default)]
+pub struct Comparison {
+    pub text: String,
+    pub notes: Vec<String>,
+}
+
+/// One side of the comparison.
+struct Side {
+    label: String,
+    /// Nothing if there was no file.
+    state: Option<FileState>,
+    content: Vec<u8>,
+}
+
+pub fn compare(
     dir: &TropsDir,
-    root: &Root,
+    history: &History,
     home: Option<&Path>,
     path: &Path,
+    versions: Versions,
     style: &Style,
-) -> Result<String, ShowError> {
+) -> Result<Comparison, ShowError> {
+    let Some(last) = history.entries.last() else {
+        return Err(ShowError::NeverRecorded(path.to_owned()));
+    };
+    let repo = Repo::new(dir.repo());
+    let recorded = |state: Option<&FileState>, label: String| {
+        let content = match state {
+            None => Vec::new(),
+            Some(FileState { blob: None, .. }) => {
+                let reason = last.file.skipped.unwrap_or(Skipped::Unreadable);
+                let path = path.to_owned();
+                return Err(ShowError::NoCopy { path, reason });
+            }
+            Some(FileState { blob: Some(id), .. }) => repo.content(id)?,
+        };
+        Ok(Side {
+            label,
+            state: state.cloned(),
+            content,
+        })
+    };
+    let chosen = |text: &str| {
+        let version = history.find(text).map_err(|choices| {
+            let (path, version) = (path.to_owned(), text.to_owned());
+            if choices.is_empty() {
+                ShowError::NoVersion { path, version }
+            } else {
+                let choices = choices.join(", ");
+                ShowError::Ambiguous { version, choices }
+            }
+        })?;
+        let id = version.state.blob.as_deref().unwrap_or_default();
+        let time = style.time(version.time);
+        let when = if version.is_recorded {
+            "recorded"
+        } else {
+            "before"
+        };
+        let label = format!("{}, {when} {time}", history.short(id));
+        recorded(Some(version.state), label)
+    };
+
+    let mut notes = Vec::new();
+    let (from, to) = match versions {
+        Versions::Between(from, to) => (chosen(from)?, chosen(to)?),
+        Versions::Since(from) => (chosen(from)?, now(dir, home, path)?),
+        Versions::LastChange => {
+            let time = style.time(last.record.time);
+            let to = now(dir, home, path)?;
+            let is_same = |old: &FileState, new: &FileState| {
+                // Without a copy, only the rest can be compared.
+                let blob = old.blob.clone().or(new.blob.clone());
+                FileState {
+                    blob,
+                    ..old.clone()
+                } == *new
+            };
+            let is_recorded = match (&last.file.after, &to.state) {
+                (Some(old), Some(new)) => is_same(old, new),
+                (old, new) => old.is_none() && new.is_none(),
+            };
+            let from = if last.file.change == Change::Added {
+                notes.push(format!(
+                    "No earlier version is known, so this compares with the one that was added on {time}."
+                ));
+                recorded(last.file.after.as_ref(), format!("added {time}"))?
+            } else {
+                if !is_recorded {
+                    notes.push(format!(
+                        "The file was changed again after {time}, outside trops. That part is included, but it is not recorded."
+                    ));
+                }
+                let label = match last.file.change {
+                    Change::Created => format!("no file before {time}"),
+                    _ => format!("before the change on {time}"),
+                };
+                recorded(last.file.before.as_ref(), label)?
+            };
+            (from, to)
+        }
+    };
+
+    let name = style.text(&path.to_string_lossy());
+    let mut text = String::new();
+    if let (Some(from), Some(to)) = (&from.state, &to.state) {
+        for (what, old, new) in [
+            ("Owner", &from.owner, &to.owner),
+            ("Group", &from.group, &to.group),
+            ("Mode", &from.mode, &to.mode),
+        ] {
+            if old != new {
+                text += &format!("{what}: {old} -> {new}\n");
+            }
+        }
+    }
+    let diff = diff::unified(&from.content, &to.content);
+    let is_there = from.state.is_some() == to.state.is_some();
+    if !diff.is_empty() || !is_there {
+        let names = format!("--- {name} ({})\n+++ {name} ({})\n", from.label, to.label);
+        text += &style.diff(&(names + &diff));
+    }
+    if text.is_empty() {
+        text = format!(
+            "{name} is the same in both versions: {} and {}.\n",
+            from.label, to.label
+        );
+        notes.push(format!("To see its history: trops log --diff {name}"));
+    }
+    Ok(Comparison { text, notes })
+}
+
+/// The file as it is now.
+fn now(dir: &TropsDir, home: Option<&Path>, path: &Path) -> Result<Side, ShowError> {
     let io = |source| ShowError::Io {
         path: path.to_owned(),
         source,
     };
-    let path = &files::full_path(path).map_err(io)?;
-    let Some(Last { time, file }) = history::last(dir, root, path)? else {
-        return Err(ShowError::NeverRecorded(path.clone()));
-    };
-    let Some(before) = file.after else {
-        return Err(ShowError::Deleted(path.clone()));
-    };
     let no_content = |reason| ShowError::NoContent {
-        path: path.clone(),
+        path: path.to_owned(),
         reason,
     };
-    let name = style.text(&path.to_string_lossy());
-    let recorded = style.time(time);
-    let now = match files::look(path, &secret_files_of(dir, home)?).map_err(io)? {
+    let file = match files::look(path, &secret_files_of(dir, home)?).map_err(io)? {
         Found::File(file) => file,
-        Found::Missing => return Ok(format!("{name} was deleted since {recorded}.\n")),
-        Found::NotAFile => return Err(ShowError::NotAFile(path.clone())),
-        Found::Unknown => return Err(no_content(Skipped::Unreadable)),
-    };
-
-    let mut text = String::new();
-    for (what, old, new) in [
-        ("Owner", &before.owner, &now.state.owner),
-        ("Group", &before.group, &now.state.group),
-        ("Mode", &before.mode, &now.state.mode),
-    ] {
-        if old != new {
-            text += &format!("{what}: {old} -> {new}\n");
-        }
-    }
-    match (&before.blob, &now) {
-        (
-            _,
-            FoundFile {
-                skipped: Some(skipped),
-                ..
-            },
-        ) => {
-            return Err(no_content(*skipped));
-        }
-        (None, _) => {
-            let skipped = file.skipped.unwrap_or(Skipped::Unreadable);
-            return Err(ShowError::NoCopy {
-                path: path.clone(),
-                reason: skipped,
+        Found::Missing => {
+            return Ok(Side {
+                label: "now, deleted".to_owned(),
+                state: None,
+                content: Vec::new(),
             });
         }
-        (Some(blob), now) => {
-            let old = Repo::new(dir.repo()).content(blob)?;
-            let diff = diff::unified(&old, now.content.as_deref().unwrap_or_default());
-            if !diff.is_empty() {
-                let names = format!("--- {name} (recorded {recorded})\n+++ {name} (now)\n");
-                text += &style.diff(&(names + &diff));
-            }
-        }
+        Found::NotAFile => return Err(ShowError::NotAFile(path.to_owned())),
+        Found::Unknown => return Err(no_content(Skipped::Unreadable)),
+    };
+    if let Some(skipped) = file.skipped {
+        return Err(no_content(skipped));
     }
-    if text.is_empty() {
-        text = format!(
-            "{name} has not changed since {recorded}.\nTo see its earlier changes: trops log --diff {name}\n"
-        );
-    }
-    Ok(text)
+    Ok(Side {
+        label: "now".to_owned(),
+        state: Some(file.state_with_blob()),
+        content: file.content.unwrap_or_default(),
+    })
 }
