@@ -4,6 +4,7 @@
 
 # Using trops
 
+- [Recording an AI tool](ai-tools.md)
 - [Reading a log by hand](reading-a-log.md)
 
 # Design

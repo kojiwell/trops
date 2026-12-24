@@ -10,6 +10,7 @@ pub mod export;
 pub mod files;
 pub mod git;
 pub mod history;
+pub mod hook;
 pub mod mask;
 pub mod output;
 pub mod record;

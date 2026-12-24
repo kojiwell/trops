@@ -7,7 +7,7 @@ use std::path::Path;
 use jiff::Timestamp;
 
 use crate::config::TropsDir;
-use crate::record::{Details, FileChange, Record, Session, SessionId};
+use crate::record::{Actor, Details, FileChange, Record, Session, SessionId};
 use crate::root::Root;
 use crate::session_log::{self, LogError, UnreadableLine};
 
@@ -60,10 +60,11 @@ pub fn logs(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
     Ok(logs)
 }
 
-/// The session that started last.
+/// The session that started last. Those of people come first, because an AI tool
+/// starts a session of its own every time.
 pub fn newest(logs: &[Log]) -> Option<SessionId> {
     let started = logs.iter().map(|log| &log.records[0]);
-    let last = started.max_by_key(|record| record.time)?;
+    let last = started.max_by_key(|record| (record.actor == Actor::Human, record.time))?;
     Some(last.id.session.clone())
 }
 

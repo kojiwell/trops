@@ -1,0 +1,12 @@
+{
+  "name": "re-trops",
+  "owner": { "name": "kojiwell" },
+  "description": "Record the work of an AI with trops",
+  "plugins": [
+    {
+      "name": "trops",
+      "source": "./integrations/claude-code",
+      "description": "Records the commands and file edits of Claude Code with trops"
+    }
+  ]
+}
