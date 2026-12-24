@@ -243,3 +243,14 @@ fn sessions_can_store_files_at_the_same_time() {
     assert_eq!(setup.commits(), 1 + SESSIONS * FILES);
     assert_eq!(setup.git(&["status", "--porcelain"]), "");
 }
+
+/// Git answers while it is still reading, so both sides could wait for each
+/// other.
+#[test]
+fn many_questions_at_once() {
+    let setup = Setup::new();
+    let repo = Repo::new(setup.dir.repo());
+    let name = format!("{}/root.json", setup.root.folder());
+    let found = repo.find("HEAD", std::iter::repeat_n(name, 5_000)).unwrap();
+    assert_eq!(found.iter().flatten().count(), 5_000);
+}

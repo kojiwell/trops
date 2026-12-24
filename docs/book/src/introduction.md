@@ -4,6 +4,6 @@ trops records the commands you run and the files you change, without you having 
 
 This book describes re-trops, a from-scratch redesign of trops for macOS and Linux.
 
-> **Status:** recording and looking back works on one host. Working with AI works too. Sharing between hosts has started: records can be exchanged, but not looked up on another host yet.
+> **Status:** recording and looking back works on one host. Working with AI works too. Records can be shared between hosts through a Git repository; sharing through NFS does not work yet.
 
 To install trops and try it, follow the [README](https://github.com/kojiwell/re-trops#install). The commands are described in [Commands](design/commands.md).

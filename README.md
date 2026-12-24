@@ -4,7 +4,7 @@ trops records the commands you run and the files you change, without you having 
 
 This repository is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), written in Rust for macOS and Linux and built together with AI. The program is still called `trops`, and will replace the current one.
 
-> **Status:** early work. Recording and looking back works on one host. Working with AI works too. Sharing between hosts has started: [`trops sync`](docs/book/src/sharing-records.md) exchanges records, but they cannot be looked up on another host yet.
+> **Status:** early work. Recording and looking back works on one host. Working with AI works too. Records can be [shared between hosts](docs/book/src/sharing-records.md) through a Git repository; sharing through NFS does not work yet.
 
 ## What it does
 
@@ -95,7 +95,7 @@ trops show 5
 | `trops status` | Show whether trops is recording, and where to |
 | `trops tag 'app#12'` | Tag the work from now on |
 | `trops log` | Show this session as a table |
-| `trops log --tag 'app#12'` | Show the work with this tag from all sessions |
+| `trops log --tag 'app#12'` | Show the work with this tag from all sessions, and from all hosts that share their records |
 | `trops log --since 2h` | Show the work of the last two hours from all sessions |
 | `trops log --markdown` | Print the table for an issue or a document |
 | `trops show <record>` | Show one record, with the diffs of its files |

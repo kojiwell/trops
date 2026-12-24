@@ -759,3 +759,128 @@ fn records_that_setup_has_fetched_count_as_received() {
     let out = sync(&two);
     assert_contains(&out, &format!("Received: {count} records from host1\n"));
 }
+
+/// The main promise: one tag brings together work from different hosts.
+#[test]
+fn one_tag_finds_the_work_of_two_hosts() {
+    let shared = Shared::new();
+    // The same path on both, such as /etc/hosts.
+    let place = TempDir::new().unwrap();
+    let etc = place.path().canonicalize().unwrap();
+    let path = etc.join("hosts");
+    let path = path.to_str().unwrap();
+    let names = ["host1", "host2"];
+    let hosts = names.map(|name| Host::named(name, &shared.path()));
+    for (host, name) in hosts.iter().zip(names) {
+        // Each host has a file of its own there.
+        fs::write(path, format!("127.0.0.1 {name}\n")).unwrap();
+        host.shell(
+            "bash",
+            &format!("trops on\ntrops tag app#12\necho '10.0.0.1 {name}' >> {path}\ntrops tag other\necho x > f\ntrops tag app#12\ntrops capture -- echo out-{name}"),
+        );
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+    hosts.iter().chain(&hosts).for_each(|host| drop(sync(host)));
+
+    let id = |host: &Host, part: &str| {
+        let logs = host.logs();
+        let found = logs[0].iter().find(|record| {
+            matches!(&record.details, Details::Command(command) if command.command.contains(part))
+        });
+        found.unwrap().id.to_string()
+    };
+    for (here, there, name) in [(0, 1, "host2"), (1, 0, "host1")] {
+        let host = &hosts[here];
+        let run = |args: &[&str]| {
+            let output = trops(host, args);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            text(&output.stdout)
+        };
+        let table = run(&["log", "--tag", "app#12"]);
+        assert_contains(&table, "HOST");
+        let rows: Vec<&str> = table.lines().filter(|line| line.contains(path)).collect();
+        assert_eq!(rows.len(), 2, "{table}");
+        assert!(
+            rows[0].contains("host1") && rows[1].contains("host2"),
+            "{table}"
+        );
+        assert!(!table.contains("echo x"), "{table}");
+        let only = run(&["log", "--host", name]);
+        assert!(!only.contains(&id(host, path)), "{only}");
+        assert_contains(&only, "echo x");
+
+        // What the other host changed, and what its command printed.
+        let show = run(&["show", &id(&hosts[there], path)]);
+        assert_contains(&show, &format!(" 127.0.0.1 {name}\n+10.0.0.1 {name}\n"));
+        assert_contains(&show, name);
+        let show = run(&["show", &id(&hosts[there], "capture"), "--output"]);
+        assert_contains(&show, &format!("out-{name}"));
+
+        // The work of this host stays apart.
+        let own = run(&["log"]);
+        assert!(!own.contains("HOST") && !own.contains(name), "{own}");
+        let history = run(&["log", path]);
+        assert_eq!(history.matches("modified").count(), 1, "{history}");
+        let files = run(&["files"]);
+        assert_eq!(files.matches(path).count(), 1, "{files}");
+    }
+}
+
+#[test]
+fn a_record_of_another_host_can_be_tagged() {
+    let shared = Shared::new();
+    let [one, two] = ["host1", "host2"].map(|name| Host::named(name, &shared.path()));
+    one.shell("bash", "trops on\necho 1 > f");
+    sync(&one);
+    sync(&two);
+    let id = one.logs()[0][1].id.to_string();
+    let output = trops(&two, &["tag", "--id", &id, "app#12"]);
+    assert_contains(&text(&output.stderr), "is from another host");
+    let run = two.shell("bash", &format!("trops on\ntrops tag --id {id} app#12"));
+    assert!(!run.err.contains("trops:"), "{}", run.err);
+    sync(&two);
+    sync(&one);
+    // Also on the host where the work was done.
+    for host in [&one, &two] {
+        let table = text(&trops(host, &["log", "--tag", "app#12"]).stdout);
+        assert_contains(&table, "echo 1 > f");
+    }
+}
+
+/// An AI goes on with the work of another host.
+#[test]
+fn unread_work_of_another_host() {
+    let shared = Shared::new();
+    let [one, two] = ["host1", "host2"].map(|name| Host::named(name, &shared.path()));
+    let id = trops(
+        &two,
+        &[
+            "on",
+            "--by",
+            "ai",
+            "--tool",
+            "some-agent",
+            "--print-session",
+        ],
+    );
+    let id = text(&id.stdout);
+    let unread = || {
+        let mut command = two.command(TROPS);
+        command.env("TROPS_SESSION", id.trim());
+        let output = command
+            .args(["log", "--unread", "--tag", "app#12"])
+            .output();
+        text(&output.unwrap().stdout)
+    };
+    for number in ["1", "2"] {
+        one.shell(
+            "bash",
+            &format!("trops on\ntrops tag app#12\necho {number} > f"),
+        );
+        sync(&one);
+        assert_eq!(unread(), "");
+        sync(&two);
+        assert_contains(&unread(), &format!("echo {number} > f"));
+    }
+    assert_eq!(unread(), "");
+}

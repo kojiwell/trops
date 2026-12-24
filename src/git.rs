@@ -1,6 +1,6 @@
 //! Runs Git in the repository of trops.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -393,6 +393,53 @@ impl Repo {
         Ok(files.collect())
     }
 
+    /// The content of every log in the newest commit, except those of `known`
+    /// sessions.
+    pub fn logs(&self, known: &HashSet<String>) -> Result<Vec<(PathBuf, Vec<u8>)>, GitError> {
+        let places = self.folders("HEAD")?;
+        let places = places.iter().map(|folder| format!("{folder}/logs"));
+        let options = ["ls-tree", "-r", "-z", "HEAD", "--"];
+        let list = self.text(options.map(str::to_owned).into_iter().chain(places))?;
+        let mut paths = Vec::new();
+        let mut ids = String::new();
+        for line in list.split('\0') {
+            let Some((about, path)) = line.split_once('\t') else {
+                continue;
+            };
+            let path = PathBuf::from(path);
+            let is_known = path
+                .file_stem()
+                .is_none_or(|name| known.contains(&*name.to_string_lossy()));
+            if path.extension().is_some_and(|end| end == "jsonl") && !is_known {
+                ids.extend(about.split(' ').next_back());
+                ids.push('\n');
+                paths.push(path);
+            }
+        }
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let all = self.run_with_input(["cat-file", "--batch=%(objectsize)"], ids.as_bytes())?;
+        let mut rest = all.as_slice();
+        let mut logs = Vec::new();
+        for path in paths {
+            // The size, the content, and a line end.
+            let next = || {
+                let end = rest.iter().position(|byte| *byte == b'\n')?;
+                let size: usize = std::str::from_utf8(&rest[..end]).ok()?.parse().ok()?;
+                let content = rest.get(end + 1..end + 1 + size)?;
+                Some((content, rest.get(end + 2 + size..)?))
+            };
+            let (content, after) = next().ok_or_else(|| GitError::Failed {
+                command: "cat-file".to_owned(),
+                message: format!("cannot read {}", path.display()),
+            })?;
+            logs.push((path, content.to_owned()));
+            rest = after;
+        }
+        Ok(logs)
+    }
+
     /// How many lines were added below `part` of each folder at the top.
     pub fn new_lines(
         &self,
@@ -481,9 +528,15 @@ impl Repo {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(GitError::Start)?;
-        // If Git stops before it has read everything, its own message says why.
-        let _ = child.stdin.take().expect("it is a pipe").write_all(input);
-        let output = child.wait_with_output().map_err(GitError::Start)?;
+        let mut stdin = child.stdin.take().expect("it is a pipe");
+        let output = std::thread::scope(|scope| {
+            // At the same time as reading. Otherwise both sides would wait for
+            // each other if there is a lot in both directions. If Git stops
+            // before it has read everything, its own message says why.
+            scope.spawn(move || drop(stdin.write_all(input)));
+            child.wait_with_output()
+        });
+        let output = output.map_err(GitError::Start)?;
         if output.status.success() {
             return Ok(output.stdout);
         }

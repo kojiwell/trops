@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::config::TropsDir;
+use crate::history;
 use crate::record::{Actor, Details, RecordId, SessionId, Tag, Target};
 use crate::session::{self, SessionError};
-use crate::session_log;
+use crate::session_log::LogError;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("not a valid tag: {0:?}. A tag has no spaces and no commas")]
@@ -48,6 +49,10 @@ pub enum TagError {
     },
     #[error("there is no record or session {0}")]
     NotFound(Target),
+    #[error("{0} is from another host. To tag it from here, run trops on first")]
+    Elsewhere(Target),
+    #[error(transparent)]
+    Log(#[from] LogError),
     #[error(transparent)]
     Session(#[from] SessionError),
 }
@@ -92,22 +97,25 @@ pub fn add_to(
         Target::Session(id) => id,
         Target::Record(id) => &id.session,
     };
-    let exists = match session_log::read(&dir.live_log(owner)) {
-        Ok(contents) => match &target {
+    let logs = history::logs(dir)?;
+    let log = logs
+        .iter()
+        .find(|log| log.records[0].id.session == *owner)
+        .filter(|log| match &target {
             Target::Session(_) => true,
-            Target::Record(id) => contents.records.iter().any(|record| record.id == *id),
-        },
-        Err(_) => false,
-    };
-    if !exists {
+            Target::Record(id) => log.records.iter().any(|record| record.id == *id),
+        });
+    let Some(log) = log else {
         return Err(TagError::NotFound(target));
-    }
+    };
     // Without a session of its own, the new record goes to the tagged one.
     let (session, actor) = match session {
         Some(session) => {
             let actor = session::actor(dir, &session)?;
             (session, actor)
         }
+        // Only the other host writes to that log.
+        None if log.is_from_elsewhere => return Err(TagError::Elsewhere(target)),
         None => (owner.clone(), Actor::Human),
     };
     let details = Details::Tag(Tag {
