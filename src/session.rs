@@ -79,24 +79,15 @@ pub fn of_tool(
     tool_session: &str,
     parent: Option<&SessionId>,
 ) -> Result<SessionId, SessionError> {
-    let key = git::blob_id(format!("{tool}\0{tool_session}").as_bytes());
-    let path = dir.tool_session(&key);
+    let path = tool_path(dir, tool, tool_session);
     let io = |source| SessionError::Io {
         path: path.clone(),
         source,
     };
     // Two hooks can run at the same time, but there must be one session.
     let _lock = git::lock(dir).map_err(io)?;
-    match fs::read_to_string(&path) {
-        Ok(id) => {
-            if let Ok(id) = id.trim().parse()
-                && dir.live_log(&id).exists()
-            {
-                return Ok(id);
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(io(error)),
+    if let Some(id) = find_of_tool(dir, tool, tool_session)? {
+        return Ok(id);
     }
     let actor = Actor::Ai {
         tool: tool.to_owned(),
@@ -107,6 +98,27 @@ pub fn of_tool(
         .and_then(|()| fs::write(&path, id.to_string()))
         .map_err(io)?;
     Ok(id)
+}
+
+/// The same as `of_tool`, but starts nothing.
+pub fn find_of_tool(
+    dir: &TropsDir,
+    tool: &str,
+    tool_session: &str,
+) -> Result<Option<SessionId>, SessionError> {
+    let path = tool_path(dir, tool, tool_session);
+    match fs::read_to_string(&path) {
+        Ok(id) => {
+            let id = id.trim().parse().ok();
+            Ok(id.filter(|id| dir.live_log(id).exists()))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(SessionError::Io { path, source }),
+    }
+}
+
+fn tool_path(dir: &TropsDir, tool: &str, tool_session: &str) -> PathBuf {
+    dir.tool_session(&git::blob_id(format!("{tool}\0{tool_session}").as_bytes()))
 }
 
 /// Who works in this session.

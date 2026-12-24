@@ -1,5 +1,6 @@
 //! What the hooks of AI tools report: commands, and edits without a command.
 
+use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -136,6 +137,24 @@ struct Input {
 
 impl ClaudeCode {
     pub const TOOL: &str = "claude-code";
+
+    /// The trops session of the Claude Code that started this program, if its
+    /// hooks have started one.
+    ///
+    /// The hook at its start sets `TROPS_SESSION` for the commands of the AI.
+    /// But if the plugin is enabled later, that hook has not run.
+    pub fn around_us(dir: &TropsDir) -> Result<Option<SessionId>, SessionError> {
+        let id = |name| env::var(name).ok().filter(|id| !id.is_empty());
+        let Some(tool_session) = id("CLAUDE_CODE_SESSION_ID") else {
+            return Ok(None);
+        };
+        // A person works here, for example in tmux that the AI has started. It
+        // is set by `trops on` in a shell.
+        if id("TROPS_NOT_FROM") == Some(tool_session.clone()) {
+            return Ok(None);
+        }
+        session::find_of_tool(dir, Self::TOOL, &tool_session)
+    }
 
     pub fn read(json: &[u8]) -> Result<Self, HookError> {
         Ok(serde_json::from_slice(json)?)

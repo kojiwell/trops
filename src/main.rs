@@ -392,7 +392,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             tool_session,
             print_session: true,
         } => {
-            let (dir, parent) = (trops_dir()?, current_session()?);
+            let (dir, parent) = (trops_dir()?, shell_session()?);
             let id = match (by, tool, tool_session) {
                 (By::Ai, Some(tool), Some(id)) => {
                     session::of_tool(&dir, workspace, &tool, &id, parent.as_ref())?
@@ -437,7 +437,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let actor = match (by, session::actor(&dir, &session)?) {
                 (Some(By::Human), _) => Actor::Human,
                 (Some(By::Ai), Actor::Human) => {
-                    return Err("this is the session of a person. An AI needs a session of its own: trops on --by ai --tool <name> --print-session".into());
+                    return Err("this is the session of a person. An AI needs the one that its hooks use. In Claude Code, check that the plugin of trops is enabled. For another tool, set TROPS_SESSION to what this prints: trops on --by ai --tool <name> --tool-session <id> --print-session".into());
                 }
                 (_, actor) => actor,
             };
@@ -611,7 +611,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
 /// session.
 fn session_of(dir: &TropsDir, who: &Who) -> Result<SessionId, Box<dyn Error>> {
     let by = who.by;
-    let current = current_session()?;
+    let current = shell_session()?;
     let Some(tool) = who.tool.as_deref() else {
         let session = required_session()?;
         let is_human = session::actor(dir, &session)? == Actor::Human;
@@ -673,7 +673,7 @@ fn claude_code_hook() {
             return Ok(());
         }
         let result = || -> Result<(), Box<dyn Error>> {
-            let session = call.session(&dir, current_session()?.as_ref())?;
+            let session = call.session(&dir, shell_session()?.as_ref())?;
             if !call.is_start() {
                 return Ok(call.record(&work(&dir, &session))?);
             }
@@ -707,8 +707,22 @@ fn home() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from)
 }
 
-/// The session of the shell that started this program.
+/// The session that this program was called from.
 fn current_session() -> Result<Option<SessionId>, Box<dyn Error>> {
+    let shell = shell_session()?;
+    let dir = trops_dir()?;
+    if let Some(id) = &shell
+        && let Ok(Actor::Ai { .. }) = session::actor(&dir, id)
+    {
+        return Ok(shell);
+    }
+    // An AI may only know the session of the person who started it.
+    Ok(ClaudeCode::around_us(&dir)?.or(shell))
+}
+
+/// The session in the environment. For an AI that has none of its own yet, it is
+/// the one of the person who started it.
+fn shell_session() -> Result<Option<SessionId>, Box<dyn Error>> {
     match env::var("TROPS_SESSION") {
         Ok(id) if !id.is_empty() => Ok(Some(id.parse()?)),
         _ => Ok(None),

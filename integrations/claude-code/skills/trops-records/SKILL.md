@@ -17,6 +17,7 @@ trops log --unread --limit 20 --json
 It prints one record on each line, the oldest first: what others did for your tags and you have not read yet. A message on the error output says how many more there are. Run it again to get them.
 
 - **"this session has no tag":** ask the user for the tag of the task, unless they have told you. Then run `trops tag <tag>` once, and list again. Do not guess a tag.
+- **If `trops status` does not say `By: AI`,** your commands are not in a session of your own. Do not tag or write anything then, because it would go to the session of the user. Ask the user to check that the plugin of trops is enabled.
 - **To look at something again,** or to search: `trops log --tag <tag> --limit 20 --json`, with `--since 2h`, `--by human` or `--host <name>` if that helps. This shows the newest rows, and changes nothing about what is unread.
 - Small commands such as `ls` are left out. `--all` shows them.
 
