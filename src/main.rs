@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use trops::add::add;
 use trops::changes::{Changes, Key, answer_look};
@@ -22,6 +23,7 @@ use trops::mask::mask;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::removed::{self, Removed};
 use trops::root::{Name, Root};
+use trops::running;
 use trops::shell::Shell;
 use trops::show::{self, ShowError, Versions};
 use trops::since::Since;
@@ -418,8 +420,24 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             id: Some(target),
             ..
         } => {
-            let record = tags::add_to(&trops_dir()?, current_session()?, target, tags)?;
-            println!("Tagged in record {record}.");
+            let names: Vec<String> = tags.iter().cloned().map(String::from).collect();
+            let names = names.join(", ");
+            let of = target.clone();
+            let tagged = tags::add_to(&trops_dir()?, current_session()?, target, tags)?;
+            match of {
+                Target::Record(id) => println!("Tagged record {id} with {names}."),
+                Target::Session(id) => {
+                    let who = match tagged.actor {
+                        Actor::Human => "human".to_owned(),
+                        Actor::Ai { tool } => tool,
+                    };
+                    let records = match tagged.records {
+                        1 => "1 record".to_owned(),
+                        number => format!("{number} records"),
+                    };
+                    println!("Tagged session {id} ({who}, {records}) with {names}.");
+                }
+            }
         }
         Command::Tag { tags, clear, .. } => {
             let dir = trops_dir()?;
@@ -1132,6 +1150,7 @@ fn beginning_and_end(text: &str) -> String {
 fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
     let session = current_session()?;
+    let current = session.clone();
     let mut fields = Vec::new();
     let workspace = |name: Option<&str>| name.unwrap_or("none").to_owned();
     // The work of an AI is recorded by hooks, so no shell has to be on.
@@ -1179,6 +1198,56 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     for (name, value) in fields {
         println!("{:<11}{value}", format!("{name}:"));
     }
+    print_ai_sessions(&dir, current.as_ref())
+}
+
+/// So that a person can find the session of a running AI, and tag it.
+fn print_ai_sessions(dir: &TropsDir, current: Option<&SessionId>) -> Result<(), Box<dyn Error>> {
+    const LIMIT: usize = 5;
+    let mut sessions = running::ai_sessions(dir, session::now())?;
+    sessions.retain(|session| Some(&session.id) != current);
+    if sessions.is_empty() {
+        return Ok(());
+    }
+    let older = sessions.len().saturating_sub(LIMIT);
+    let time = |time: Timestamp| {
+        let time = time.to_zoned_datetime(TimeZone::system());
+        time.strftime("%Y-%m-%d %H:%M").to_string()
+    };
+    let header = ["ID", "TOOL", "STARTED", "LAST RECORD", "TAGS", "DIRECTORY"];
+    let mut rows = vec![header.map(str::to_owned)];
+    rows.extend(sessions.into_iter().take(LIMIT).map(|session| {
+        let tags = match session.tags.as_slice() {
+            [] => "none".to_owned(),
+            tags => tags.join(", "),
+        };
+        [
+            session.id.to_string(),
+            session.tool,
+            time(session.started),
+            time(session.last),
+            tags,
+            session.cwd.unwrap_or_default(),
+        ]
+    }));
+    let widths: [usize; 6] = std::array::from_fn(|column| {
+        let widths = rows.iter().map(|row| row[column].chars().count());
+        widths.max().unwrap_or(0)
+    });
+    println!("\nAI sessions on this host in the last 12 hours:");
+    for row in &rows {
+        let cells = row.iter().zip(widths);
+        let line: String = cells
+            .map(|(cell, width)| format!("{cell:<width$}  "))
+            .collect();
+        println!("  {}", line.trim_end());
+    }
+    match older {
+        0 => {}
+        1 => println!("  One older session is not shown."),
+        older => println!("  {older} older sessions are not shown."),
+    }
+    println!("To tag one: trops tag --id <ID> '<tag>'");
     Ok(())
 }
 

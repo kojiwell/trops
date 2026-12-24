@@ -2,7 +2,10 @@
 
 mod common;
 
+use std::fs;
+
 use common::{Host, SHELLS, TROPS, assert_contains};
+use jiff::{SignedDuration, Timestamp};
 use trops::record::{Actor, Details, Record, Session};
 
 struct Ran {
@@ -85,7 +88,8 @@ fn an_ai_gets_the_tags_of_its_parent_once() {
     assert_eq!(tags, [["app#12"], ["app#12"], ["app#14"], ["app#14"]]);
 
     let records = log(&host, &human);
-    assert_eq!(records[1].tags, ["app#13"]);
+    // The tag for the whole session was added to its own.
+    assert_eq!(records[1].tags, ["app#13", "x"]);
     assert!(records.iter().all(|record| record.actor == Actor::Human));
 
     let status = trops(&host, Some(&ai), &["status"]).out;
@@ -475,4 +479,111 @@ fn the_commands_in_the_skill_exist() {
         }
     }
     assert!(found > 8);
+}
+
+/// A person tags it from another terminal, without looking at the log.
+#[test]
+fn a_running_ai_is_found_and_tagged() {
+    let host = Host::new();
+    assert!(!trops(&host, None, &["status"]).out.contains("AI sessions"));
+    let human = trops(&host, None, &["on", "--print-session"]).out;
+    trops(&host, Some(&human), &["tag", "app#12"]);
+    trops(&host, Some(&human), &["note", "look here"]);
+    let ai = start(&host, None, "1");
+    let args = [
+        "record-command",
+        "--by",
+        "ai",
+        "--tool",
+        "some-agent",
+        "--tool-session",
+        "1",
+        "--exit",
+        "0",
+        "--cwd",
+        "/home/user1/app",
+        "--",
+        "make",
+    ];
+    trops(&host, None, &args);
+    trops(&host, Some(&ai), &["tag", "app#11"]);
+
+    let line = |status: &str| {
+        let line = status.lines().find(|line| line.contains(&ai));
+        let words = line.unwrap().split_whitespace().map(str::to_owned);
+        words.collect::<Vec<_>>()
+    };
+    let status = trops(&host, Some(&human), &["status"]).out;
+    let words = line(&status);
+    assert_eq!(words[..2], [&*ai, "some-agent"]);
+    assert_eq!(words[6..], ["app#11", "/home/user1/app"]);
+    assert_contains(&status, "To tag one: trops tag --id <ID>");
+    // Its own one is above the list already.
+    let own = trops(&host, Some(&ai), &["status"]).out;
+    assert!(!own.contains("AI sessions"), "{own}");
+
+    let ran = trops(
+        &host,
+        Some(&human),
+        &["tag", "--id", &ai, "app#12", "app#11"],
+    );
+    let expected = format!("Tagged session {ai} (some-agent, 2 records) with app#12, app#11.");
+    assert_eq!((&*ran.out, &*ran.err), (&*expected, ""));
+    // The AI has both tags now, also for what comes next.
+    assert_eq!(
+        trops(&host, Some(&ai), &["tag"]).out,
+        "Tags: app#11, app#12"
+    );
+    let unread = trops(&host, Some(&ai), &["log", "--unread"]).out;
+    assert_contains(&unread, "look here");
+    trops(&host, Some(&ai), &["note", "seen"]);
+    assert_eq!(log(&host, &ai).last().unwrap().tags, ["app#11", "app#12"]);
+    // The person keeps the own tag.
+    assert_eq!(trops(&host, Some(&human), &["tag"]).out, "Tags: app#12");
+
+    let record = format!("{ai}-2");
+    let ran = trops(&host, Some(&human), &["tag", "--id", &record, "x"]);
+    assert_eq!(ran.out, format!("Tagged record {record} with x."));
+    assert_eq!(
+        trops(&host, Some(&ai), &["tag"]).out,
+        "Tags: app#11, app#12"
+    );
+}
+
+#[test]
+fn only_recent_ai_sessions_are_listed() {
+    let host = Host::new();
+    let ids: Vec<String> = (0..7)
+        .map(|number| start(&host, None, &number.to_string()))
+        .collect();
+    let set_time = |id: &str, hours: i64| {
+        let path = host.dir().join(format!("live/{id}.jsonl"));
+        let old = log(&host, id)[0].time;
+        let new = Timestamp::now().round(jiff::Unit::Second).unwrap();
+        let new = new - SignedDuration::from_hours(hours);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace(&old.to_string(), &new.to_string())).unwrap();
+    };
+    for (hours, id) in (1..).zip(&ids) {
+        set_time(id, hours);
+    }
+
+    let status = trops(&host, None, &["status"]).out;
+    let listed: Vec<&str> = status
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|word| ids.iter().any(|id| id == word))
+        .collect();
+    assert_eq!(listed, ids[..5]);
+    assert_contains(&status, "2 older sessions are not shown.");
+
+    for id in &ids[1..] {
+        set_time(id, 13);
+    }
+    let status = trops(&host, None, &["status"]).out;
+    assert_contains(&status, &ids[0]);
+    assert!(
+        !status.contains(&ids[1]) && !status.contains("not shown"),
+        "{status}"
+    );
 }

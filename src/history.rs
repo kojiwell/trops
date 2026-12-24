@@ -65,7 +65,7 @@ pub fn logs(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
 }
 
 /// A file without a session record at its start is not a log.
-fn logs_of_this_host(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
+pub fn logs_of_this_host(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
     let live = dir.live();
     let io = |source| LogError::Io {
         path: live.clone(),
