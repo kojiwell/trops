@@ -2,16 +2,40 @@
 
 use std::collections::{HashMap, HashSet};
 
+use jiff::Timestamp;
+
 use crate::command_line::is_small;
 use crate::history::Log;
-use crate::record::{Details, FileChange, Record, RecordId, Session, SessionId, Target};
+use crate::record::{Actor, Details, FileChange, Record, RecordId, Session, SessionId, Target};
 
 /// What to show.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
     pub session: Option<SessionId>,
+    pub tag: Option<String>,
+    pub host: Option<String>,
+    pub by: Option<By>,
+    pub since: Option<Timestamp>,
+    /// Only the newest ones.
+    pub limit: Option<usize>,
     /// Also small commands.
     pub all: bool,
+}
+
+/// Who did the work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum By {
+    Human,
+    Ai,
+}
+
+impl By {
+    fn is(self, actor: &Actor) -> bool {
+        match actor {
+            Actor::Human => self == Self::Human,
+            Actor::Ai { .. } => self == Self::Ai,
+        }
+    }
 }
 
 /// A command with the files that it changed, or another record of its own.
@@ -21,7 +45,7 @@ pub struct Row<'a> {
     pub session: &'a Session,
     /// Including those that were added afterwards.
     pub tags: Vec<String>,
-    pub files: Vec<&'a FileChange>,
+    pub files: Vec<(&'a Record, &'a FileChange)>,
 }
 
 #[derive(Debug, Default)]
@@ -29,6 +53,8 @@ pub struct View<'a> {
     pub rows: Vec<Row<'a>>,
     /// How many small commands were left out.
     pub hidden: usize,
+    /// How many earlier rows were left out because of the limit.
+    pub earlier: usize,
 }
 
 /// The matching rows of all logs, the oldest one first.
@@ -37,16 +63,21 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
     let mut view = View::default();
     for log in logs {
         let id = &log.records[0].id.session;
-        if filter.session.as_ref().is_some_and(|wanted| wanted != id) {
+        let other_session = filter.session.as_ref().is_some_and(|wanted| wanted != id);
+        let other_host = filter
+            .host
+            .as_ref()
+            .is_some_and(|wanted| *wanted != log.session.host);
+        if other_session || other_host {
             continue;
         }
-        let mut files: HashMap<&RecordId, Vec<&FileChange>> = HashMap::new();
+        let mut files: HashMap<&RecordId, Vec<(&Record, &FileChange)>> = HashMap::new();
         let numbers: HashSet<&RecordId> = log.records.iter().map(|record| &record.id).collect();
         for record in &log.records {
             if let Details::File(file) = &record.details
                 && let Some(of) = &file.of
             {
-                files.entry(of).or_default().push(file);
+                files.entry(of).or_default().push((record, file));
             }
         }
         for record in &log.records {
@@ -55,11 +86,21 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
                 // Shown with its command, unless that line was lost.
                 Details::File(file) => match &file.of {
                     Some(of) if numbers.contains(of) => continue,
-                    _ => vec![file],
+                    _ => vec![(record, file)],
                 },
                 Details::Note(_) => Vec::new(),
                 Details::Session(_) | Details::Output(_) | Details::Tag(_) => continue,
             };
+            let tags = tags_of(record, &added);
+            if filter
+                .tag
+                .as_ref()
+                .is_some_and(|wanted| !tags.contains(wanted))
+                || filter.by.is_some_and(|wanted| !wanted.is(&record.actor))
+                || filter.since.is_some_and(|since| record.time < since)
+            {
+                continue;
+            }
             if let Details::Command(command) = &record.details
                 && !filter.all
                 && files.is_empty()
@@ -69,9 +110,9 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
                 continue;
             }
             view.rows.push(Row {
-                tags: tags_of(record, &added),
                 record,
                 session: &log.session,
+                tags,
                 files,
             });
         }
@@ -86,6 +127,10 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
             (a.time, a.id.session.to_string()).cmp(&(b.time, b.id.session.to_string()))
         }
     });
+    if let Some(limit) = filter.limit {
+        view.earlier = view.rows.len().saturating_sub(limit);
+        view.rows.drain(..view.earlier);
+    }
     view
 }
 

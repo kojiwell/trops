@@ -61,7 +61,7 @@ pub fn table(rows: &[Row], style: &Style) -> String {
     let commands: Vec<String> = rows.iter().map(|row| clean(&what(row))).collect();
     let files: Vec<Vec<File>> = rows
         .iter()
-        .map(|row| row.files.iter().map(|file| File::new(file)).collect())
+        .map(|row| row.files.iter().map(|(_, file)| File::new(file)).collect())
         .collect();
     let has_files = files.iter().any(|files| !files.is_empty());
     let space = style
@@ -120,7 +120,7 @@ pub fn table(rows: &[Row], style: &Style) -> String {
 }
 
 /// The command, or what the record is instead.
-fn what(row: &Row) -> String {
+pub(crate) fn what(row: &Row) -> String {
     match &row.record.details {
         Details::Command(command) => command.command.clone(),
         Details::Note(note) => format!("(note) {}", note.text),
@@ -161,14 +161,14 @@ impl Times {
     }
 }
 
-struct File {
-    path: String,
+pub(crate) struct File {
+    pub path: String,
     /// Such as `(modified, root:root 0644)`.
-    about: String,
+    pub about: String,
 }
 
 impl File {
-    fn new(file: &FileChange) -> Self {
+    pub fn new(file: &FileChange) -> Self {
         let change = match file.change {
             Change::Added => "added",
             Change::Created => "created",
@@ -218,7 +218,7 @@ impl File {
     }
 }
 
-fn differs<T: PartialEq>(rows: &[Row], value: impl Fn(&Row) -> T) -> bool {
+pub(crate) fn differs<T: PartialEq>(rows: &[Row], value: impl Fn(&Row) -> T) -> bool {
     let mut values = rows.iter().map(value);
     let first = values.next();
     values.any(|value| Some(value) != first)
@@ -230,7 +230,7 @@ fn widest(head: &str, cells: &[String]) -> usize {
 }
 
 /// One line without control characters. They could change the terminal.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     let text = lines.join(" ↵ ");
     let replace = |c: char| if c.is_control() { ' ' } else { c };
