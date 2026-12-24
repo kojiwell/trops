@@ -4,35 +4,128 @@ trops records the commands you run and the files you change, without you having 
 
 This repository is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), written in Rust for macOS and Linux and built together with AI. The program is still called `trops`, and will replace the current one.
 
-> **Status:** early work. The design is decided, but only part of it works. Between `trops on` and `trops off`, trops records the commands of a shell and the files they change. `trops log` shows them as a table.
+> **Status:** early work. Recording and looking back works on one host. Keeping the output of commands, working with AI, and sharing between hosts are designed, but do not work yet.
 
-## What it will do
+## What it does
 
 - **Keep parallel work apart.** Each terminal session has its own ID and its own log.
-- **Bring related work together.** Tag your work with an issue or task ID, then look it up across sessions and hosts.
+- **Bring related work together.** Tag your work with an issue or task ID, then look it up across sessions.
 - **Show what changed in a file.** Each change is recorded with a diff, the owner and the mode.
+- **Mask secrets before writing.** Passwords and tokens are masked, and files such as private keys are left out. This cannot catch everything.
+
+Planned:
+
 - **Put human and AI work in one log.** An AI can read what you did and continue from there, and you can see what the AI did.
 - **Keep output when you ask for it.** Command output is not recorded unless you want it.
-- **Mask secrets before writing.** Passwords and tokens are masked, and files such as private keys are left out. This cannot catch everything.
 - **Share between hosts.** Records are shared through NFS or a Git repository.
 
-## How it will look
+## Install
 
-All of this is designed, but `trops capture` does not work yet:
+You need macOS or Linux, with:
+
+- Git 2.28 or later
+- [Rust](https://www.rust-lang.org/tools/install) 1.95 or later, to build the program
+- zsh, or bash 4.4 or later. The bash that comes with macOS is older; `brew install bash` installs a newer one.
+
+If you use the older trops, first read [Moving from the older trops](#moving-from-the-older-trops).
+
+1. Get the source and build it. The program is installed as `~/.cargo/bin/trops`.
+
+   ```sh
+   git clone https://github.com/kojiwell/re-trops.git
+   cd re-trops
+   cargo install --path . --locked
+   ```
+
+2. Create the directory for the records. It is `~/.local/share/trops`, unless you set `TROPS_DIR`.
+
+   ```sh
+   trops setup
+   ```
+
+3. Add one line to the end of `~/.zshrc`, or of `~/.bashrc` for bash. Then open a new terminal.
+
+   ```sh
+   eval "$(trops shell-init zsh)"
+   ```
+
+   ```sh
+   eval "$(trops shell-init bash)"
+   ```
+
+If the shell cannot find `trops`, `~/.cargo/bin` is missing in your `PATH`.
+
+## A first session
+
+Type these lines one by one. They work in an empty directory of their own.
 
 ```sh
-trops on                          # start recording in this shell
-trops tag 'app#12'                # link the work to a task
-
-sudo vim /etc/hosts               # work as usual
-trops capture -- some-tool status # keep the output of this command
-
-trops log                         # this session, as a table
-trops log --tag 'app#12'          # everything with this tag, from all hosts
-trops off                         # stop recording
+mkdir trops-try && cd trops-try
+trops on
+trops tag 'app#12'
+echo 'color = red' > settings
+sed -i.bak s/red/blue/ settings
+trops log
+trops diff settings
+trops off
 ```
 
-The full list is in the [Commands](docs/book/src/design/commands.md) chapter.
+`trops log` shows a table of what you did, without small commands such as `ls`:
+
+```text
+TIME      TAGS    COMMAND                          FILES
+10:02:03  app#12  echo 'color = red' > settings    /home/user1/trops-try/settings (created, user1:user1 0644)
+10:02:10  app#12  sed -i.bak s/red/blue/ settings  /home/user1/trops-try/settings (modified, user1:user1 0644)
+```
+
+To see what a command changed, look up its ID with `trops log --all`, and then show it:
+
+```sh
+trops show 5
+```
+
+## Everyday use
+
+| Command | What it does |
+|---|---|
+| `trops on`, `trops off` | Start and stop recording in this shell. `ontrops` and `offtrops` do the same |
+| `trops status` | Show whether trops is recording, and where to |
+| `trops tag 'app#12'` | Tag the work from now on |
+| `trops log` | Show this session as a table |
+| `trops log --tag 'app#12'` | Show the work with this tag from all sessions |
+| `trops log --since 2h` | Show the work of the last two hours from all sessions |
+| `trops log --markdown` | Print the table for an issue or a document |
+| `trops show <record>` | Show one record, with the diffs of its files |
+| `trops diff <file>` | Compare a file as it is now with the last recorded copy |
+| `trops add <file>` | Record a file now, for example after a script changed it |
+
+`trops <command> --help` explains the options. Some things to know:
+
+- trops finds changes in the files that are **named on the command line**. For files that a script changes, use `trops add` before and after it.
+- A line that your shell keeps out of its history is not recorded. In many setups, this is a line that starts with a space.
+- Secrets are masked by their form. A password that is typed as a plain argument is not recognized.
+- Each shell records only after `trops on`. To record always, add `trops on` after the line in `~/.zshrc` or `~/.bashrc`.
+
+The [Commands](docs/book/src/design/commands.md) chapter has the details, and [Log format](docs/book/src/design/log-format.md) lists the files whose content is left out.
+
+## Moving from the older trops
+
+Both programs are called `trops`, so only one of them can be active in a shell. The new one never changes the records of the older one.
+
+1. Run `offtrops` in every shell where the older trops is on.
+2. In `~/.zshrc` or `~/.bashrc`, remove the lines of the older trops: `eval "$(trops init ...)"`, `ontrops <env>`, and those that set or create `TROPS_DIR`. The new trops needs a directory of its own, and refuses one that holds other files.
+3. Uninstall the older program, for example with `pipx uninstall trops`. This does not touch its records.
+4. Follow [Install](#install), and open a new terminal. `trops --version` must print 1.0 or later.
+
+The older records are not taken over. They stay where they are: the log is `log/trops.log` in the older directory, and the files are in the Git repositories below `repo/`.
+
+| Older trops | Now |
+|---|---|
+| `trops env create <name>` | `trops setup`, or `trops setup --workspace <name>` to keep some records apart |
+| `ontrops <name>` | `trops on`, or `trops on <name>` for a workspace |
+| `ttags <tag>` | `trops tag <tag>` |
+| `trops log \| trops tldr` | `trops log` |
+| `trops tldr --save` | `trops log --markdown > file.md` |
 
 ## Plan
 
@@ -45,8 +138,6 @@ The [Roadmap](https://github.com/kojiwell/re-trops/issues/1) lists each step in 
 
 ## Build and test
 
-You need [Rust](https://www.rust-lang.org/tools/install) 1.95 or later, and Git 2.28 or later.
-
 ```sh
 cargo build                                  # the program is target/debug/trops
 cargo test
@@ -54,16 +145,14 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-The tests also need `zsh`, and `bash` 4.4 or later.
+The tests need both `zsh` and `bash` 4.4 or later.
 
-To try trops without touching your own files, give it an empty directory:
+To try a build without touching your own records, give it a directory of its own:
 
 ```sh
 export TROPS_DIR=/tmp/trops-try
 target/debug/trops setup
-eval "$(target/debug/trops shell-init zsh)"   # or bash
-trops on
-trops off
+eval "$(target/debug/trops shell-init zsh)"
 ```
 
 ## Documentation

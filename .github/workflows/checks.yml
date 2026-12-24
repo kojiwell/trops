@@ -31,6 +31,15 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --locked
+      # As in the README, with the real home directory of this new machine.
+      - name: Install and first use
+        run: |
+          cargo install --path . --locked
+          trops setup
+          echo 'eval "$(trops shell-init zsh)"' >> ~/.zshrc
+          cd "$(mktemp -d)"
+          printf '%s\n' 'trops on' 'echo a > hello.txt' 'trops log' 'trops off' | zsh -i | tee out.txt
+          grep 'hello.txt (created' out.txt
 
   book:
     name: Book
