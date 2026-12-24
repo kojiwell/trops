@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use common::{Host, TROPS, assert_contains};
+use common::{Host, SHELLS, TROPS, assert_contains};
 use serde_json::{Value, json};
 use trops::record::{Actor, Details, Record};
 
@@ -60,6 +60,16 @@ impl Tool {
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success());
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// A command of the AI itself, with what Claude Code sets for it.
+    fn run(&self, session: &str, more: &[(&str, &str)], args: &[&str]) -> String {
+        let mut command = self.host.command(TROPS);
+        command.args(args).env("CLAUDE_CODE_SESSION_ID", "d0677bb8");
+        command.env("TROPS_SESSION", session);
+        let output = command.envs(more.iter().copied()).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        text(output.stdout) + &text(output.stderr)
     }
 
     fn records(&self) -> Vec<Record> {
@@ -200,6 +210,77 @@ fn the_ai_works_in_its_own_session() {
     // A person who is not in a session sees the own work first.
     let log = tool.host.command(TROPS).arg("log").output().unwrap();
     assert_contains(&String::from_utf8(log.stderr).unwrap(), "Nothing to show");
+}
+
+/// The plugin was enabled while Claude Code was already running.
+#[test]
+fn the_ai_finds_its_session_without_the_hook_at_the_start() {
+    let mut tool = Tool::new();
+    let human = tool
+        .run("", &[], &["on", "--print-session"])
+        .trim()
+        .to_owned();
+
+    // Nothing is started by a look, and the advice does not split the work.
+    assert_contains(&tool.run(&human, &[], &["status"]), "off in this shell");
+    let refused = tool.run(&human, &[], &["note", "a", "--by", "ai"]);
+    assert_contains(&refused, "the plugin of trops is enabled");
+    assert_contains(&refused, "--tool-session <id>");
+    assert_eq!(tool.host.logs().len(), 1);
+
+    tool.parent = Some(human.clone());
+    tool.call("PreToolUse", bash("1", "trops tag 'app#12'"));
+    let ai = tool.records()[0].id.session.to_string();
+    for (session, tag) in [(&*human, "app#12"), ("", "app#13")] {
+        tool.run(session, &[], &["tag", tag]);
+        tool.run(session, &[], &["note", "found it", "--by", "ai"]);
+        let status = tool.run(session, &[], &["status"]);
+        assert_contains(&status, &format!("Session:   {ai}"));
+        assert_contains(&status, "By:        AI (claude-code)");
+        let notes = tool.records();
+        let note = notes.last().unwrap();
+        assert!(matches!(note.details, Details::Note(_)));
+        assert_eq!(note.tags, [tag]);
+    }
+    assert_eq!(tool.host.logs().len(), 2);
+
+    // The same variable in the shell of a person, and in another tool.
+    let person = [("TROPS_NOT_FROM", "d0677bb8")];
+    assert_contains(&tool.run(&human, &person, &["note", "mine"]), &human);
+    assert_contains(&tool.run(&human, &person, &["tag"]), "No tags are set");
+    let other = [
+        "on",
+        "--by",
+        "ai",
+        "--tool",
+        "some-agent",
+        "--print-session",
+    ];
+    let other = tool.run(&human, &[], &other).trim().to_owned();
+    assert_contains(&tool.run(&other, &[], &["note", "other"]), &other);
+}
+
+/// For example in tmux that the AI has started.
+#[test]
+fn a_person_in_a_shell_that_comes_from_the_ai() {
+    for shell in SHELLS {
+        let tool = Tool::new();
+        tool.call("PreToolUse", bash("1", "tmux"));
+        let env = [("CLAUDE_CODE_SESSION_ID", "d0677bb8")];
+        let lines = "trops on\ntrops tag 'app#12'\ntrops note mine\ntrops off\ntrops status";
+        let run = tool.host.shell_with(shell, &env, lines);
+
+        assert_contains(&run.out, "Recording: off in this shell");
+        assert_eq!(tool.records().len(), 1, "{shell}");
+        let logs = tool.host.logs();
+        let person = logs.iter().find(|log| log[0].actor == Actor::Human);
+        let note = |record: &&Record| matches!(record.details, Details::Note(_));
+        let note = person.unwrap().iter().find(note).unwrap();
+        assert_eq!(
+            (&note.actor, &*note.tags),
+            (&Actor::Human, &["app#12".to_owned()][..])
+        );
+    }
 }
 
 #[test]

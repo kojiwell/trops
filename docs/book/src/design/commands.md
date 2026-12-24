@@ -108,6 +108,8 @@ trops on --by ai --tool some-agent --tool-session 1234 --print-session
 - If `TROPS_SESSION` was set before, that session becomes the parent. The AI gets the workspace of the parent, and the tags that are set there at that moment. From then on, `trops tag` in one of the two does not affect the other.
 - Without a parent, the session has no tags, and uses the records without a workspace unless one is given.
 - All commands that write a record use the actor of the session, so `trops note`, `trops add` and `trops tag --id` need no option for it. `--by ai` is refused in the session of a person.
+- **Claude Code** sets `TROPS_SESSION` with a hook when it starts. If the plugin was enabled later, this hook has not run. `trops` then finds the session through `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for its commands. This only happens if `TROPS_SESSION` is missing or belongs to a person, and only for a session that a hook has already started. Other tools have to set `TROPS_SESSION`.
+- **A person in a shell that comes from an AI,** for example in tmux that the AI has started, has the same variables. `trops on` therefore notes in `TROPS_NOT_FROM` that a person works there.
 - `trops status` in the shell of an AI says which tool it is.
 
 ## Recording the commands of an AI

@@ -11,7 +11,7 @@ claude plugin marketplace add kojiwell/trops
 claude plugin install trops@trops
 ```
 
-Start Claude Code again. To see what it did:
+Start Claude Code again, or type `/reload-plugins` in one that is running. To see what it did:
 
 ```sh
 trops log --by ai
@@ -20,6 +20,8 @@ trops log --by ai
 - **Commands** are recorded with their exit code, and with the files that they changed.
 - **Edits** that Claude makes without a command are recorded with their difference.
 - **Session:** each session of Claude Code gets a trops session. If you start it in a shell where trops is on, it gets the tags and the workspace of that shell. Otherwise it is recorded without tags.
+- **In a running Claude Code,** recording starts with the next command. That session gets the tags that are set at that moment in the shell that it was started from. To set another tag, tell Claude: "Run `trops tag app#12`". It then applies to the session of Claude, and not to your shell.
+- **For one project only:** if you install the plugin with `--scope local`, it only works when Claude Code is started in that directory.
 - **Problems:** trops never stops Claude Code. You see a message if something could not be recorded.
 
 To turn it off, and on again:

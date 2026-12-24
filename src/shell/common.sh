@@ -52,6 +52,12 @@ function __trops_on {
     # Not exported, because a shell started from here does not record by itself.
     __trops_session=$id
     export TROPS_SESSION=$id
+    # A person works here, even if this shell comes from an AI tool, for example
+    # through tmux. An AI that is started from here has another ID. It also stays
+    # after trops off, because the shell does not become that of the AI then.
+    if [ -n "${CLAUDE_CODE_SESSION_ID-}" ]; then
+        export TROPS_NOT_FROM=$CLAUDE_CODE_SESSION_ID
+    fi
     printf '%s\n' "trops is on. Session: $id"
 }
 
