@@ -82,6 +82,11 @@ impl TropsDir {
         self.0.join(format!("state/suspended/{session}.json"))
     }
 
+    /// Captured output of a command that has not been recorded yet.
+    pub fn waiting_output(&self, session: &SessionId) -> PathBuf {
+        self.0.join(format!("state/output/{session}"))
+    }
+
     /// How far each AI session has read.
     pub fn read_state(&self) -> PathBuf {
         self.0.join("state/read")
@@ -96,6 +101,23 @@ pub struct Config {
     pub host: Name,
     #[serde(default)]
     pub secret_files: secret_files::Settings,
+    #[serde(default)]
+    pub output: OutputSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutputSettings {
+    /// How much of one captured output is kept.
+    pub max_bytes: usize,
+}
+
+impl Default for OutputSettings {
+    fn default() -> Self {
+        Self {
+            max_bytes: 1_000_000,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -135,6 +157,10 @@ host = "{host}"
 add = []
 # Files to record although they are on the default list, such as "*.pem".
 allow = []
+
+[output]
+# How much of one captured output is kept. A longer one loses its middle.
+max_bytes = 1000000
 "#
         )
     }

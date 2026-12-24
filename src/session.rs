@@ -56,7 +56,7 @@ pub fn record_command(
 
 /// Where the files of this session are stored.
 pub fn root(dir: &TropsDir, id: &SessionId) -> Result<Root, SessionError> {
-    let session = session_log::session(&dir.live_log(id))?;
+    let (_, session) = session_log::session(&dir.live_log(id))?;
     let workspace = session.workspace.map(|name| name.parse()).transpose();
     Ok(existing_root(dir, workspace.map_err(SetupError::from)?)?)
 }

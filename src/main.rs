@@ -5,14 +5,15 @@ use std::io::{IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 use jiff::tz::TimeZone;
 use trops::add::add;
 use trops::changes::{Changes, answer_look};
-use trops::config::TropsDir;
+use trops::config::{Config, TropsDir};
 use trops::git::Repo;
-use trops::record::{self, Actor, Change, RecordId, SessionId, Target};
+use trops::record::{self, Actor, Change, Output, RecordId, SessionId, Target};
 use trops::root::Name;
 use trops::shell::Shell;
 use trops::show::{self, ShowError};
@@ -20,7 +21,7 @@ use trops::since::Since;
 use trops::table::{Style, table};
 use trops::tags::{self, TagName};
 use trops::view::{self, By, Filter};
-use trops::{export, history, session, session_log, setup, shell};
+use trops::{capture, export, history, output, session, session_log, setup, shell};
 
 /// Record the commands you run and the files you change.
 #[derive(Parser)]
@@ -53,12 +54,28 @@ enum Command {
         /// Its ID, or only its number if it is in the session of this shell
         #[arg(value_name = "RECORD")]
         record: String,
+        /// Also show the output that was kept with trops capture
+        #[arg(long)]
+        output: bool,
         /// Print one JSON object on each line
         #[arg(long)]
         json: bool,
     },
     /// Compare a file as it is now with the last recorded copy
     Diff { file: PathBuf },
+    /// Run a command as usual, and keep its output
+    ///
+    /// The output is masked and limited in size before it is stored. Use
+    /// trops show <record> --output to see it.
+    Capture {
+        #[arg(
+            value_name = "COMMAND",
+            required = true,
+            trailing_var_arg = true,
+            allow_hyphen_values = true
+        )]
+        command: Vec<OsString>,
+    },
     /// Show whether trops is recording, and where to
     Status {
         /// Used by the shell setup: this shell is recording
@@ -166,7 +183,7 @@ struct LogOptions {
 
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("trops: {error}");
             ExitCode::FAILURE
@@ -174,7 +191,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command) -> Result<(), Box<dyn Error>> {
+fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
     match command {
         Command::On {
             workspace,
@@ -209,7 +226,12 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         }
         Command::Add { files } => run_add(&files)?,
         Command::Log(options) => run_log(options)?,
-        Command::Show { record, json } => run_show(&record, json)?,
+        Command::Show {
+            record,
+            output,
+            json,
+        } => run_show(&record, output, json)?,
+        Command::Capture { command } => return run_capture(&command),
         Command::Diff { file } => {
             let dir = trops_dir()?;
             let root = match current_session()? {
@@ -242,10 +264,16 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             };
             let dir = trops_dir()?;
             let id = session::record_command(&dir, session.clone(), Actor::Human, command)?;
-            changes(&dir, &session).after(&line, Path::new(&cwd), exit, &Actor::Human, &id)?;
+            // One of them must not stop the other.
+            let files = changes(&dir, &session);
+            let files = files.after(&line, Path::new(&cwd), exit, &Actor::Human, &id);
+            output::attach(&dir, &Actor::Human, &id, Duration::from_millis(ms))?;
+            files?;
         }
         Command::BeforeShell { session, cwd } => {
-            changes(&trops_dir()?, &session).before(&read_line()?, &cwd)?;
+            let dir = trops_dir()?;
+            output::forget(&dir, &session)?;
+            changes(&dir, &session).before(&read_line()?, &cwd)?;
         }
         Command::Look { trops_dir, home } => {
             let dir = TropsDir::from_env(Some(trops_dir), None)?;
@@ -253,7 +281,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         }
         Command::ShellInit { shell } => print!("{}", shell::init(shell, &env::current_exe()?)),
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn read_line() -> std::io::Result<String> {
@@ -357,9 +385,8 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
     if view.rows.is_empty() {
         eprintln!("Nothing to show.");
     } else if options.json {
-        print(&export::json(&view.rows, |_| {
-            Ok::<_, serde_json::Error>(None)
-        })?)?;
+        let no_diff = |_: &_| Ok::<_, serde_json::Error>(None);
+        print(&export::json(&view.rows, no_diff, |_| Ok(None))?)?;
     } else if options.markdown {
         print(&export::markdown(&view.rows, &zone))?;
     } else {
@@ -388,7 +415,7 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn run_show(record: &str, json: bool) -> Result<(), Box<dyn Error>> {
+fn run_show(record: &str, output: bool, json: bool) -> Result<(), Box<dyn Error>> {
     let id: RecordId = match (record.parse(), current_session()?) {
         (Ok(number), Some(session)) => RecordId { session, number },
         (Ok(_), None) => {
@@ -401,9 +428,10 @@ fn run_show(record: &str, json: bool) -> Result<(), Box<dyn Error>> {
     let row = view::find(&logs, &id).ok_or(ShowError::NotFound(id))?;
     let repo = Repo::new(dir.repo());
     let text = if json {
-        export::json(&[row], |file| show::file_diff(file, &repo).map(Some))?
+        let text = |of: &Output| output.then(|| show::output_text(of, &repo)).transpose();
+        export::json(&[row], |file| show::file_diff(file, &repo).map(Some), text)?
     } else {
-        show::record(&row, &repo, &show_style())?
+        show::record(&row, &repo, &show_style(), output)?
     };
     print(&text)?;
     Ok(())
@@ -450,6 +478,30 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
         println!("{:<11}{value}", format!("{name}:"));
     }
     Ok(())
+}
+
+/// The exit code is that of the command, so trops can stand in front of any
+/// command.
+fn run_capture(command: &[OsString]) -> Result<ExitCode, Box<dyn Error>> {
+    let (dir, session) = (trops_dir()?, required_session()?);
+    let limit = Config::read(&dir.config())?.output.max_bytes;
+    let mut copy = output::copy(limit);
+    let code = match capture::run(command, &mut copy) {
+        Ok(code) => code,
+        Err(error) => {
+            let name = command[0].to_string_lossy();
+            eprintln!("trops: cannot run {name}: {error}");
+            // As in a shell.
+            return Ok(ExitCode::from(match error.kind() {
+                std::io::ErrorKind::NotFound => 127,
+                _ => 126,
+            }));
+        }
+    };
+    if let Err(error) = output::wait(&dir, &session, output::Text::new(copy, limit)) {
+        eprintln!("trops: the output was not kept: {error}");
+    }
+    Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
 }
 
 fn show_style() -> show::Style {

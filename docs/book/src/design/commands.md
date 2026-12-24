@@ -71,6 +71,18 @@ trops looks at the files that a command line names, before the command starts an
 
 Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
 
+## Keeping the output of a command
+
+`trops capture -- <command>` runs the command and keeps what it prints. The screen, the colours, the exit code and the keyboard work as without trops. `trops show <record> --output` shows the result.
+
+- **One record:** the shell records the line as always, and an `output` record refers to it. If a line has several captures, each of them has its own output. Changed files are found as well: `trops capture -- sudo vim /etc/hosts`.
+- **What is kept:** the text as it is read on the screen. Colours and other instructions for the terminal are removed, and only the last state of a progress bar stays. Then secrets are masked.
+- **Limit:** 1 MB. A longer output loses its middle, and a line in the text says how many bytes are missing. To change the limit, set `max_bytes` below `[output]` in `config.toml`.
+- **What can be run:** a program with its arguments. Aliases and shell functions do not work, because trops is not a shell. For several commands, use `trops capture -- sh -c '...'`.
+- **`sudo`** asks for its password again inside `trops capture`, because the command gets a terminal of its own. The password is not in the output, because it is not shown.
+- **Ctrl-Z** does not stop a command inside `trops capture`.
+- It needs a session. If trops is not on, it says so and does not run the command.
+
 ## Recording a file now
 
 `trops add` is for changes that trops cannot find by itself, for example those made by a script. Run it before and after the script to get a diff.
@@ -100,7 +112,7 @@ TIME      EXIT  COMMAND              FILES
 ```
 
 - **Columns:** time, exit code, command and changed files. The exit code is shown only when it is not 0. The host and the tags are shown only when they differ between the rows. `--all` adds the ID of each record.
-- **Small commands:** `ls`, `ll`, `la`, `cd`, `pwd`, `clear`, `history`, `which`, `man` and trops itself. A line with several commands is small if all of them are. A small command that changed a file is shown.
+- **Small commands:** `ls`, `ll`, `la`, `cd`, `pwd`, `clear`, `history`, `which`, `man` and trops itself, except for `trops capture`. A line with several commands is small if all of them are. A small command that changed a file is shown.
 - **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`.
 - **Time:** local time. The date is added if not everything is from today.
 - **Width:** the table fits the terminal. If there is no room for the files next to the commands, they are shown below them. Long commands lose their end, and long paths lose their start. Nothing is cut when the output goes to a file or another program.
@@ -122,7 +134,7 @@ TIME      EXIT  COMMAND              FILES
 ### Using the result elsewhere
 
 - `--markdown` prints a table for an issue or a document. Times have a date and the offset from UTC. Commands are shown as code, so they cannot change the page or mention a person.
-- `--json` prints one record on each line, in the format of [the log](log-format.md#one-log-line). A command is followed by the files that it changed. There are two differences: `tags` includes the tags that were added afterwards, and every record has the `host` and `workspace` of its session.
+- `--json` prints one record on each line, in the format of [the log](log-format.md#one-log-line). A command is followed by the files that it changed and the output that was kept. There are two differences: `tags` includes the tags that were added afterwards, and every record has the `host` and `workspace` of its session.
 - Both leave out small commands, unless `--all` is given. What was left out is said on the error output, so it does not get mixed up with the result.
 
 ## What `trops status` shows
@@ -144,7 +156,8 @@ If trops is not on in this shell, the first line says so. This is also the case 
 `trops show <record>` shows every field of a record. For a command, it also shows the diff of each file that the command changed.
 
 - In the session of the current shell, the number is enough: `trops show 12`. `trops log --all` shows the IDs.
-- With `--json`, the result is the same as from `trops log --json`, and each file record also has a `diff`.
+- `--output` adds the output that was kept with `trops capture`.
+- With `--json`, the result is the same as from `trops log --json`, and each file record also has a `diff`. With `--output`, each output record also has its `text`.
 
 `trops diff <file>` compares a file as it is now with the version that was last recorded in the same workspace. It shows changes to the owner, group and mode as well.
 

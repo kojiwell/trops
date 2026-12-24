@@ -6,7 +6,9 @@ use jiff::Timestamp;
 
 use crate::command_line::is_small;
 use crate::history::Log;
-use crate::record::{Actor, Details, FileChange, Record, RecordId, Session, SessionId, Target};
+use crate::record::{
+    Actor, Details, FileChange, Output, Record, RecordId, Session, SessionId, Target,
+};
 
 /// What to show.
 #[derive(Debug, Clone, Default)]
@@ -46,6 +48,8 @@ pub struct Row<'a> {
     /// Including those that were added afterwards.
     pub tags: Vec<String>,
     pub files: Vec<(&'a Record, &'a FileChange)>,
+    /// What was kept of its output.
+    pub outputs: Vec<(&'a Record, &'a Output)>,
 }
 
 #[derive(Debug, Default)]
@@ -73,7 +77,14 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
         }
         let mut files: HashMap<&RecordId, Vec<(&Record, &FileChange)>> = HashMap::new();
         let numbers: HashSet<&RecordId> = log.records.iter().map(|record| &record.id).collect();
+        let mut outputs: HashMap<&RecordId, Vec<(&Record, &Output)>> = HashMap::new();
         for record in &log.records {
+            if let Details::Output(output) = &record.details {
+                outputs
+                    .entry(&output.of)
+                    .or_default()
+                    .push((record, output));
+            }
             if let Details::File(file) = &record.details
                 && let Some(of) = &file.of
             {
@@ -114,6 +125,7 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
                 session: &log.session,
                 tags,
                 files,
+                outputs: outputs.remove(&record.id).unwrap_or_default(),
             });
         }
     }
@@ -146,7 +158,12 @@ pub fn find<'a>(logs: &'a [Log], id: &RecordId) -> Option<Row<'a>> {
         }
         _ => None,
     });
+    let outputs = log.records.iter().filter_map(|other| match &other.details {
+        Details::Output(output) if other.id == *id || output.of == *id => Some((other, output)),
+        _ => None,
+    });
     Some(Row {
+        outputs: outputs.collect(),
         record,
         session: &log.session,
         tags: tags_of(record, &tags_added(logs)),

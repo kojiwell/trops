@@ -91,7 +91,10 @@ pub fn is_small(line: &str) -> bool {
         && commands.iter().all(|words| {
             let mut words = words.iter().map(|word| text(&word.letters));
             let program = words.find(|word| !is_assignment(word));
-            program.is_some_and(|program| SMALL.contains(&program.as_str()))
+            let is_capture = words.next().is_some_and(|word| word == "capture");
+            program.is_some_and(|program| {
+                SMALL.contains(&program.as_str()) && !(program == "trops" && is_capture)
+            })
         })
 }
 
@@ -132,7 +135,8 @@ pub fn named_files(
             .map(|(_, word)| word.as_str())
             .skip_while(|word| is_assignment(word))
             .collect();
-        let sudo = runs_as_root(&arguments);
+        let arguments = without_capture(&arguments);
+        let sudo = runs_as_root(arguments);
 
         for (role, word) in &words {
             if *role == Role::Output {
@@ -204,6 +208,14 @@ fn runs_as_root(arguments: &[&str]) -> bool {
         .iter()
         .take_while(|word| word.starts_with('-'))
         .any(|word| word.starts_with("--user") || (!word.starts_with("--") && word.contains('u')))
+}
+
+/// `trops capture -- make` is about `make`.
+fn without_capture<'a>(arguments: &'a [&'a str]) -> &'a [&'a str] {
+    match arguments {
+        ["trops", "capture", "--", command @ ..] | ["trops", "capture", command @ ..] => command,
+        _ => arguments,
+    }
 }
 
 fn is_assignment(word: &str) -> bool {
@@ -568,6 +580,8 @@ mod tests {
             ("vim f # not g", &["f"]),
             ("vim \"open", &["open"]),
             ("trops add f", &[]),
+            ("trops capture -- sudo touch f", &["!f"]),
+            ("trops capture touch f >g", &["g", "f"]),
             ("vim 日本語", &["日本語"]),
         ];
         for (line, expected) in cases {
@@ -594,6 +608,7 @@ mod tests {
             "ls $(make)",
             "$EDITOR ls",
             "sudo ls",
+            "trops capture -- ls",
             "\"ls",
             "",
         ] {

@@ -80,6 +80,7 @@ $TROPS_DIR/
 ├── state/read/      # how far each AI session has read
 ├── state/tags/      # the tags that are set in each session
 ├── state/before/    # files as they were before the command that is running
+├── state/output/ # captured output of the command that is running
 ├── state/suspended/ # files of commands that were stopped with Ctrl-Z
 └── index.db         # search index; can be rebuilt at any time
 ```

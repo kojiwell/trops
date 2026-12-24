@@ -1,6 +1,7 @@
 //! The parts of trops that do not depend on the command line.
 
 pub mod add;
+pub mod capture;
 pub mod changes;
 pub mod command_line;
 pub mod config;
@@ -10,6 +11,7 @@ pub mod files;
 pub mod git;
 pub mod history;
 pub mod mask;
+pub mod output;
 pub mod record;
 pub mod root;
 pub mod secret_files;
