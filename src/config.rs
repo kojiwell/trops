@@ -83,6 +83,11 @@ impl TropsDir {
         self.0.join("state/send.lock")
     }
 
+    /// The files that are not recorded any more.
+    pub fn removed(&self) -> PathBuf {
+        self.0.join("state/removed.json")
+    }
+
     /// The tags that are set in each session.
     pub fn tags_state(&self) -> PathBuf {
         self.0.join("state/tags")

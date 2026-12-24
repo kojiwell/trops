@@ -15,6 +15,7 @@ pub mod hook;
 pub mod mask;
 pub mod output;
 pub mod record;
+pub mod removed;
 pub mod root;
 pub mod secret_files;
 pub mod session;

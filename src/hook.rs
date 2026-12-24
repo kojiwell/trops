@@ -12,6 +12,7 @@ use crate::config::TropsDir;
 use crate::files::full_path;
 use crate::output::{self, OutputError};
 use crate::record::{Command, SessionId};
+use crate::removed::Removed;
 use crate::session::{self, SessionError};
 
 #[derive(Debug, thiserror::Error)]
@@ -74,6 +75,10 @@ impl Work<'_> {
     pub fn after_edit(&self, file: &Path) -> Result<(), HookError> {
         let file = full(file);
         let actor = session::actor(self.dir, self.session)?;
+        let is_removed = Removed::load(self.dir).map_err(ChangesError::from)?;
+        if is_removed.contains(&file) {
+            return Ok(self.changes(Key::file(&file)).clean_up()?);
+        }
         match self.changes(Key::file(&file)).after_edit(&file, &actor) {
             // Then the last recorded version has to do.
             Err(ChangesError::NoBefore) => {

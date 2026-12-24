@@ -21,6 +21,7 @@ use crate::files::{self, FileError, Found, FoundFile, Stat, Store};
 use crate::git;
 use crate::mask::mask;
 use crate::record::{Actor, Change, Details, FileChange, RecordId, SessionId, Skipped};
+use crate::removed::{Removed, RemovedError};
 use crate::secret_files::{InvalidPattern, SecretFiles};
 use crate::session::{self, SessionError};
 
@@ -46,6 +47,8 @@ pub enum ChangesError {
     },
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Removed(#[from] RemovedError),
     #[error(transparent)]
     Pattern(#[from] InvalidPattern),
     #[error(transparent)]
@@ -245,6 +248,9 @@ impl Changes<'_> {
         if is_stopped {
             self.remember_for_later(&candidates)?;
         }
+        // Only now, because this command may be the one that removes a file.
+        let removed = Removed::load(self.dir)?;
+        candidates.retain(|file| !removed.contains(&file.path));
         candidates.retain(|file| match known.get(&file.path) {
             // Some files of the system always have the size 0.
             Some((_, Found::File(old))) => {

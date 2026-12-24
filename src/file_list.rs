@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::record::{Change, FileChange, Record, Skipped};
+use crate::removed::Removed;
 use crate::table::{self, Style, Times, clean, reason, widest};
 use crate::view::Row;
 
@@ -22,11 +23,14 @@ pub struct Entry<'a> {
     pub change: Change,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<Skipped>,
+    /// Its changes are not recorded any more.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 /// Each file once, the one that changed last at the end. `below` is a file or
 /// a directory.
-pub fn list<'a>(rows: &[Row<'a>], below: Option<&Path>) -> Vec<Entry<'a>> {
+pub fn list<'a>(rows: &[Row<'a>], below: Option<&Path>, removed: &Removed) -> Vec<Entry<'a>> {
     let mut changes: Vec<(&'a Record, &'a FileChange)> =
         rows.iter().flat_map(|row| row.files.clone()).collect();
     changes.sort_by_key(|(record, _)| {
@@ -45,6 +49,7 @@ pub fn list<'a>(rows: &[Row<'a>], below: Option<&Path>) -> Vec<Entry<'a>> {
             changes: earlier + 1,
             change: file.change,
             skipped: file.skipped,
+            removed: removed.contains(Path::new(&file.path)),
         };
         files.insert(&file.path, (place, entry));
     }
@@ -66,6 +71,9 @@ pub fn table(files: &[Entry], style: &Style) -> String {
             }
             if let Some(skipped) = file.skipped {
                 about += reason(skipped);
+            }
+            if file.removed {
+                about += ", not recorded any more";
             }
             let mut name = clean(file.path);
             if let Some(about) = about.strip_prefix(", ") {

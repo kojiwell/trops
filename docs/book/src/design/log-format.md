@@ -82,6 +82,7 @@ $TROPS_DIR/
 ├── state/tags/      # the tags that are set in each session
 ├── state/before/    # files as they were before the command that is running
 ├── state/output/ # captured output of the command that is running
+├── state/removed.json # files that are not recorded any more
 ├── state/sync.json  # how the last sync ended
 ├── state/suspended/ # files of commands that were stopped with Ctrl-Z
 └── index.db         # search index; can be rebuilt at any time

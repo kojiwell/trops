@@ -1,0 +1,151 @@
+//! `trops remove`: files that are not recorded any more.
+
+mod common;
+
+use std::fs;
+use std::process::Output;
+
+use common::{Host, SHELLS, TROPS, assert_contains, lines};
+use trops::record::{Change, Details, FileChange};
+
+fn files(host: &Host) -> Vec<FileChange> {
+    let mut records: Vec<_> = host.logs().into_iter().flatten().collect();
+    records.sort_by_key(|record| (record.time, record.id.number));
+    let details = records.into_iter().map(|record| record.details);
+    details
+        .filter_map(|details| match details {
+            Details::File(file) => Some(file),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The end of each path, and the change.
+fn changes(host: &Host) -> Vec<(String, Change)> {
+    let name = |file: &FileChange| file.path.rsplit('/').next().unwrap().to_owned();
+    files(host)
+        .iter()
+        .map(|file| (name(file), file.change))
+        .collect()
+}
+
+fn trops(host: &Host, args: &[&str]) -> Output {
+    host.command(TROPS).args(args).output().unwrap()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn a_removed_file_is_left_alone_until_it_is_added_again() {
+    use Change::{Created, Modified};
+    for shell in SHELLS {
+        let host = Host::new();
+        let run = host.shell(
+            shell,
+            "trops on\necho 1 >f\necho 1 >g\ntrops remove f\necho 2 >f\necho 2 >g\nrm f\necho 3 >f",
+        );
+        assert!(!run.err.contains("trops:"), "{}", run.err);
+        assert_contains(&run.out, "/f is not recorded from now on.");
+        let (f, g) = ("f".to_owned(), "g".to_owned());
+        let first = [(f.clone(), Created), (g.clone(), Created), (g, Modified)];
+        assert_eq!(changes(&host), first, "{shell}");
+        // The commands are still there.
+        assert_contains(&lines(&host).join("\n"), "rm f\necho 3 >f");
+
+        // The history stays, and the list says what is going on.
+        let home = host.home.path().canonicalize().unwrap();
+        let path = home.join("f");
+        let path = path.to_str().unwrap();
+        let log = trops(&host, &["log", path]);
+        assert_contains(&text(&log.stdout), "created");
+        assert_contains(&text(&log.stderr), "This file is not recorded any more.");
+        let list = text(&trops(&host, &["files"]).stdout);
+        assert_contains(&list, "/f (not recorded any more)\n");
+        assert_contains(&list, "/g\n");
+        let json = text(&trops(&host, &["files", "--json", path]).stdout);
+        assert_contains(&json, "\"removed\":true");
+
+        // The version of now is recorded, and then every change.
+        let run = host.shell(shell, "trops on\ntrops add f\necho 4 >f");
+        assert_contains(&run.out, "/f was recorded.\n");
+        assert_contains(&run.out, "its changes are recorded again");
+        let all = files(&host);
+        let of_f: Vec<_> = all.iter().filter(|file| file.path == path).collect();
+        assert_eq!(of_f.len(), 3);
+        assert_eq!(of_f[1].before, of_f[0].after);
+        assert_eq!(of_f[2].before, of_f[1].after);
+        assert!(!text(&trops(&host, &["files"]).stdout).contains("any more"));
+    }
+}
+
+/// In the same line, and with a change before it.
+#[test]
+fn lines_that_do_both() {
+    let host = Host::new();
+    host.shell("bash", "trops on\necho 1 >f\necho 2 >f; trops remove f");
+    assert_eq!(changes(&host).len(), 1);
+    host.shell("bash", "trops on\necho 3 >f; trops add f");
+    let last = files(&host).pop().unwrap();
+    let blob = last.after.unwrap().blob.unwrap();
+    assert_eq!(blob, trops::git::blob_id(b"3\n"));
+}
+
+/// Edits of an AI tool and of an editor come in this way.
+#[test]
+fn edits_without_a_command() {
+    let host = Host::new();
+    let path = host.home.path().join("f");
+    fs::write(&path, "1").unwrap();
+    let id = trops(
+        &host,
+        &[
+            "on",
+            "--by",
+            "ai",
+            "--tool",
+            "some-agent",
+            "--print-session",
+        ],
+    );
+    let id = text(&id.stdout);
+    let edit = |content: &str, with_before: bool| {
+        let record = |args: &[&str]| {
+            let mut command = host.command(TROPS);
+            command.env("TROPS_SESSION", id.trim()).args(args).arg("f");
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{}", text(&output.stderr));
+        };
+        if with_before {
+            record(&["record-file", "--before"]);
+        }
+        fs::write(&path, content).unwrap();
+        record(&["record-file"]);
+    };
+    edit("2", true);
+    assert_eq!(changes(&host).len(), 1);
+    assert!(trops(&host, &["remove", "f"]).status.success());
+    edit("three", true);
+    edit("four", false);
+    assert_eq!(changes(&host).len(), 1);
+}
+
+#[test]
+fn what_can_be_removed() {
+    let host = Host::new();
+    fs::create_dir(host.home.path().join("dir")).unwrap();
+    host.shell("bash", "trops on\necho 1 >gone\nrm gone");
+
+    let output = trops(&host, &["remove", "dir", "nothing", "gone"]);
+    assert!(!output.status.success());
+    let message = text(&output.stderr);
+    assert_contains(&message, "/dir is a directory.");
+    assert_contains(&message, "/nothing does not exist, and was never recorded");
+    // One of them does not stop the others.
+    assert_contains(&text(&output.stdout), "/gone is not recorded from now on.");
+    let output = trops(&host, &["remove", "gone"]);
+    assert_contains(&text(&output.stdout), "/gone was already removed.");
+    host.shell("bash", "trops on\necho 2 >gone");
+    assert_eq!(changes(&host).len(), 2);
+}
