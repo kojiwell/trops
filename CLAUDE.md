@@ -29,7 +29,7 @@ This repository is public. Do not include the names of products, customers, orga
 3. Create a branch from the latest `main`.
 4. Make the change, with tests, and run the checks listed in `README.md`.
 5. Commit, push, and open a pull request that says `Closes #N`.
-6. Wait for the automated checks on macOS and Linux, and report the result.
+6. Wait for the automated checks, and report the result. They run on Linux only for now (#96), so also run the checks of step 4 on a Mac before opening the pull request.
 7. Stop there. **A person decides when to merge.**
 
 ## One host first
