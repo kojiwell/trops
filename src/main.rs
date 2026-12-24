@@ -143,6 +143,35 @@ enum Command {
     /// For zsh, add this line to ~/.zshrc: eval "$(trops shell-init zsh)".
     /// For bash, add this line to ~/.bashrc: eval "$(trops shell-init bash)".
     ShellInit { shell: Shell },
+    /// Record a command that has already run, for hooks of AI tools
+    ///
+    /// Records in the session of $TROPS_SESSION. If that is the session of a
+    /// person, or if --tool-session is given, the AI gets a session of its own.
+    #[command(name = "record-command")]
+    Record {
+        /// Who ran it. By default, the one who works in the session
+        #[arg(long)]
+        by: Option<By>,
+        /// The name of the AI tool
+        #[arg(long, value_name = "NAME", required_if_eq("by", "ai"), value_parser = tool_name)]
+        tool: Option<String>,
+        /// The ID that the AI tool itself uses for its session
+        #[arg(long, value_name = "ID", requires = "tool")]
+        tool_session: Option<String>,
+        /// The exit code of the command
+        #[arg(long, value_name = "CODE", allow_negative_numbers = true)]
+        exit: i32,
+        /// How long it ran, in milliseconds
+        #[arg(long)]
+        ms: Option<u64>,
+        /// Where it ran, if not in the current directory
+        #[arg(long, value_name = "DIRECTORY")]
+        cwd: Option<PathBuf>,
+        /// The command line, in quotes. Without it, it is read from the input,
+        /// where other users of this host cannot see it
+        #[arg(value_name = "COMMAND", allow_hyphen_values = true)]
+        command: Option<String>,
+    },
     /// Used by the shell setup: record the command line from the input
     #[command(hide = true)]
     RecordShell {
@@ -316,7 +345,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 cwd: cwd.clone(),
                 command: line.clone(),
                 exit,
-                ms,
+                ms: Some(ms),
             };
             let dir = trops_dir()?;
             let actor = session::actor(&dir, &session)?;
@@ -324,8 +353,40 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             // One of them must not stop the other.
             let files = changes(&dir, &session);
             let files = files.after(&line, Path::new(&cwd), exit, &actor, &id);
-            output::attach(&dir, &actor, &id, Duration::from_millis(ms))?;
+            output::attach(&dir, &actor, &id, &line, Some(Duration::from_millis(ms)))?;
             files?;
+        }
+        Command::Record {
+            by,
+            tool,
+            tool_session,
+            exit,
+            ms,
+            cwd,
+            command,
+        } => {
+            let dir = trops_dir()?;
+            let session = session_of(&dir, by, tool.as_deref(), tool_session.as_deref())?;
+            let actor = session::actor(&dir, &session)?;
+            let line = match command {
+                Some(command) => command,
+                None => read_line()?,
+            };
+            if line.trim().is_empty() {
+                return Err("the command is empty".into());
+            }
+            let cwd = match cwd {
+                Some(cwd) => std::path::absolute(cwd)?,
+                None => env::current_dir()?,
+            };
+            let command = record::Command {
+                cwd: cwd.to_string_lossy().into_owned(),
+                command: line.clone(),
+                exit,
+                ms,
+            };
+            let id = session::record_command(&dir, session, actor.clone(), command)?;
+            output::attach(&dir, &actor, &id, &line, ms.map(Duration::from_millis))?;
         }
         Command::BeforeShell { session, cwd } => {
             let dir = trops_dir()?;
@@ -339,6 +400,41 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::ShellInit { shell } => print!("{}", shell::init(shell, &env::current_exe()?)),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The session for the work of an AI tool, or of whoever works in the current
+/// session.
+fn session_of(
+    dir: &TropsDir,
+    by: Option<By>,
+    tool: Option<&str>,
+    tool_session: Option<&str>,
+) -> Result<SessionId, Box<dyn Error>> {
+    let current = current_session()?;
+    let Some(tool) = tool else {
+        let session = required_session()?;
+        let is_human = session::actor(dir, &session)? == Actor::Human;
+        if by == Some(By::Human) && !is_human {
+            return Err("this is the session of an AI, and not of a person".into());
+        }
+        return Ok(session);
+    };
+    if by == Some(By::Human) {
+        return Err("--tool is only for --by ai".into());
+    }
+    if let Some(id) = tool_session {
+        return Ok(session::of_tool(dir, None, tool, id, current.as_ref())?);
+    }
+    let current =
+        current.ok_or("the session is not known. Give --tool-session, or set TROPS_SESSION")?;
+    match session::actor(dir, &current)? {
+        Actor::Ai { tool: name } if name == tool => Ok(current),
+        // Then there is one session for each tool below this one.
+        _ => {
+            let id = format!("below {current}");
+            Ok(session::of_tool(dir, None, tool, &id, Some(&current))?)
+        }
+    }
 }
 
 fn tool_name(text: &str) -> Result<String, &'static str> {

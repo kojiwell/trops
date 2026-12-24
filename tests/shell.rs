@@ -169,11 +169,11 @@ fn directory_exit_code_and_duration() {
         let codes: Vec<i32> = commands.iter().map(|command| command.exit).collect();
         assert_eq!(codes, [0, 0, 3, 0, 1], "{shell}");
         assert!(
-            (300..5000).contains(&commands[3].ms),
+            (300..5000).contains(&commands[3].ms.unwrap()),
             "{shell}: {}",
-            commands[3].ms
+            commands[3].ms.unwrap()
         );
-        assert!(commands[2].ms < 300, "{shell}: {}", commands[2].ms);
+        assert!(commands[2].ms.unwrap() < 300, "{shell}: {commands:?}");
     }
 }
 

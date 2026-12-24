@@ -22,7 +22,7 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 | Kind | Adds |
 |---|---|
 | `session` | host, workspace, user, and the parent session if there is one; always the first line |
-| `command` | directory, command line, exit code, duration |
+| `command` | directory, command line, exit code, and the duration if it is known |
 | `file` | path, change, and the content ID, owner, group and mode before and after |
 | `output` | content ID, size, bytes left out, number of masked values |
 | `note` | text |

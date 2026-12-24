@@ -153,3 +153,153 @@ fn wrong_use_is_refused() {
     }
     assert_eq!(host.logs().len(), 1);
 }
+
+fn commands(host: &Host, session: &str) -> Vec<(String, i32, Option<u64>)> {
+    log(host, session)
+        .iter()
+        .filter_map(|record| match &record.details {
+            Details::Command(command) => Some((command.command.clone(), command.exit, command.ms)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A hook as described in the book.
+const HOOK: &[&str] = &["record-command", "--by", "ai", "--tool", "some-agent"];
+
+#[test]
+fn a_hook_records_commands() {
+    let host = Host::new();
+    let human = trops(&host, None, &["on", "--print-session"]).out;
+    trops(&host, Some(&human), &["tag", "app#12"]);
+    let hook = |args: &[&str]| {
+        let ran = trops(&host, Some(&human), &[HOOK, args].concat());
+        assert_eq!((&*ran.out, &*ran.err), ("", ""));
+    };
+
+    hook(&["--exit", "0", "--", "make test"]);
+    hook(&[
+        "--exit",
+        "2",
+        "--ms",
+        "1500",
+        "--",
+        "login --password hunter2",
+    ]);
+    hook(&[
+        "--exit",
+        "-1",
+        "--cwd",
+        "/tmp",
+        "--tool-session",
+        "1234",
+        "--",
+        "-x",
+    ]);
+
+    assert_eq!(log(&host, &human).len(), 1);
+    let ai = trops(&host, None, &["log", "--by", "ai", "--json"]).out;
+    let ai: Vec<serde_json::Value> = ai
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(ai.len(), 3);
+    assert!(ai.iter().all(|record| record["tags"][0] == "app#12"));
+    // Records of the same second have no fixed order between sessions.
+    let find = |line: &str| ai.iter().find(|record| record["command"] == line).unwrap();
+    let make = find("make test");
+    assert_eq!(make["actor"]["tool"], "some-agent");
+    let home = host.home.path().canonicalize().unwrap();
+    assert_eq!(make["cwd"], home.to_str().unwrap());
+    assert_eq!(find("-x")["cwd"], "/tmp");
+    let session = make["id"].as_str().unwrap().split_once('-').unwrap().0;
+    assert_eq!(
+        commands(&host, session),
+        [
+            ("make test".to_owned(), 0, None),
+            ("login --password [masked]".to_owned(), 2, Some(1500)),
+        ]
+    );
+    let other = start(&host, None, "1234");
+    assert_eq!(commands(&host, &other), [("-x".to_owned(), -1, None)]);
+    let first = &log(&host, &other)[0];
+    assert_eq!(session_parent(first), human);
+}
+
+fn session_parent(record: &Record) -> String {
+    session(record).parent.as_ref().unwrap().to_string()
+}
+
+#[test]
+fn a_captured_command_is_recorded_once() {
+    for time in [&[] as &[&str], &["--ms", "2000"]] {
+        let host = Host::new();
+        let ai = start(&host, None, "1234");
+        let hook = |line: &str| {
+            let args = [HOOK, time, &["--exit", "0", "--", line]].concat();
+            assert_eq!(trops(&host, Some(&ai), &args).err, "");
+        };
+        trops(&host, Some(&ai), &["capture", "--", "echo", "kept"]);
+        hook("trops capture -- echo kept");
+        hook("make");
+
+        let records = log(&host, &ai);
+        assert_eq!(records.len(), 4, "{records:?}");
+        let Details::Output(output) = &records[2].details else {
+            panic!("not an output: {records:?}");
+        };
+        assert_eq!(output.of, records[1].id);
+        let shown = trops(&host, None, &["show", "--output", &format!("{ai}-2")]).out;
+        assert_contains(&shown, "\nkept");
+    }
+}
+
+#[test]
+fn a_command_from_the_input() {
+    let host = Host::new();
+    let ai = start(&host, None, "1234");
+    let mut child = host
+        .command(TROPS)
+        .args(["record-command", "--exit", "0"])
+        .env("TROPS_SESSION", &ai)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let line = b"echo a\necho b";
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), line).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(commands(&host, &ai)[0].0, "echo a\necho b");
+}
+
+#[test]
+fn a_hook_with_missing_information() {
+    let host = Host::new();
+    for (args, message) in [
+        (&["--exit", "0", "--", "a"] as &[&str], "--tool"),
+        (&["--tool", "x", "--", "a"], "--exit"),
+        (
+            &["--tool", "x", "--exit", "0", "--", "a"],
+            "the session is not known",
+        ),
+        (
+            &[
+                "--tool",
+                "x",
+                "--tool-session",
+                "1",
+                "--exit",
+                "0",
+                "--",
+                " ",
+            ],
+            "the command is empty",
+        ),
+    ] {
+        let ran = trops(
+            &host,
+            None,
+            &[&["record-command", "--by", "ai"], args].concat(),
+        );
+        assert_contains(&ran.err, message);
+    }
+}

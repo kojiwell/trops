@@ -181,14 +181,17 @@ pub fn forget(dir: &TropsDir, session: &SessionId) -> Result<(), OutputError> {
 }
 
 /// Records the output that was kept while this command ran.
+///
+/// Some AI tools do not say how long that was. Then the newest outputs are
+/// taken, one for each `trops capture` in the line.
 pub fn attach(
     dir: &TropsDir,
     actor: &Actor,
     command: &RecordId,
-    ran_for: Duration,
+    line: &str,
+    ran_for: Option<Duration>,
 ) -> Result<(), OutputError> {
-    let session = &command.session;
-    let place = dir.waiting_output(session);
+    let place = dir.waiting_output(&command.session);
     let entries = match fs::read_dir(&place) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         entries => entries.map_err(io_error(&place))?,
@@ -198,18 +201,34 @@ pub fn attach(
         paths.push(entry.map_err(io_error(&place))?.path());
     }
     paths.sort();
-    let started = now().saturating_sub(ran_for + DELAY);
+    let mut waiting = Vec::new();
     for path in paths {
         let json = fs::read(&path).map_err(io_error(&path))?;
-        let waiting: Waiting =
+        let output: Waiting =
             serde_json::from_slice(&json).map_err(|source| OutputError::Broken {
                 path: path.clone(),
                 source,
             })?;
+        waiting.push((path, output));
+    }
+
+    let first = match ran_for {
+        Some(ran_for) => {
+            let started = now().saturating_sub(ran_for + DELAY);
+            waiting.partition_point(|(_, output)| output.time < started)
+        }
+        None => {
+            let captures = line.matches("trops capture").count();
+            waiting.len().saturating_sub(captures)
+        }
+    };
+    for (index, (path, output)) in waiting.into_iter().enumerate() {
         // An older one belongs to a line that was not recorded, for example
         // because the shell keeps it out of its history.
-        if waiting.time >= started {
-            record(dir, actor, command, waiting.output)?;
+        if index >= first {
+            record(dir, actor, command, output.output)?;
+        } else if ran_for.is_none() {
+            continue;
         }
         fs::remove_file(&path).map_err(io_error(&path))?;
     }
