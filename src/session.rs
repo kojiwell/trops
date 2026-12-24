@@ -4,7 +4,7 @@ use jiff::{Timestamp, Unit};
 
 use crate::config::TropsDir;
 use crate::mask::mask;
-use crate::record::{Actor, Command, Details, RecordId, Session, SessionId};
+use crate::record::{Actor, Command, Details, Note, RecordId, Session, SessionId};
 use crate::root::{Name, Root};
 use crate::session_log::{self, Entry, LogError, SessionLog};
 use crate::setup::{SetupError, existing_root};
@@ -18,6 +18,8 @@ pub enum SessionError {
     Random(#[from] getrandom::Error),
     #[error(transparent)]
     Log(#[from] LogError),
+    #[error("the note is empty")]
+    EmptyNote,
     #[error("cannot read the tags: {0}")]
     Tags(String),
 }
@@ -52,6 +54,21 @@ pub fn record_command(
 ) -> Result<RecordId, SessionError> {
     command.command = mask(&command.command).text;
     append(dir, id, actor, Details::Command(command))
+}
+
+/// Adds a remark. Also returns how many secrets were masked in it.
+pub fn note(
+    dir: &TropsDir,
+    id: SessionId,
+    actor: Actor,
+    text: &str,
+) -> Result<(RecordId, u64), SessionError> {
+    let masked = mask(text.trim());
+    if masked.text.is_empty() {
+        return Err(SessionError::EmptyNote);
+    }
+    let details = Details::Note(Note { text: masked.text });
+    Ok((append(dir, id, actor, details)?, masked.count))
 }
 
 /// Where the files of this session are stored.

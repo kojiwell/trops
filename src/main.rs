@@ -102,6 +102,11 @@ enum Command {
         #[arg(long, requires = "tags")]
         id: Option<Target>,
     },
+    /// Add a note to this session
+    Note {
+        /// In quotes, if it has spaces
+        text: String,
+    },
     /// Record files now
     ///
     /// Use this for files that changed without being named on a command line,
@@ -227,6 +232,14 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             match tags::current(&dir, &session)?.as_slice() {
                 [] => println!("No tags are set."),
                 tags => println!("Tags: {}", tags.join(", ")),
+            }
+        }
+        Command::Note { text } => {
+            let (dir, session) = (trops_dir()?, required_session()?);
+            let (id, masked) = session::note(&dir, session, Actor::Human, &text)?;
+            match masked {
+                0 => println!("Noted in record {id}."),
+                _ => println!("Noted in record {id}. A secret in it was masked."),
             }
         }
         Command::Add { files } => run_add(&files)?,
