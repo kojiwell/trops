@@ -124,7 +124,8 @@ fn the_last_output_is_kept_after_a_question() {
         tmux.wait_for("Not kept.");
         assert_eq!(outputs(&host), []);
 
-        tmux.type_line("clear; echo cleared; echo end3");
+        tmux.type_line("clear");
+        tmux.type_line("echo cleared; echo end3");
         tmux.wait_for("\nend3\n");
         tmux.type_line("trops capture --last");
         tmux.wait_for("Keep this output? [y/N]");
