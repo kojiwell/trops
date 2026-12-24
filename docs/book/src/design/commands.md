@@ -1,6 +1,6 @@
 # Commands (Decided)
 
-The program is called `trops` and replaces the current trops. The two cannot both be active in one shell.
+The program is called `trops` and replaces trops-legacy. The two cannot both be active in one shell.
 
 ## Names
 
@@ -304,4 +304,4 @@ Both show the diff in the form of `diff -u`. In a terminal, it has colours unles
 
 ## Not in the first version
 
-The web view (`trops view --web` in the current trops) comes later.
+The web view (`trops view --web` in trops-legacy) comes later.

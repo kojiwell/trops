@@ -1,5 +1,5 @@
 {
-  "name": "re-trops",
+  "name": "trops",
   "owner": { "name": "kojiwell" },
   "description": "Record the work of an AI with trops",
   "plugins": [

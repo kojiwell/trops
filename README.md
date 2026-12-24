@@ -1,8 +1,8 @@
-# re-trops
+# trops
 
 trops records the commands you run and the files you change, without you having to think about it. Later, you can look back at what was done, when, on which host, and for which task.
 
-This repository is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), written in Rust for macOS and Linux and built together with AI. The program is still called `trops`, and will replace the current one.
+The original idea comes from [trops-legacy](https://github.com/kojiwell/trops-legacy), the first trops, written in Python. The project has moved from there to this repository: a from-scratch redesign in Rust for macOS and Linux, built together with AI.
 
 > **Status:** early work. Recording and looking back works on one host. Working with AI works too. Records can be [shared between hosts](docs/book/src/sharing-records.md) through a Git repository; sharing through NFS does not work yet.
 
@@ -33,8 +33,8 @@ If you use the older trops, first read [Moving from the older trops](#moving-fro
 1. Get the source and build it. The program is installed as `~/.cargo/bin/trops`.
 
    ```sh
-   git clone https://github.com/kojiwell/re-trops.git
-   cd re-trops
+   git clone https://github.com/kojiwell/trops.git
+   cd trops
    cargo install --path . --locked
    ```
 
@@ -148,7 +148,7 @@ The older records are not taken over. They stay where they are: the log is `log/
 3. Working with AI
 4. Sharing between hosts
 
-The [Roadmap](https://github.com/kojiwell/re-trops/issues/1) lists each step in order.
+The [Roadmap](https://github.com/kojiwell/trops/issues/1) lists each step in order.
 
 ## Build and test
 

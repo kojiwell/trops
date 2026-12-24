@@ -1,10 +1,10 @@
-# Working rules for re-trops
+# Working rules for trops
 
-re-trops is a from-scratch redesign of trops in Rust. These rules are for any AI or person who works in this repository.
+trops is a from-scratch redesign of [trops-legacy](https://github.com/kojiwell/trops-legacy) in Rust. These rules are for any AI or person who works in this repository.
 
 ## Where to start
 
-- **What to do next:** the [Roadmap, issue #1](https://github.com/kojiwell/re-trops/issues/1). It holds the order of the work, the current status, and the questions that are still open.
+- **What to do next:** the [Roadmap, issue #1](https://github.com/kojiwell/trops/issues/1). It holds the order of the work, the current status, and the questions that are still open.
 - **The design:** `docs/book/src/design/`. Read the pages that an issue points to before starting on it.
 - **Slides:** `docs/deck/index.html` shows the same decisions in short form.
 - **Sample log:** `docs/examples/`. The book and a test both use it.
@@ -16,7 +16,7 @@ Write everything in English: documentation, code comments, examples, issues, pul
 
 ## Names
 
-This repository will become public. Do not include the names of products, customers, organizations or systems that someone uses at work. This covers everything listed under "Language", and also test data.
+This repository is public. Do not include the names of products, customers, organizations or systems that someone uses at work. This covers everything listed under "Language", and also test data.
 
 - Use neutral names in examples, such as `host1`, `user1` and `some-tool`.
 - Check the changes, the commit message and the pull request text for such names before committing or publishing them.
