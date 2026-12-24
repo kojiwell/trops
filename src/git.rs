@@ -154,6 +154,13 @@ impl Repo {
         Ok(url.map(|(_, url)| url.to_owned()))
     }
 
+    /// Like `remote`, but without starting Git, because this is asked after
+    /// every command.
+    pub fn is_shared(&self) -> bool {
+        let config = fs::read_to_string(self.path.join(".git/config"));
+        config.is_ok_and(|text| text.contains("[remote \"origin\"]"))
+    }
+
     pub fn set_remote(&self, url: &str) -> Result<(), GitError> {
         if self.remote()?.is_some_and(|before| before != url) {
             // What the other repository had says nothing about this one.

@@ -9,7 +9,7 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -107,21 +107,19 @@ pub fn sync(dir: &TropsDir, background: bool) -> Result<Exchanged, SyncError> {
     }
     // One at a time on this host. Commands are still recorded meanwhile.
     let path = dir.sync_lock();
-    let lock = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(&path);
-    let lock = lock.map_err(io_error(&path))?;
-    match background {
-        false => lock.lock().map_err(io_error(&path))?,
-        true => match lock.try_lock() {
-            Ok(()) => stop_later(dir.clone()),
+    let _lock = if background {
+        let Some(lock) = try_lock(&path)? else {
             // The other one does the work.
-            Err(TryLockError::WouldBlock) => return Ok(Exchanged::default()),
-            Err(TryLockError::Error(error)) => return Err(io_error(&path)(error)),
-        },
-    }
+            return Ok(Exchanged::default());
+        };
+        stop_later(dir.clone());
+        lock
+    } else {
+        let lock = open_lock(&path)?;
+        lock.lock().map_err(io_error(&path))?;
+        lock
+    };
+    mark_time(dir)?;
 
     let result = exchange(dir, &repo, || {
         if background {
@@ -148,29 +146,10 @@ pub fn sync(dir: &TropsDir, background: bool) -> Result<Exchanged, SyncError> {
 /// the other hosts. Does nothing without a shared repository, or if the user
 /// has turned this off.
 pub fn start(dir: &TropsDir) -> Result<(), SyncError> {
-    if !Config::read(&dir.config())?.sync.automatic || Repo::new(dir.repo()).remote()?.is_none() {
+    if !is_automatic(dir)? {
         return Ok(());
     }
-    let program = std::env::current_exe().map_err(io_error(Path::new("trops")))?;
-    let mut command = Command::new(program);
-    command
-        .args(["sync", "--background"])
-        .env("TROPS_DIR", dir.path())
-        // It cannot ask for a password, neither here nor in a window.
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    // Without a terminal, so it is not stopped together with the shell.
-    unsafe {
-        command.pre_exec(|| {
-            nix::unistd::setsid()?;
-            Ok(())
-        });
-    }
-    let mut child = command.spawn().map_err(io_error(Path::new("trops")))?;
+    let mut child = in_background(dir, "--background", Stdio::piped())?;
     let answer = child.stdout.take().expect("it is a pipe");
     // After a failure, for example without a network, waiting is of no use.
     if State::load(dir).error.is_none() {
@@ -181,6 +160,102 @@ pub fn start(dir: &TropsDir) -> Result<(), SyncError> {
         );
     }
     Ok(())
+}
+
+/// Called after something was recorded. Makes sure that it is sent soon, and
+/// returns at once.
+pub fn start_sending(dir: &TropsDir) -> Result<(), SyncError> {
+    // If a program is waiting already, it will send this record too.
+    if !is_automatic(dir)? || try_lock(&dir.send_lock())?.is_none() {
+        return Ok(());
+    }
+    in_background(dir, "--later", Stdio::null())?;
+    Ok(())
+}
+
+/// Waits until the last sync is long enough ago, and then sends what is new.
+///
+/// Because of the wait, the last commands before a break are sent too.
+pub fn send_later(dir: &TropsDir) -> Result<(), SyncError> {
+    let Some(waiting) = try_lock(&dir.send_lock())? else {
+        return Ok(());
+    };
+    let pause = Duration::from_secs(Config::read(&dir.config())?.sync.seconds.into());
+    // Another sync in the meantime starts the time again.
+    while let Some(rest) = rest_of(dir, pause) {
+        std::thread::sleep(rest);
+    }
+    if unsent(dir)? == 0 {
+        return Ok(());
+    }
+    mark_time(dir)?;
+    // A command that ends from now on may be too late for this sync, so it
+    // starts the next one.
+    drop(waiting);
+    stop_later(dir.clone());
+    sync(dir, false)?;
+    Ok(())
+}
+
+/// How long to wait until a sync is allowed. Nothing if it is now.
+fn rest_of(dir: &TropsDir, pause: Duration) -> Option<Duration> {
+    let last = fs::metadata(dir.sync_time()).ok()?.modified().ok()?;
+    // If the clock was changed back, the last sync is in the future.
+    let since = last.elapsed().ok()?;
+    pause.checked_sub(since).filter(|rest| !rest.is_zero())
+}
+
+fn mark_time(dir: &TropsDir) -> Result<(), SyncError> {
+    let path = dir.sync_time();
+    files::write_private(&path, b"").map_err(io_error(&path))?;
+    let file = OpenOptions::new().write(true).open(&path);
+    file.and_then(|file| file.set_modified(std::time::SystemTime::now()))
+        .map_err(io_error(&path))
+}
+
+fn is_automatic(dir: &TropsDir) -> Result<bool, SyncError> {
+    Ok(Repo::new(dir.repo()).is_shared() && Config::read(&dir.config())?.sync.automatic)
+}
+
+/// Nothing if another program holds it.
+fn try_lock(path: &Path) -> Result<Option<File>, SyncError> {
+    let file = open_lock(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(io_error(path)(error)),
+    }
+}
+
+fn open_lock(path: &Path) -> Result<File, SyncError> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true).mode(0o600);
+    options.open(path).map_err(io_error(path))
+}
+
+fn in_background(dir: &TropsDir, option: &str, output: Stdio) -> Result<Child, SyncError> {
+    let program = std::env::current_exe().map_err(io_error(Path::new("trops")))?;
+    let mut command = Command::new(program);
+    command
+        .args(["sync", option])
+        .env("TROPS_DIR", dir.path())
+        // So that no directory is kept in use.
+        .current_dir("/")
+        // It cannot ask for a password, neither here nor in a window.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .stdin(Stdio::null())
+        .stdout(output)
+        .stderr(Stdio::null());
+    // Without a terminal, so it is not stopped together with the shell.
+    unsafe {
+        command.pre_exec(|| {
+            nix::unistd::setsid()?;
+            Ok(())
+        });
+    }
+    command.spawn().map_err(io_error(Path::new("trops")))
 }
 
 /// Stops this program with all that it has started, such as Git and SSH. A

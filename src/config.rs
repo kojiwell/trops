@@ -73,6 +73,16 @@ impl TropsDir {
         self.0.join("state/sync.json")
     }
 
+    /// Its time is that of the last sync, also of one that did not work.
+    pub fn sync_time(&self) -> PathBuf {
+        self.0.join("state/sync.time")
+    }
+
+    /// Held by the program that waits until it can send new records.
+    pub fn send_lock(&self) -> PathBuf {
+        self.0.join("state/send.lock")
+    }
+
     /// The tags that are set in each session.
     pub fn tags_state(&self) -> PathBuf {
         self.0.join("state/tags")
@@ -140,13 +150,18 @@ impl Default for OutputSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SyncSettings {
-    /// Sync when the log is shown.
+    /// Sync when the log is shown, and after commands.
     pub automatic: bool,
+    /// After commands, at most once in this time.
+    pub seconds: u32,
 }
 
 impl Default for SyncSettings {
     fn default() -> Self {
-        Self { automatic: true }
+        Self {
+            automatic: true,
+            seconds: 300,
+        }
     }
 }
 
@@ -193,8 +208,11 @@ allow = []
 max_bytes = 1000000
 
 [sync]
-# If there is a shared repository, `trops log` syncs with it.
+# If there is a shared repository, sync when `trops log` is run, and in the
+# background after commands were recorded.
 automatic = true
+# After commands, at most once in this many seconds.
+seconds = 300
 "#
         )
     }
