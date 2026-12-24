@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::command_line::{Named, continues_a_job, may_name_files, named_files};
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::files::{self, FileError, Found, FoundFile, Stat, Store};
+use crate::git;
 use crate::mask::mask;
 use crate::record::{Actor, Change, Details, FileChange, RecordId, SessionId, Skipped};
 use crate::secret_files::{InvalidPattern, SecretFiles};
@@ -26,6 +27,8 @@ use crate::session::{self, SessionError};
 /// How much is copied before one command. The files after that are compared
 /// without their content.
 const BUDGET: usize = 20_000_000;
+
+const KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The clock for files can be a little behind the other one.
 const CLOCK_DIFFERENCE: Duration = Duration::from_millis(20);
@@ -75,14 +78,46 @@ pub struct Changes<'a> {
     pub dir: &'a TropsDir,
     pub session: &'a SessionId,
     pub home: Option<PathBuf>,
+    pub key: Key,
+}
+
+/// Tells apart what is going on at the same time in one session. A person does
+/// one thing after another in a shell, but an AI may do several at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key(String);
+
+impl Key {
+    pub fn shell() -> Self {
+        Self("shell".to_owned())
+    }
+
+    /// For a command, which is the same before and after it runs.
+    pub fn command(line: &str, cwd: &Path) -> Self {
+        let id = git::blob_id(format!("{}\0{line}", cwd.display()).as_bytes());
+        Self(format!("command-{id}"))
+    }
+
+    pub fn file(path: &Path) -> Self {
+        let id = git::blob_id(path.as_os_str().as_bytes());
+        Self(format!("file-{id}"))
+    }
 }
 
 impl Changes<'_> {
     /// Keeps the files that the line names, as they are now.
     pub fn before(&self, line: &str, cwd: &Path) -> Result<(), ChangesError> {
-        let place = self.dir.before(self.session);
+        self.keep(self.named(line, cwd)?)
+    }
+
+    /// Keeps one file as it is now, before an AI edits it.
+    pub fn before_edit(&self, path: &Path) -> Result<(), ChangesError> {
+        self.keep(vec![one_file(path)])
+    }
+
+    fn keep(&self, named: Vec<Named>) -> Result<(), ChangesError> {
+        let place = self.place();
         self.clean_up()?;
-        let named = self.named(line, cwd)?;
+        self.remove_old()?;
         if named.is_empty() {
             return Ok(());
         }
@@ -122,7 +157,7 @@ impl Changes<'_> {
     }
 
     /// Records what changed since `before`. `command` is the record of the
-    /// command.
+    /// command. Fails with `NoBefore` if `before` was not called.
     pub fn after(
         &self,
         line: &str,
@@ -137,7 +172,24 @@ impl Changes<'_> {
         // The line is read again, because the command may have made more of its
         // words into files, such as `f*`.
         let named = self.named(line, cwd)?;
-        let place = self.dir.before(self.session);
+        let is_stopped = exit == stopped_by_ctrl_z();
+        self.record_changes(named, is_stopped, actor, Some(command))
+    }
+
+    /// Records what an AI changed in the file since `before_edit`. The record
+    /// belongs to no command.
+    pub fn after_edit(&self, path: &Path, actor: &Actor) -> Result<(), ChangesError> {
+        self.record_changes(vec![one_file(path)], false, actor, None)
+    }
+
+    fn record_changes(
+        &self,
+        named: Vec<Named>,
+        is_stopped: bool,
+        actor: &Actor,
+        command: Option<&RecordId>,
+    ) -> Result<(), ChangesError> {
+        let place = self.place();
         let path = place.join("found.json");
         let Some(before) = read_json::<Before>(&path)? else {
             return if named.is_empty() {
@@ -161,7 +213,7 @@ impl Changes<'_> {
                 .into_iter()
                 .filter(|file| !known.contains_key(&file.path)),
         );
-        if exit == stopped_by_ctrl_z() {
+        if is_stopped {
             self.remember_for_later(&candidates)?;
         }
         candidates.retain(|file| match known.get(&file.path) {
@@ -200,7 +252,7 @@ impl Changes<'_> {
         &self,
         changes: &[Changed],
         actor: &Actor,
-        command: &RecordId,
+        command: Option<&RecordId>,
     ) -> Result<(), ChangesError> {
         if changes.is_empty() {
             return Ok(());
@@ -223,7 +275,7 @@ impl Changes<'_> {
         for change in changes {
             let state = |file: &Option<FoundFile>| file.as_ref().map(FoundFile::state_with_blob);
             let details = Details::File(FileChange {
-                of: Some(command.clone()),
+                of: command.cloned(),
                 path: change.path.to_string_lossy().into_owned(),
                 change: change.change,
                 skipped: change.skipped,
@@ -318,13 +370,41 @@ impl Changes<'_> {
         write_json(&path, &list)
     }
 
+    fn place(&self) -> PathBuf {
+        self.dir.before(self.session).join(&self.key.0)
+    }
+
+    /// An AI tool may not say that a command or an edit was cancelled. What
+    /// was kept for it must not stay forever.
+    fn remove_old(&self) -> Result<(), ChangesError> {
+        let all = self.dir.before(self.session);
+        let entries = match fs::read_dir(&all) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            entries => entries.map_err(io_error(&all))?,
+        };
+        for entry in entries.flatten() {
+            let age = entry.metadata().and_then(|found| found.modified());
+            let age = age.ok().and_then(|time| time.elapsed().ok());
+            if age.is_some_and(|age| age > KEPT_FOR) {
+                // Another hook may be doing the same.
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        Ok(())
+    }
+
     fn clean_up(&self) -> Result<(), ChangesError> {
-        let place = self.dir.before(self.session);
+        let place = self.place();
         match fs::remove_dir_all(&place) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_error(&place)(error)),
             _ => Ok(()),
         }
     }
+}
+
+fn one_file(path: &Path) -> Named {
+    let path = files::full_path(path).unwrap_or_else(|_| path.to_owned());
+    Named { path, sudo: false }
 }
 
 struct Changed {

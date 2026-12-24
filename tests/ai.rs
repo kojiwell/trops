@@ -278,6 +278,10 @@ fn a_hook_with_missing_information() {
         (&["--exit", "0", "--", "a"] as &[&str], "--tool"),
         (&["--tool", "x", "--", "a"], "--exit"),
         (
+            &["--tool", "x", "--before", "--exit", "0", "--", "a"],
+            "cannot be used with",
+        ),
+        (
             &["--tool", "x", "--exit", "0", "--", "a"],
             "the session is not known",
         ),
@@ -302,4 +306,107 @@ fn a_hook_with_missing_information() {
         );
         assert_contains(&ran.err, message);
     }
+}
+
+/// The changed files in the session of the AI: name, change, and diff.
+fn files(host: &Host, ai: &str) -> Vec<(String, String, String)> {
+    let numbers = log(host, ai).into_iter().filter_map(|record| {
+        matches!(record.details, Details::File(_)).then(|| record.id.to_string())
+    });
+    numbers
+        .map(|id| {
+            let json = trops(host, None, &["show", "--json", &id]).out;
+            let file: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let text = |name: &str| file[name].as_str().unwrap_or_default().to_owned();
+            let path = text("path");
+            let name = path.rsplit('/').next().unwrap().to_owned();
+            (name, text("change"), text("diff"))
+        })
+        .collect()
+}
+
+fn file(name: &str, change: &str, diff: &str) -> (String, String, String) {
+    (name.to_owned(), change.to_owned(), diff.to_owned())
+}
+
+#[test]
+fn edits_without_a_command_are_recorded() {
+    let host = Host::new();
+    let ai = start(&host, None, "1234");
+    let write = |name: &str, text: &str| std::fs::write(host.home.path().join(name), text).unwrap();
+    let hook = |args: &[&str]| {
+        let tool = ["record-file", "--by", "ai", "--tool", "some-agent"];
+        let args = [&tool[..], &["--tool-session", "1234"], args].concat();
+        assert_eq!(trops(&host, None, &args).err, "");
+    };
+
+    write("a", "one\n");
+    write("b", "one\n");
+    hook(&["a", "--before"]);
+    hook(&["a"]);
+    // Not made by the AI, so it is not part of the next diff.
+    write("a", "outside\n");
+    // Two edits at the same time, and a new file.
+    hook(&["a", "--before"]);
+    hook(&["b", "--before"]);
+    hook(&["new", "--before"]);
+    write("a", "outside\nedit\n");
+    write("b", "two\n");
+    write("new", "x\n");
+    hook(&["b"]);
+    hook(&["./a"]);
+    hook(&["new"]);
+    // A tool that can only call a hook afterwards.
+    write("a", "outside\nagain\n");
+    hook(&["a"]);
+
+    assert_eq!(
+        files(&host, &ai),
+        [
+            file("b", "modified", "@@ -1 +1 @@\n-one\n+two\n"),
+            file("a", "modified", "@@ -1 +1,2 @@\n outside\n+edit\n"),
+            file("new", "created", "@@ -0,0 +1 @@\n+x\n"),
+            file(
+                "a",
+                "modified",
+                "@@ -1,2 +1,2 @@\n outside\n-edit\n+again\n"
+            ),
+        ]
+    );
+    let table = trops(&host, None, &["log", "--by", "ai"]).out;
+    assert_contains(&table, "(file)");
+}
+
+#[test]
+fn files_of_commands_are_recorded() {
+    let host = Host::new();
+    let ai = start(&host, None, "1234");
+    let home = host.home.path();
+    let hook = |args: &[&str]| {
+        let args = [HOOK, &["--tool-session", "1234"], args].concat();
+        assert_eq!(trops(&host, None, &args).err, "");
+    };
+    // Two commands at the same time.
+    hook(&["--before", "--", "echo a >f"]);
+    hook(&["--before", "--", "echo b >g"]);
+    std::fs::write(home.join("f"), "a\n").unwrap();
+    std::fs::write(home.join("g"), "b\n").unwrap();
+    hook(&["--exit", "0", "--", "echo a >f"]);
+    hook(&["--exit", "0", "--", "echo b >g"]);
+    // Without the first call, only the command is recorded.
+    hook(&["--exit", "0", "--", "touch h"]);
+
+    assert_eq!(
+        files(&host, &ai),
+        [
+            file("f", "created", "@@ -0,0 +1 @@\n+a\n"),
+            file("g", "created", "@@ -0,0 +1 @@\n+b\n"),
+        ]
+    );
+    let records = log(&host, &ai);
+    let Details::File(first) = &records[2].details else {
+        panic!("not a file: {records:?}");
+    };
+    assert_eq!(first.of.as_ref(), Some(&records[1].id));
+    assert_eq!(commands(&host, &ai).len(), 3);
 }

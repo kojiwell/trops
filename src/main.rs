@@ -10,8 +10,9 @@ use std::time::Duration;
 use clap::{Args, Parser, Subcommand};
 use jiff::tz::TimeZone;
 use trops::add::add;
-use trops::changes::{Changes, answer_look};
+use trops::changes::{Changes, ChangesError, Key, answer_look};
 use trops::config::{Config, TropsDir};
+use trops::files::full_path;
 use trops::git::Repo;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::root::Name;
@@ -150,18 +151,19 @@ enum Command {
     /// person, or if --tool-session is given, the AI gets a session of its own.
     #[command(name = "record-command")]
     Record {
-        /// Who ran it. By default, the one who works in the session
-        #[arg(long)]
-        by: Option<By>,
-        /// The name of the AI tool
-        #[arg(long, value_name = "NAME", required_if_eq("by", "ai"), value_parser = tool_name)]
-        tool: Option<String>,
-        /// The ID that the AI tool itself uses for its session
-        #[arg(long, value_name = "ID", requires = "tool")]
-        tool_session: Option<String>,
+        #[command(flatten)]
+        who: Who,
+        /// Call this before the command runs, to find the files that it changes
+        #[arg(long, conflicts_with_all = ["exit", "ms"])]
+        before: bool,
         /// The exit code of the command
-        #[arg(long, value_name = "CODE", allow_negative_numbers = true)]
-        exit: i32,
+        #[arg(
+            long,
+            value_name = "CODE",
+            allow_negative_numbers = true,
+            required_unless_present = "before"
+        )]
+        exit: Option<i32>,
         /// How long it ran, in milliseconds
         #[arg(long)]
         ms: Option<u64>,
@@ -172,6 +174,17 @@ enum Command {
         /// where other users of this host cannot see it
         #[arg(value_name = "COMMAND", allow_hyphen_values = true)]
         command: Option<String>,
+    },
+    /// Record a file that an AI edits without a command, for hooks of AI tools
+    ///
+    /// Call it with --before just before the edit, and without it afterwards.
+    RecordFile {
+        #[command(flatten)]
+        who: Who,
+        /// Call this before the edit
+        #[arg(long)]
+        before: bool,
+        file: PathBuf,
     },
     /// Used by the shell setup: record the command line from the input
     #[command(hide = true)]
@@ -202,6 +215,19 @@ enum Command {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+}
+
+#[derive(Args)]
+struct Who {
+    /// Who did it. By default, the one who works in the session
+    #[arg(long)]
+    by: Option<By>,
+    /// The name of the AI tool
+    #[arg(long, value_name = "NAME", required_if_eq("by", "ai"), value_parser = tool_name)]
+    tool: Option<String>,
+    /// The ID that the AI tool itself uses for its session
+    #[arg(long, value_name = "ID", requires = "tool")]
+    tool_session: Option<String>,
 }
 
 #[derive(Args)]
@@ -358,17 +384,15 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             files?;
         }
         Command::Record {
-            by,
-            tool,
-            tool_session,
+            who,
+            before,
             exit,
             ms,
             cwd,
             command,
         } => {
             let dir = trops_dir()?;
-            let session = session_of(&dir, by, tool.as_deref(), tool_session.as_deref())?;
-            let actor = session::actor(&dir, &session)?;
+            let session = session_of(&dir, &who)?;
             let line = match command {
                 Some(command) => command,
                 None => read_line()?,
@@ -380,14 +404,49 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 Some(cwd) => std::path::absolute(cwd)?,
                 None => env::current_dir()?,
             };
+            let files = Changes {
+                key: Key::command(&line, &cwd),
+                ..changes(&dir, &session)
+            };
+            let Some(exit) = exit.filter(|_| !before) else {
+                files.before(&line, &cwd)?;
+                return Ok(ExitCode::SUCCESS);
+            };
+            let actor = session::actor(&dir, &session)?;
             let command = record::Command {
                 cwd: cwd.to_string_lossy().into_owned(),
                 command: line.clone(),
                 exit,
                 ms,
             };
-            let id = session::record_command(&dir, session, actor.clone(), command)?;
+            let id = session::record_command(&dir, session.clone(), actor.clone(), command)?;
+            let files = files.after(&line, &cwd, exit, &actor, &id);
             output::attach(&dir, &actor, &id, &line, ms.map(Duration::from_millis))?;
+            match files {
+                // Not every hook can be called before a command.
+                Ok(()) | Err(ChangesError::NoBefore) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Command::RecordFile { who, before, file } => {
+            let dir = trops_dir()?;
+            let session = session_of(&dir, &who)?;
+            let file = full_path(&file).unwrap_or(file);
+            let edit = Changes {
+                key: Key::file(&file),
+                ..changes(&dir, &session)
+            };
+            if before {
+                edit.before_edit(&file)?;
+            } else {
+                match edit.after_edit(&file, &session::actor(&dir, &session)?) {
+                    // Then the last recorded version has to do.
+                    Err(ChangesError::NoBefore) => {
+                        add(&dir, &session, home().as_deref(), &file)?;
+                    }
+                    result => result?,
+                }
+            }
         }
         Command::BeforeShell { session, cwd } => {
             let dir = trops_dir()?;
@@ -405,14 +464,10 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
 
 /// The session for the work of an AI tool, or of whoever works in the current
 /// session.
-fn session_of(
-    dir: &TropsDir,
-    by: Option<By>,
-    tool: Option<&str>,
-    tool_session: Option<&str>,
-) -> Result<SessionId, Box<dyn Error>> {
+fn session_of(dir: &TropsDir, who: &Who) -> Result<SessionId, Box<dyn Error>> {
+    let by = who.by;
     let current = current_session()?;
-    let Some(tool) = tool else {
+    let Some(tool) = who.tool.as_deref() else {
         let session = required_session()?;
         let is_human = session::actor(dir, &session)? == Actor::Human;
         if by == Some(By::Human) && !is_human {
@@ -423,7 +478,7 @@ fn session_of(
     if by == Some(By::Human) {
         return Err("--tool is only for --by ai".into());
     }
-    if let Some(id) = tool_session {
+    if let Some(id) = &who.tool_session {
         return Ok(session::of_tool(dir, None, tool, id, current.as_ref())?);
     }
     let current =
@@ -453,8 +508,12 @@ fn read_line() -> std::io::Result<String> {
 }
 
 fn changes<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Changes<'a> {
-    let home = home();
-    Changes { dir, session, home }
+    Changes {
+        dir,
+        session,
+        home: home(),
+        key: Key::shell(),
+    }
 }
 
 fn home() -> Option<PathBuf> {
