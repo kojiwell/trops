@@ -1,0 +1,6 @@
+{
+  "name": "trops",
+  "description": "Records the commands and file edits of Claude Code with trops",
+  "author": { "name": "kojiwell" },
+  "license": "MIT"
+}

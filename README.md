@@ -112,6 +112,10 @@ trops show 5
 
 The [Commands](docs/book/src/design/commands.md) chapter has the details, and [Log format](docs/book/src/design/log-format.md) lists the files whose content is left out.
 
+## Recording an AI tool
+
+trops can also record what an AI tool does: its commands and its file edits. See [Recording an AI tool](docs/book/src/ai-tools.md).
+
 ## Moving from the older trops
 
 Both programs are called `trops`, so only one of them can be active in a shell. The new one never changes the records of the older one.

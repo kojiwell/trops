@@ -212,16 +212,14 @@ pub fn attach(
         waiting.push((path, output));
     }
 
-    let first = match ran_for {
-        Some(ran_for) => {
-            let started = now().saturating_sub(ran_for + DELAY);
-            waiting.partition_point(|(_, output)| output.time < started)
-        }
-        None => {
-            let captures = line.matches("trops capture").count();
-            waiting.len().saturating_sub(captures)
-        }
-    };
+    // Each `trops capture` in the line has kept one, however long it took until
+    // now. One in a script is only found by its time.
+    let captures = line.matches("trops capture").count();
+    let mut first = waiting.len().saturating_sub(captures);
+    if let Some(ran_for) = ran_for {
+        let started = now().saturating_sub(ran_for + DELAY);
+        first = first.min(waiting.partition_point(|(_, output)| output.time < started));
+    }
     for (index, (path, output)) in waiting.into_iter().enumerate() {
         // An older one belongs to a line that was not recorded, for example
         // because the shell keeps it out of its history.

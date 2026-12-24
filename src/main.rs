@@ -1,7 +1,8 @@
 use std::env;
 use std::error::Error;
 use std::ffi::OsString;
-use std::io::{IsTerminal, Read, Write};
+use std::fs::OpenOptions;
+use std::io::{self, IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -10,10 +11,10 @@ use std::time::Duration;
 use clap::{Args, Parser, Subcommand};
 use jiff::tz::TimeZone;
 use trops::add::add;
-use trops::changes::{Changes, ChangesError, Key, answer_look};
+use trops::changes::{Changes, Key, answer_look};
 use trops::config::{Config, TropsDir};
-use trops::files::full_path;
 use trops::git::Repo;
+use trops::hook::{ClaudeCode, Work};
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::root::Name;
 use trops::shell::Shell;
@@ -186,6 +187,9 @@ enum Command {
         before: bool,
         file: PathBuf,
     },
+    /// Used by the ready-made hooks: read what the AI tool reports
+    #[command(hide = true)]
+    Hook { tool: HookTool },
     /// Used by the shell setup: record the command line from the input
     #[command(hide = true)]
     RecordShell {
@@ -215,6 +219,11 @@ enum Command {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum HookTool {
+    ClaudeCode,
 }
 
 #[derive(Args)]
@@ -404,50 +413,32 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 Some(cwd) => std::path::absolute(cwd)?,
                 None => env::current_dir()?,
             };
-            let files = Changes {
-                key: Key::command(&line, &cwd),
-                ..changes(&dir, &session)
-            };
+            let (work, key) = (work(&dir, &session), Key::command(&line, &cwd));
             let Some(exit) = exit.filter(|_| !before) else {
-                files.before(&line, &cwd)?;
+                work.before_command(key, &line, &cwd)?;
                 return Ok(ExitCode::SUCCESS);
             };
-            let actor = session::actor(&dir, &session)?;
             let command = record::Command {
                 cwd: cwd.to_string_lossy().into_owned(),
                 command: line.clone(),
                 exit,
                 ms,
             };
-            let id = session::record_command(&dir, session.clone(), actor.clone(), command)?;
-            let files = files.after(&line, &cwd, exit, &actor, &id);
-            output::attach(&dir, &actor, &id, &line, ms.map(Duration::from_millis))?;
-            match files {
-                // Not every hook can be called before a command.
-                Ok(()) | Err(ChangesError::NoBefore) => {}
-                Err(error) => return Err(error.into()),
-            }
+            work.after_command(key, command)?;
         }
         Command::RecordFile { who, before, file } => {
             let dir = trops_dir()?;
             let session = session_of(&dir, &who)?;
-            let file = full_path(&file).unwrap_or(file);
-            let edit = Changes {
-                key: Key::file(&file),
-                ..changes(&dir, &session)
-            };
+            let work = work(&dir, &session);
             if before {
-                edit.before_edit(&file)?;
+                work.before_edit(&file)?;
             } else {
-                match edit.after_edit(&file, &session::actor(&dir, &session)?) {
-                    // Then the last recorded version has to do.
-                    Err(ChangesError::NoBefore) => {
-                        add(&dir, &session, home().as_deref(), &file)?;
-                    }
-                    result => result?,
-                }
+                work.after_edit(&file)?;
             }
         }
+        Command::Hook {
+            tool: HookTool::ClaudeCode,
+        } => claude_code_hook(),
         Command::BeforeShell { session, cwd } => {
             let dir = trops_dir()?;
             output::forget(&dir, &session)?;
@@ -505,6 +496,48 @@ fn read_line() -> std::io::Result<String> {
     let mut line = Vec::new();
     std::io::stdin().read_to_end(&mut line)?;
     Ok(String::from_utf8_lossy(&line).into_owned())
+}
+
+fn work<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Work<'a> {
+    let home = home();
+    Work { dir, session, home }
+}
+
+/// Never fails, because the tool could then stop what the AI is doing. The user
+/// sees a message instead.
+fn claude_code_hook() {
+    let run = || -> Result<(), (bool, Box<dyn Error>)> {
+        let visible = |error: Box<dyn Error>| (true, error);
+        let mut json = Vec::new();
+        io::stdin()
+            .read_to_end(&mut json)
+            .map_err(|error| visible(error.into()))?;
+        let call = ClaudeCode::read(&json).map_err(|error| visible(error.into()))?;
+        let dir = trops_dir().map_err(visible)?;
+        // It was said at the start. Saying it for each command would disturb.
+        if !call.is_start() && !dir.config().exists() {
+            return Ok(());
+        }
+        let result = || -> Result<(), Box<dyn Error>> {
+            let session = call.session(&dir, current_session()?.as_ref())?;
+            if !call.is_start() {
+                return Ok(call.record(&work(&dir, &session))?);
+            }
+            // So that `trops note` and `trops log` in the commands of the AI
+            // are about its own session.
+            if let Some(path) = env::var_os("CLAUDE_ENV_FILE") {
+                let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+                writeln!(file, "export TROPS_SESSION={session}")?;
+            }
+            Ok(())
+        };
+        // The same problem comes again after the command.
+        result().map_err(|error| (!call.is_before(), error))
+    };
+    if let Err((true, error)) = run() {
+        let message = format!("trops could not record this: {error}");
+        println!("{}", serde_json::json!({ "systemMessage": message }));
+    }
 }
 
 fn changes<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Changes<'a> {

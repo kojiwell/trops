@@ -1,0 +1,212 @@
+//! What the hooks of AI tools report: commands, and edits without a command.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::add::{AddError, add};
+use crate::changes::{Changes, ChangesError, Key};
+use crate::config::TropsDir;
+use crate::files::full_path;
+use crate::output::{self, OutputError};
+use crate::record::{Command, SessionId};
+use crate::session::{self, SessionError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum HookError {
+    #[error("cannot understand the call of the hook: {0}")]
+    Broken(#[from] serde_json::Error),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error(transparent)]
+    Changes(#[from] ChangesError),
+    #[error(transparent)]
+    Output(#[from] OutputError),
+    #[error(transparent)]
+    Add(#[from] AddError),
+    #[error("{}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+}
+
+/// The session of an AI, and the home directory of its user.
+pub struct Work<'a> {
+    pub dir: &'a TropsDir,
+    pub session: &'a SessionId,
+    pub home: Option<PathBuf>,
+}
+
+impl Work<'_> {
+    fn changes(&self, key: Key) -> Changes<'_> {
+        Changes {
+            dir: self.dir,
+            session: self.session,
+            home: self.home.clone(),
+            key,
+        }
+    }
+
+    pub fn before_command(&self, key: Key, line: &str, cwd: &Path) -> Result<(), HookError> {
+        Ok(self.changes(key).before(line, cwd)?)
+    }
+
+    pub fn after_command(&self, key: Key, command: Command) -> Result<(), HookError> {
+        let (line, cwd) = (command.command.clone(), PathBuf::from(&command.cwd));
+        let (exit, ms) = (command.exit, command.ms);
+        let actor = session::actor(self.dir, self.session)?;
+        let id = session::record_command(self.dir, self.session.clone(), actor.clone(), command)?;
+        let files = self.changes(key).after(&line, &cwd, exit, &actor, &id);
+        let ran_for = ms.map(Duration::from_millis);
+        output::attach(self.dir, &actor, &id, &line, ran_for)?;
+        match files {
+            // Not every hook can be called before a command.
+            Ok(()) | Err(ChangesError::NoBefore) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn before_edit(&self, file: &Path) -> Result<(), HookError> {
+        let file = full(file);
+        Ok(self.changes(Key::file(&file)).before_edit(&file)?)
+    }
+
+    pub fn after_edit(&self, file: &Path) -> Result<(), HookError> {
+        let file = full(file);
+        let actor = session::actor(self.dir, self.session)?;
+        match self.changes(Key::file(&file)).after_edit(&file, &actor) {
+            // Then the last recorded version has to do.
+            Err(ChangesError::NoBefore) => {
+                add(self.dir, self.session, self.home.as_deref(), &file)?;
+                Ok(())
+            }
+            result => Ok(result?),
+        }
+    }
+}
+
+fn full(file: &Path) -> PathBuf {
+    full_path(file).unwrap_or_else(|_| file.to_owned())
+}
+
+/// What Claude Code tells a hook. Only the parts that are needed.
+#[derive(Debug, Deserialize)]
+pub struct ClaudeCode {
+    session_id: String,
+    cwd: PathBuf,
+    #[serde(rename = "hook_event_name")]
+    event: String,
+    #[serde(default)]
+    tool_name: String,
+    #[serde(default)]
+    tool_input: Input,
+    #[serde(default)]
+    tool_use_id: String,
+    #[serde(default)]
+    tool_response: serde_json::Value,
+    #[serde(default)]
+    error: String,
+    #[serde(default)]
+    is_interrupt: bool,
+    duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Input {
+    command: Option<String>,
+    file_path: Option<PathBuf>,
+    notebook_path: Option<PathBuf>,
+}
+
+impl ClaudeCode {
+    pub const TOOL: &str = "claude-code";
+
+    pub fn read(json: &[u8]) -> Result<Self, HookError> {
+        Ok(serde_json::from_slice(json)?)
+    }
+
+    pub fn is_start(&self) -> bool {
+        self.event == "SessionStart"
+    }
+
+    /// After it, nothing else will tell the user about a problem.
+    pub fn is_before(&self) -> bool {
+        self.event == "PreToolUse"
+    }
+
+    /// The trops session for this session of the tool.
+    pub fn session(
+        &self,
+        dir: &TropsDir,
+        parent: Option<&SessionId>,
+    ) -> Result<SessionId, HookError> {
+        let id = session::of_tool(dir, None, Self::TOOL, &self.session_id, parent)?;
+        Ok(id)
+    }
+
+    pub fn record(&self, work: &Work) -> Result<(), HookError> {
+        if let ("Bash", Some(line)) = (&*self.tool_name, &self.tool_input.command) {
+            return self.command(work, line);
+        }
+        let input = &self.tool_input;
+        let Some(file) = input.file_path.as_ref().or(input.notebook_path.as_ref()) else {
+            return Ok(());
+        };
+        let file = self.cwd.join(file);
+        match &*self.event {
+            "PreToolUse" => work.before_edit(&file),
+            // An edit that failed usually changed nothing, and then nothing is
+            // recorded.
+            "PostToolUse" | "PostToolUseFailure" => work.after_edit(&file),
+            _ => Ok(()),
+        }
+    }
+
+    fn command(&self, work: &Work, line: &str) -> Result<(), HookError> {
+        let key = Key::call(&self.tool_use_id);
+        let place = work.changes(key.clone());
+        match &*self.event {
+            "PreToolUse" => {
+                work.before_command(key, line, &self.cwd)?;
+                Ok(place.keep_cwd(&self.cwd)?)
+            }
+            "PostToolUse" | "PostToolUseFailure" => {
+                // What the tool says now is the directory after the command,
+                // which may have been `cd`.
+                let cwd = place.cwd()?.unwrap_or_else(|| self.cwd.clone());
+                let command = Command {
+                    cwd: cwd.to_string_lossy().into_owned(),
+                    command: line.to_owned(),
+                    exit: self.exit(),
+                    ms: self.duration_ms.filter(|_| !self.is_in_background()),
+                };
+                let result = work.after_command(key, command);
+                place.clean_up()?;
+                result
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// As in a shell, a command in the background counts as started, and its
+    /// exit code is not known yet.
+    fn is_in_background(&self) -> bool {
+        self.tool_response.get("backgroundTaskId").is_some()
+    }
+
+    fn exit(&self) -> i32 {
+        if self.event == "PostToolUse" {
+            // Such as `grep` without a match. The tool does not treat it as a
+            // failure, but the exit code was 1.
+            let explained = self.tool_response.get("returnCodeInterpretation");
+            return explained.is_some_and(|text| text.is_string()).into();
+        }
+        let code = self.error.lines().next().unwrap_or_default();
+        match code.strip_prefix("Exit code ").map(str::parse) {
+            Some(Ok(code)) => code,
+            // As a shell says it after Ctrl-C.
+            _ if self.is_interrupt => 130,
+            _ => 1,
+        }
+    }
+}

@@ -97,6 +97,11 @@ impl Key {
         Self(format!("command-{id}"))
     }
 
+    /// For one use of a tool, if the AI tool gives it an ID.
+    pub fn call(id: &str) -> Self {
+        Self(format!("call-{}", git::blob_id(id.as_bytes())))
+    }
+
     pub fn file(path: &Path) -> Self {
         let id = git::blob_id(path.as_os_str().as_bytes());
         Self(format!("file-{id}"))
@@ -393,7 +398,25 @@ impl Changes<'_> {
         Ok(())
     }
 
-    fn clean_up(&self) -> Result<(), ChangesError> {
+    /// Remembers where the command starts. Called after `before`.
+    pub fn keep_cwd(&self, cwd: &Path) -> Result<(), ChangesError> {
+        let place = self.place();
+        let mut create = DirBuilder::new();
+        create.recursive(true).mode(0o700);
+        create.create(&place).map_err(io_error(&place))?;
+        write(&place.join("cwd"), cwd.as_os_str().as_bytes())
+    }
+
+    pub fn cwd(&self) -> Result<Option<PathBuf>, ChangesError> {
+        let path = self.place().join("cwd");
+        match fs::read(&path) {
+            Ok(cwd) => Ok(Some(OsString::from_vec(cwd).into())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(io_error(&path)(error)),
+        }
+    }
+
+    pub fn clean_up(&self) -> Result<(), ChangesError> {
         let place = self.place();
         match fs::remove_dir_all(&place) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_error(&place)(error)),
