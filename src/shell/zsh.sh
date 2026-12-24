@@ -13,6 +13,11 @@ function __trops_hooks_off {
     unset __trops_line __trops_cwd __trops_started
 }
 
+# The height of the prompt, to find where the output before it ends.
+function __trops_prompt_lines {
+    print -rP -- "$PS1" | wc -l
+}
+
 function __trops_preexec {
     # What the shell keeps out of its history is not recorded either.
     if [[ -o hist_ignore_space && $1 == ' '* ]]; then

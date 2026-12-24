@@ -61,6 +61,11 @@ function __trops_read_history {
     __trops_line=${entry#??}
 }
 
+# The height of the prompt, to find where the output before it ends.
+function __trops_prompt_lines {
+    printf '%s\n' "${PS1@P}" | wc -l
+}
+
 # Runs in a shell of its own, so it cannot change any variable here.
 function __trops_ps0_before {
     local old_number=$__trops_number old_line=$__trops_line

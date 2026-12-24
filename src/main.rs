@@ -13,7 +13,7 @@ use trops::add::add;
 use trops::changes::{Changes, answer_look};
 use trops::config::{Config, TropsDir};
 use trops::git::Repo;
-use trops::record::{self, Actor, Change, Output, RecordId, SessionId, Target};
+use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::root::Name;
 use trops::shell::Shell;
 use trops::show::{self, ShowError};
@@ -21,7 +21,7 @@ use trops::since::Since;
 use trops::table::{Style, table};
 use trops::tags::{self, TagName};
 use trops::view::{self, By, Filter};
-use trops::{capture, export, history, output, session, session_log, setup, shell};
+use trops::{capture, diff, export, history, output, session, session_log, setup, shell, tmux};
 
 /// Record the commands you run and the files you change.
 #[derive(Parser)]
@@ -67,14 +67,19 @@ enum Command {
     ///
     /// The output is masked and limited in size before it is stored. Use
     /// trops show <record> --output to see it.
+    #[command(override_usage = "trops capture -- <COMMAND>...\n       trops capture --last")]
     Capture {
         #[arg(
             value_name = "COMMAND",
-            required = true,
+            required_unless_present = "last",
+            conflicts_with = "last",
             trailing_var_arg = true,
             allow_hyphen_values = true
         )]
         command: Vec<OsString>,
+        /// Keep the output of the last command instead. Needs tmux
+        #[arg(long)]
+        last: bool,
     },
     /// Show whether trops is recording, and where to
     Status {
@@ -231,7 +236,8 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             output,
             json,
         } => run_show(&record, output, json)?,
-        Command::Capture { command } => return run_capture(&command),
+        Command::Capture { last: true, .. } => run_capture_last()?,
+        Command::Capture { command, .. } => return run_capture(&command),
         Command::Diff { file } => {
             let dir = trops_dir()?;
             let root = match current_session()? {
@@ -435,6 +441,78 @@ fn run_show(record: &str, output: bool, json: bool) -> Result<(), Box<dyn Error>
     };
     print(&text)?;
     Ok(())
+}
+
+/// Takes the output from the window, and asks before it is kept.
+fn run_capture_last() -> Result<(), Box<dyn Error>> {
+    let (dir, session) = (trops_dir()?, required_session()?);
+    let contents = session_log::read(&dir.live_log(&session))?;
+    let commands = contents.records.iter().rev();
+    let commands = commands.filter_map(|record| match &record.details {
+        Details::Command(command) => Some((&record.id, command.command.as_str())),
+        _ => None,
+    });
+    // Looking at the log, or a first try, does not make it another command.
+    let mut later = Vec::new();
+    let mut last = None;
+    for (id, command) in commands {
+        if command.starts_with("trops ") {
+            later.push(command);
+        } else {
+            last = Some((id, command));
+            break;
+        }
+    }
+    let (id, command) = last.ok_or("no command was recorded in this session yet")?;
+
+    let shown = diff::visible(command);
+    let again = format!("Run it again with: trops capture -- {shown}");
+    let pane = match (env::var("TMUX"), env::var("TMUX_PANE")) {
+        (Ok(_), Ok(pane)) => tmux::pane(&pane)?,
+        _ => return Err(format!("--last works only inside tmux. {again}").into()),
+    };
+    let prompt_lines = env::var("TROPS_PROMPT_LINES").ok();
+    let prompt_lines = prompt_lines.and_then(|lines| lines.trim().parse().ok());
+    let text = tmux::output_of(&pane, command, &later, prompt_lines.unwrap_or(1).max(1));
+    let text = text.ok_or_else(|| format!("the output was not found in this window. {again}"))?;
+    if text.is_empty() {
+        return Err(format!("the last command printed nothing: {shown}").into());
+    }
+
+    let limit = Config::read(&dir.config())?.output.max_bytes;
+    let mut copy = output::copy(limit);
+    copy.add(text.as_bytes());
+    let text = output::Text::new(copy, limit);
+    println!("Output of: {shown}\n");
+    println!("{}", beginning_and_end(&text.text));
+    if !std::io::stdin().is_terminal() {
+        return Err("the output was not kept, because there is no terminal to ask in".into());
+    }
+    eprint!("Keep this output? [y/N] ");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+        println!("Not kept.");
+        return Ok(());
+    }
+    output::record(&dir, &Actor::Human, id, text)?;
+    println!("Kept. To see it: trops show {id} --output");
+    Ok(())
+}
+
+/// Enough to recognize a text, without filling the window again.
+fn beginning_and_end(text: &str) -> String {
+    const EACH: usize = 10;
+    let lines: Vec<String> = text.lines().map(diff::visible).collect();
+    if lines.len() <= 2 * EACH + 1 {
+        return lines.join("\n") + "\n";
+    }
+    let between = lines.len() - 2 * EACH;
+    format!(
+        "{}\n... {between} more lines ...\n{}\n",
+        lines[..EACH].join("\n"),
+        lines[lines.len() - EACH..].join("\n")
+    )
 }
 
 fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
