@@ -4,13 +4,13 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 
 use crate::record::{Details, FileChange, Output, Record};
-use crate::table::{File, clean, differs, what};
+use crate::table::{File, clean, differs, needs_hosts, what};
 use crate::view::Row;
 
 /// A table for an issue or a document. The times are complete, because it may
 /// be read on another day and in another place.
 pub fn markdown(rows: &[Row], zone: &TimeZone) -> String {
-    let hosts = differs(rows, |row| row.session.host.clone());
+    let hosts = needs_hosts(rows);
     let tags = differs(rows, |row| row.tags.clone());
     let mut heads = vec!["Time", "Exit", "Command", "Files"];
     if tags {

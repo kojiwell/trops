@@ -29,7 +29,7 @@ pub struct Style {
 pub fn table(rows: &[Row], style: &Style) -> String {
     let all_times: Vec<Timestamp> = rows.iter().map(|row| row.record.time).collect();
     let times = Times::new(&all_times, style);
-    let hosts = differs(rows, |row| row.session.host.clone());
+    let hosts = needs_hosts(rows);
     let tags = differs(rows, |row| row.tags.clone());
 
     // All columns but the last one, which holds several lines.
@@ -258,6 +258,11 @@ pub(crate) fn lines(
         }
     }
     text
+}
+
+/// Without the host, work from elsewhere would look as if it was done here.
+pub(crate) fn needs_hosts(rows: &[Row]) -> bool {
+    rows.iter().any(|row| row.is_from_elsewhere) || differs(rows, |row| row.session.host.clone())
 }
 
 pub(crate) fn differs<T: PartialEq>(rows: &[Row], value: impl Fn(&Row) -> T) -> bool {

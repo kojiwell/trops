@@ -813,7 +813,13 @@ fn one_tag_finds_the_work_of_two_hosts() {
         assert!(!table.contains("echo x"), "{table}");
         let only = run(&["log", "--host", name]);
         assert!(!only.contains(&id(host, path)), "{only}");
+        // All rows are from there, and the table says so.
+        assert_contains(only.lines().next().unwrap(), "HOST");
+        let only = run(&["log", "--host", name, "--markdown"]);
+        assert_contains(only.lines().next().unwrap(), "| Host |");
         assert_contains(&only, "echo x");
+        let mine = run(&["log", "--host", names[here]]);
+        assert!(!mine.contains("HOST"), "{mine}");
 
         // What the other host changed, and what its command printed.
         let show = run(&["show", &id(&hosts[there], path)]);

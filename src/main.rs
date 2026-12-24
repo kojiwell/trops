@@ -888,6 +888,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
             Some(Row {
                 record: entry.record,
                 session: entry.session,
+                is_from_elsewhere: false,
                 tags: tags.remove(&entry.record.id)?,
                 files: vec![(entry.record, entry.file)],
                 outputs: Vec::new(),
