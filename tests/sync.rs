@@ -747,3 +747,15 @@ fn a_silent_server_does_not_hold_up_the_prompt() {
     assert_eq!(logs[0].iter().filter(is_command).count(), 3);
     drop(server);
 }
+
+#[test]
+fn records_that_setup_has_fetched_count_as_received() {
+    let shared = Shared::new();
+    let one = Host::named("host1", &shared.path());
+    one.shell("bash", "trops on\necho 1 > f");
+    sync(&one);
+    let two = Host::named("host2", &shared.path());
+    let count = one.logs()[0].len();
+    let out = sync(&two);
+    assert_contains(&out, &format!("Received: {count} records from host1\n"));
+}
