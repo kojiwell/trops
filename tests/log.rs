@@ -68,3 +68,120 @@ fn it_is_fine_if_the_reader_stops_early() {
     assert_contains(&run.out, "0");
     assert!(!run.err.contains("panicked"), "{}", run.err);
 }
+
+/// Two people-made sessions and one of an AI, on two hosts.
+fn sample() -> Host {
+    let host = Host::new();
+    let logs = [
+        r##"{"v":1,"id":"aaaa-1","time":"2026-12-01T01:00:00Z","kind":"session","actor":{"type":"human"},"tags":[],"host":"host1","workspace":null,"user":"user1","parent":null}
+{"v":1,"id":"aaaa-2","time":"2026-12-01T01:01:00Z","kind":"command","actor":{"type":"human"},"tags":["app#12"],"cwd":"/","command":"make a","exit":0,"ms":1}
+{"v":1,"id":"aaaa-3","time":"2026-12-01T01:02:00Z","kind":"command","actor":{"type":"human"},"tags":[],"cwd":"/","command":"echo `a|b` | sort @user1","exit":2,"ms":1}
+{"v":1,"id":"aaaa-4","time":"2026-12-01T01:02:01Z","kind":"file","actor":{"type":"human"},"tags":[],"of":"aaaa-3","path":"/etc/a","change":"modified","before":{"blob":"1","owner":"root","group":"root","mode":"0644"},"after":{"blob":"2","owner":"root","group":"root","mode":"0600"}}
+{"v":1,"id":"aaaa-5","time":"2026-12-01T01:03:00Z","kind":"command","actor":{"type":"human"},"tags":[],"cwd":"/","command":"ls","exit":0,"ms":1}
+"##,
+        r##"{"v":1,"id":"bbbb-1","time":"2026-12-02T01:00:00Z","kind":"session","actor":{"type":"ai","tool":"some-agent"},"tags":[],"host":"host2","workspace":"work","user":"user1","parent":"aaaa"}
+{"v":1,"id":"bbbb-2","time":"2026-12-02T01:01:00Z","kind":"command","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"cwd":"/","command":"make b","exit":0,"ms":1}
+{"v":1,"id":"bbbb-3","time":"2026-12-02T01:02:00Z","kind":"tag","actor":{"type":"human"},"tags":[],"of":"aaaa-3","add":["app#12"]}
+"##,
+        r##"{"v":1,"id":"cccc-1","time":"2026-12-03T01:00:00Z","kind":"session","actor":{"type":"human"},"tags":[],"host":"host1","workspace":null,"user":"user1","parent":null}
+{"v":1,"id":"cccc-2","time":"2026-12-03T01:01:00Z","kind":"command","actor":{"type":"human"},"tags":[],"cwd":"/","command":"make c","exit":0,"ms":1}
+"##,
+    ];
+    for log in logs {
+        let name = log[14..18].to_owned() + ".jsonl";
+        std::fs::write(host.dir().join("live").join(name), log).unwrap();
+    }
+    host
+}
+
+/// The numbers of the records in the JSON output.
+fn ids(host: &Host, args: &[&str]) -> Vec<String> {
+    let (json, _) = log(host, &[&["--json"], args].concat());
+    json.lines()
+        .map(|line| {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            line["id"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn filters_work_alone_and_together() {
+    let host = sample();
+    let cases: &[(&[&str], &[&str])] = &[
+        (&[], &["cccc-2"]),
+        (&["--session", "aaaa"], &["aaaa-2", "aaaa-3", "aaaa-4"]),
+        (
+            &["--session", "aaaa", "--all"],
+            &["aaaa-2", "aaaa-3", "aaaa-4", "aaaa-5"],
+        ),
+        // One of these was tagged afterwards, from another session.
+        (
+            &["--tag", "app#12"],
+            &["aaaa-2", "aaaa-3", "aaaa-4", "bbbb-2"],
+        ),
+        (&["--by", "ai"], &["bbbb-2"]),
+        (&["--host", "host2"], &["bbbb-2"]),
+        (
+            &["--by", "human"],
+            &["aaaa-2", "aaaa-3", "aaaa-4", "cccc-2"],
+        ),
+        (&["--since", "2026-12-02"], &["bbbb-2", "cccc-2"]),
+        (&["--since", "2026-12-02", "--by", "human"], &["cccc-2"]),
+        (&["--tag", "app#12", "--limit", "1"], &["bbbb-2"]),
+        (
+            &["--tag", "app#12", "--host", "host1", "--limit", "1"],
+            &["aaaa-3", "aaaa-4"],
+        ),
+        (&["--session", "aaaa", "--tag", "other"], &[]),
+    ];
+    for (args, expected) in cases {
+        assert_eq!(ids(&host, args), *expected, "{args:?}");
+    }
+
+    let (_, message) = log(&host, &["--tag", "app#12", "--limit", "1"]);
+    assert_contains(&message, "2 earlier rows are not shown");
+    let (table, message) = log(&host, &["--session", "dddd"]);
+    assert_eq!(table, "");
+    assert_contains(&message, "there is no session dddd");
+    for wrong in [
+        &["--since", "soon"] as &[&str],
+        &["--limit", "0"],
+        &["--by", "me"],
+        &["--json", "--markdown"],
+    ] {
+        assert_eq!(log(&host, wrong).0, "", "{wrong:?}");
+    }
+}
+
+/// Written out in full, because other programs depend on it.
+#[test]
+fn json_is_the_log_with_all_tags_and_the_host() {
+    let host = sample();
+    assert_eq!(
+        log(&host, &["--json", "--session", "aaaa", "--limit", "1"]).0,
+        r##"{"v":1,"id":"aaaa-3","time":"2026-12-01T01:02:00Z","kind":"command","actor":{"type":"human"},"tags":["app#12"],"cwd":"/","command":"echo `a|b` | sort @user1","exit":2,"ms":1,"host":"host1","workspace":null}
+{"v":1,"id":"aaaa-4","time":"2026-12-01T01:02:01Z","kind":"file","actor":{"type":"human"},"tags":["app#12"],"of":"aaaa-3","path":"/etc/a","change":"modified","before":{"blob":"1","owner":"root","group":"root","mode":"0644"},"after":{"blob":"2","owner":"root","group":"root","mode":"0600"},"host":"host1","workspace":null}
+"##
+    );
+}
+
+#[test]
+fn markdown_can_be_pasted() {
+    let host = sample();
+    let output = host
+        .command(TROPS)
+        .args(["log", "--markdown", "--tag", "app#12"])
+        .env("TZ", "Asia/Tokyo")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        r"| Time | Host | Exit | Command | Files |
+| --- | --- | --- | --- | --- |
+| 2026-12-01 10:01 +09:00 | `host1` | 0 | `make a` |  |
+| 2026-12-01 10:02 +09:00 | `host1` | 2 | `` echo `a\|b` \| sort @user1 `` | `/etc/a` (modified, root:root 0644 → 0600) |
+| 2026-12-02 10:01 +09:00 | `host2` | 0 | `make b` |  |
+"
+    );
+}

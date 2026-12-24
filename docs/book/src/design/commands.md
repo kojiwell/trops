@@ -106,6 +106,25 @@ TIME      EXIT  COMMAND              FILES
 - **Width:** the table fits the terminal. If there is no room for the files next to the commands, they are shown below them. Long commands lose their end, and long paths lose their start. Nothing is cut when the output goes to a file or another program.
 - **Which session:** the one of this shell. If trops is not on, it is the session that started last.
 
+### Finding work in other sessions
+
+`--tag`, `--host`, `--by` and `--since` look at all sessions, unless `--session` names one. If several options are given, all of them must match.
+
+| Option | Shows |
+|---|---|
+| `--tag 'app#12'` | work with this tag, including tags that were added afterwards |
+| `--session <id>` | one session |
+| `--host host1` | work on one host |
+| `--by human`, `--by ai` | the work of people, or that of AI tools |
+| `--since <time>` | work since then: `30m`, `2h`, `3d`, `1w`, `10:00` (today), `2026-12-24` or `'2026-12-24 10:00'` |
+| `--limit 20` | the newest 20 rows; a command and its files are one row |
+
+### Using the result elsewhere
+
+- `--markdown` prints a table for an issue or a document. Times have a date and the offset from UTC. Commands are shown as code, so they cannot change the page or mention a person.
+- `--json` prints one record on each line, in the format of [the log](log-format.md#one-log-line). A command is followed by the files that it changed. There are two differences: `tags` includes the tags that were added afterwards, and every record has the `host` and `workspace` of its session.
+- Both leave out small commands, unless `--all` is given. What was left out is said on the error output, so it does not get mixed up with the result.
+
 ## Not in the first version
 
 The web view (`trops view --web` in the current trops) comes later.

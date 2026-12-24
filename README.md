@@ -18,7 +18,7 @@ This repository is a from-scratch redesign of [trops](https://github.com/kojiwel
 
 ## How it will look
 
-All of this is designed, but `trops capture` and searching by tag do not work yet:
+All of this is designed, but `trops capture` does not work yet:
 
 ```sh
 trops on                          # start recording in this shell

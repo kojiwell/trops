@@ -31,6 +31,12 @@ impl FromStr for TagName {
     }
 }
 
+impl From<TagName> for String {
+    fn from(tag: TagName) -> Self {
+        tag.0
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum TagError {
     #[error("{}: {source}", path.display())]

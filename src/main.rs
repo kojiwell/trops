@@ -2,10 +2,11 @@ use std::env;
 use std::error::Error;
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use jiff::tz::TimeZone;
 use trops::add::add;
 use trops::changes::{Changes, answer_look};
@@ -13,10 +14,11 @@ use trops::config::TropsDir;
 use trops::record::{self, Actor, Change, SessionId, Target};
 use trops::root::Name;
 use trops::shell::Shell;
+use trops::since::Since;
 use trops::table::{Style, table};
 use trops::tags::{self, TagName};
-use trops::view::{self, Filter};
-use trops::{history, session, setup, shell};
+use trops::view::{self, By, Filter};
+use trops::{export, history, session, setup, shell};
 
 /// Record the commands you run and the files you change.
 #[derive(Parser)]
@@ -38,15 +40,12 @@ enum Command {
     },
     /// Stop recording in this shell (alias: offtrops)
     Off,
-    /// Show the work of this session as a table
+    /// Show the recorded work as a table
     ///
-    /// If trops is not on in this shell, shows the session that started last.
+    /// Shows the session of this shell, or the one that started last if trops
+    /// is not on. With --tag, --host, --by or --since, looks at all sessions.
     /// Small commands such as ls are left out.
-    Log {
-        /// Show small commands too, and the ID of each record
-        #[arg(long)]
-        all: bool,
-    },
+    Log(LogOptions),
     /// Tag the work from now on
     ///
     /// Without a tag, shows the tags that are set. New tags replace the ones
@@ -115,6 +114,37 @@ enum Command {
     },
 }
 
+#[derive(Args)]
+struct LogOptions {
+    /// Only work with this tag
+    #[arg(long)]
+    tag: Option<TagName>,
+    /// Only this session
+    #[arg(long, value_name = "ID")]
+    session: Option<SessionId>,
+    /// Only work on this host
+    #[arg(long, value_name = "NAME")]
+    host: Option<Name>,
+    /// Only the work of people, or only that of AI tools
+    #[arg(long)]
+    by: Option<By>,
+    /// Only work since then, such as 2h, 3d, 10:00 or 2026-12-24
+    #[arg(long, value_name = "TIME")]
+    since: Option<Since>,
+    /// Only the newest rows
+    #[arg(long, value_name = "NUMBER")]
+    limit: Option<NonZeroUsize>,
+    /// Show small commands too, and the ID of each record
+    #[arg(long)]
+    all: bool,
+    /// Print a table for an issue or a document
+    #[arg(long, conflicts_with = "json")]
+    markdown: bool,
+    /// Print one JSON object on each line
+    #[arg(long)]
+    json: bool,
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -159,7 +189,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             }
         }
         Command::Add { files } => run_add(&files)?,
-        Command::Log { all } => run_log(all)?,
+        Command::Log(options) => run_log(options)?,
         Command::Setup { workspace } => run_setup(workspace)?,
         Command::RecordShell {
             session,
@@ -254,34 +284,59 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn run_log(all: bool) -> Result<(), Box<dyn Error>> {
+fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
     let logs = history::logs(&trops_dir()?)?;
-    let session = match current_session()? {
-        Some(session) => session,
-        None => {
+    let is_everywhere = options.tag.is_some()
+        || options.host.is_some()
+        || options.by.is_some()
+        || options.since.is_some();
+    let session = match (options.session, current_session()?) {
+        (Some(session), _) => {
+            if !logs.iter().any(|log| log.records[0].id.session == session) {
+                return Err(format!("there is no session {session}").into());
+            }
+            Some(session)
+        }
+        (None, _) if is_everywhere => None,
+        (None, Some(session)) => Some(session),
+        (None, None) => {
             let started = logs.iter().map(|log| &log.records[0]);
             let last = started.max_by_key(|record| record.time);
-            last.ok_or("nothing was recorded yet. Run trops on first")?
-                .id
-                .session
-                .clone()
+            let last = last.ok_or("nothing was recorded yet. Run trops on first")?;
+            Some(last.id.session.clone())
         }
     };
+    let (zone, now) = (TimeZone::system(), session::now());
+    let since = options.since.map(|since| since.timestamp(now, &zone));
     let filter = Filter {
-        session: Some(session),
-        all,
+        session,
+        tag: options.tag.map(String::from),
+        host: options.host.map(String::from),
+        by: options.by,
+        since: since.transpose()?,
+        limit: options.limit.map(NonZeroUsize::get),
+        all: options.all,
     };
     let view = view::select(&logs, &filter);
     if view.rows.is_empty() {
         eprintln!("Nothing to show.");
+    } else if options.json {
+        print(&export::json(&view.rows)?)?;
+    } else if options.markdown {
+        print(&export::markdown(&view.rows, &zone))?;
     } else {
         let style = Style {
             width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
-            zone: TimeZone::system(),
-            now: session::now(),
-            ids: all,
+            zone,
+            now,
+            ids: options.all,
         };
         print(&table(&view.rows, &style))?;
+    }
+    match view.earlier {
+        0 => {}
+        1 => eprintln!("One earlier row is not shown, because of --limit."),
+        earlier => eprintln!("{earlier} earlier rows are not shown, because of --limit."),
     }
     match view.hidden {
         0 => {}
