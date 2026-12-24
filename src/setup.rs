@@ -77,7 +77,7 @@ pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupErro
 
     let _lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
     let repo = Repo::new(dir.repo());
-    repo.init(&root.user, &root.host.to_string())?;
+    repo.init(&root.user, root.host.as_ref())?;
     if is_new_root {
         create_directory(&dir.repo().join(root.folder()))?;
         let json = serde_json::to_string(&root).expect("a root is always valid JSON");

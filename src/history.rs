@@ -1,0 +1,74 @@
+//! Reads what was recorded earlier.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use crate::config::TropsDir;
+use crate::record::{Details, FileState, Record, Session};
+use crate::root::Root;
+use crate::session_log::{self, LogError, UnreadableLine};
+
+/// The log of one session.
+#[derive(Debug)]
+pub struct Log {
+    pub session: Session,
+    pub records: Vec<Record>,
+    pub unreadable: Vec<UnreadableLine>,
+}
+
+/// All logs on this host, in no special order. A file without a session record
+/// at its start is not a log.
+pub fn logs(dir: &TropsDir) -> Result<Vec<Log>, LogError> {
+    let live = dir.live();
+    let io = |source| LogError::Io {
+        path: live.clone(),
+        source,
+    };
+    let entries = match fs::read_dir(&live) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries.map_err(io)?,
+    };
+    let mut logs = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(io)?.path();
+        if path
+            .extension()
+            .is_none_or(|extension| extension != "jsonl")
+        {
+            continue;
+        }
+        let contents = session_log::read(&path)?;
+        if let Some(Details::Session(session)) = contents.records.first().map(|r| &r.details) {
+            logs.push(Log {
+                session: session.clone(),
+                unreadable: contents.unreadable,
+                records: contents.records,
+            });
+        }
+    }
+    Ok(logs)
+}
+
+/// How a file was when this root last recorded it. Nothing if it was never
+/// recorded, or if it was deleted then.
+pub fn last_state(dir: &TropsDir, root: &Root, path: &Path) -> Result<Option<FileState>, LogError> {
+    let path = path.to_string_lossy();
+    let logs = logs(dir)?;
+    let last = logs
+        .iter()
+        .filter(|log| {
+            log.session.workspace.as_deref() == root.workspace.as_ref().map(AsRef::as_ref)
+                && log.session.host == root.host.to_string()
+                && log.session.user == root.user
+        })
+        .flat_map(|log| &log.records)
+        .filter_map(|record| match &record.details {
+            Details::File(file) if file.path == path => {
+                Some(((record.time, record.id.number), file))
+            }
+            _ => None,
+        })
+        .max_by_key(|(key, _)| *key);
+    Ok(last.and_then(|(_, file)| file.after.clone()))
+}

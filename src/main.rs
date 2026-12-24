@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use trops::add::add;
 use trops::changes::{Changes, answer_look};
 use trops::config::TropsDir;
-use trops::record::{self, Actor, SessionId, Target};
+use trops::record::{self, Actor, Change, SessionId, Target};
 use trops::root::Name;
 use trops::shell::Shell;
 use trops::tags::{self, TagName};
@@ -48,6 +49,14 @@ enum Command {
         /// Tag an earlier record or session instead
         #[arg(long, requires = "tags")]
         id: Option<Target>,
+    },
+    /// Record files now
+    ///
+    /// Use this for files that changed without being named on a command line,
+    /// for example by a script.
+    Add {
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
     },
     /// Set up this host
     ///
@@ -128,7 +137,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         }
         Command::Tag { tags, clear, .. } => {
             let dir = trops_dir()?;
-            let session = current_session()?.ok_or("not on in this shell. Run trops on first")?;
+            let session = required_session()?;
             if clear || !tags.is_empty() {
                 tags::set(&dir, &session, tags)?;
             }
@@ -137,6 +146,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 tags => println!("Tags: {}", tags.join(", ")),
             }
         }
+        Command::Add { files } => run_add(&files)?,
         Command::Setup { workspace } => run_setup(workspace)?,
         Command::RecordShell {
             session,
@@ -174,8 +184,12 @@ fn read_line() -> std::io::Result<String> {
 }
 
 fn changes<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Changes<'a> {
-    let home = env::var_os("HOME").map(PathBuf::from);
+    let home = home();
     Changes { dir, session, home }
+}
+
+fn home() -> Option<PathBuf> {
+    env::var_os("HOME").map(PathBuf::from)
 }
 
 /// The session of the shell that started this program.
@@ -186,11 +200,45 @@ fn current_session() -> Result<Option<SessionId>, Box<dyn Error>> {
     }
 }
 
+fn required_session() -> Result<SessionId, Box<dyn Error>> {
+    Ok(current_session()?.ok_or("not on in this shell. Run trops on first")?)
+}
+
 fn trops_dir() -> Result<TropsDir, Box<dyn Error>> {
     Ok(TropsDir::from_env(
         env::var_os("TROPS_DIR"),
         env::var_os("HOME"),
     )?)
+}
+
+/// One file that cannot be recorded does not stop the others.
+fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
+    let (dir, session) = (trops_dir()?, required_session()?);
+    let mut failed = 0;
+    for file in files {
+        let added = match add(&dir, &session, home().as_deref(), file) {
+            Ok(added) => added,
+            Err(error) => {
+                eprintln!("trops: {error}");
+                failed += 1;
+                continue;
+            }
+        };
+        let result = match (added.change, added.skipped) {
+            (None, _) => "has not changed since it was last recorded.".to_owned(),
+            (Some(Change::Deleted), _) => "was recorded as deleted.".to_owned(),
+            (_, None) => "was recorded.".to_owned(),
+            (_, Some(skipped)) => {
+                format!("was recorded without its content, because it {skipped}.")
+            }
+        };
+        println!("{} {result}", added.path.display());
+    }
+    match failed {
+        0 => Ok(()),
+        1 => Err("one file was not recorded".into()),
+        _ => Err(format!("{failed} files were not recorded").into()),
+    }
 }
 
 fn run_setup(workspace: Option<Name>) -> Result<(), Box<dyn Error>> {
