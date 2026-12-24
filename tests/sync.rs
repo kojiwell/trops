@@ -1,0 +1,441 @@
+//! Several hosts that share their records through one Git repository.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use common::{Host, TROPS, assert_contains};
+use tempfile::TempDir;
+use trops::record::{Details, Record};
+
+struct Shared {
+    place: TempDir,
+}
+
+impl Shared {
+    fn new() -> Self {
+        let shared = Self {
+            place: TempDir::new().unwrap(),
+        };
+        shared.create();
+        shared
+    }
+
+    fn create(&self) {
+        let path = self.path();
+        // The name of its first branch must not matter.
+        git(
+            self.place.path(),
+            &[
+                "init",
+                "-q",
+                "--bare",
+                "-b",
+                "other",
+                path.to_str().unwrap(),
+            ],
+        );
+    }
+
+    fn path(&self) -> PathBuf {
+        self.place.path().join("shared.git")
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        git(&self.path(), args)
+    }
+
+    fn files(&self) -> BTreeSet<String> {
+        let files = self.git(&["ls-tree", "-r", "--name-only", "main"]);
+        files.lines().map(str::to_owned).collect()
+    }
+
+    fn commits(&self) -> usize {
+        self.git(&["rev-list", "main"]).lines().count()
+    }
+
+    /// The logs and every version of a file that they mention are there.
+    fn assert_complete(&self, host: &Host, name: &str) {
+        let files = self.files();
+        let reachable = self.git(&["rev-list", "--objects", "main"]);
+        for records in host.logs() {
+            let id = &records[0].id.session;
+            let end = format!("/{id}.jsonl");
+            let start = format!("{name}/logs/");
+            let place = files
+                .iter()
+                .find(|file| file.starts_with(&start) && file.ends_with(&end))
+                .unwrap_or_else(|| panic!("the log {id} is missing"));
+            let text = self.git(&["show", &format!("main:{place}")]);
+            let sent: Vec<Record> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(sent, records);
+            for blob in records.iter().flat_map(blobs) {
+                assert!(reachable.contains(&blob), "{blob} is missing");
+            }
+        }
+    }
+}
+
+fn blobs(record: &Record) -> Vec<String> {
+    match &record.details {
+        Details::File(file) => [&file.before, &file.after]
+            .into_iter()
+            .flatten()
+            .filter_map(|state| state.blob.clone())
+            .collect(),
+        Details::Output(output) => vec![output.blob.clone()],
+        _ => Vec::new(),
+    }
+}
+
+fn git(place: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(place).args(args).output();
+    let output = output.unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        text(&output.stderr)
+    );
+    text(&output.stdout)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn trops(host: &Host, args: &[&str]) -> Output {
+    host.command(TROPS).args(args).output().unwrap()
+}
+
+#[track_caller]
+fn sync(host: &Host) -> String {
+    let output = trops(host, &["sync"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    text(&output.stdout)
+}
+
+/// Where the files of the home directory are below `files/`.
+fn home(host: &Host) -> String {
+    // The shell follows links, such as /var on macOS.
+    let home = host.home.path().canonicalize().unwrap();
+    home.strip_prefix("/").unwrap().display().to_string()
+}
+
+fn repo(host: &Host, args: &[&str]) -> String {
+    git(&host.dir().join("repo"), args)
+}
+
+#[test]
+fn two_hosts_exchange_everything() {
+    let shared = Shared::new();
+    let (one, two) = (
+        Host::named("host1", &shared.path()),
+        Host::named("host2", &shared.path()),
+    );
+    one.shell(
+        "zsh",
+        "trops on\necho a > f\necho b > f\ntrops capture -- echo out",
+    );
+    two.shell("zsh", "trops on\necho c > f");
+
+    assert_contains(&sync(&one), "Received: 0 records\n");
+    let out = sync(&two);
+    let count = one.logs()[0].len();
+    assert_contains(&out, &format!("Received: {count} records from host1\n"));
+    assert_contains(
+        &out,
+        &format!("Sent:     {} records\n", two.logs()[0].len()),
+    );
+    assert_contains(&sync(&one), "from host2\n");
+    // Now there is nothing new.
+    assert_eq!(sync(&one), "Sent:     0 records\nReceived: 0 records\n");
+
+    shared.assert_complete(&one, "host1");
+    shared.assert_complete(&two, "host2");
+    let head = shared.git(&["rev-parse", "main"]);
+    for host in [&one, &two] {
+        assert_eq!(repo(host, &["rev-parse", "HEAD"]), head);
+        assert_eq!(repo(host, &["status", "--porcelain"]), "");
+    }
+    // The content of the other host can be read here.
+    let home = home(&one);
+    let file = format!("HEAD:host1/files/{home}/f");
+    assert_eq!(repo(&two, &["show", &file]), "b\n");
+    assert!(!two.dir().join("repo/host1").exists());
+}
+
+/// Both have commits that the other does not know, again and again.
+#[test]
+fn no_commit_is_lost_or_joined() {
+    let shared = Shared::new();
+    let hosts = ["host1", "host2", "host3"].map(|name| Host::named(name, &shared.path()));
+    for round in 0..3 {
+        for host in &hosts {
+            let edits: String = (0..4).map(|n| format!("echo {round}{n} > f\n")).collect();
+            host.shell("bash", &format!("trops on\n{edits}"));
+        }
+        std::thread::scope(|scope| {
+            for host in &hosts {
+                scope.spawn(|| sync(host));
+            }
+        });
+    }
+    for (host, name) in hosts.iter().zip(["host1", "host2", "host3"]) {
+        shared.assert_complete(host, name);
+        let log = ["log", "--format=%s", "main", "--", name];
+        let messages = shared.git(&log);
+        // Every version has a commit of its own.
+        let files = messages.lines().filter(|line| line.ends_with("/f"));
+        assert_eq!(files.count(), 12, "{messages}");
+        assert_eq!(
+            messages
+                .lines()
+                .filter(|line| *line == "Record the logs")
+                .count(),
+            3
+        );
+        let authors = shared.git(&["log", "--format=%ae", "main", "--", name]);
+        assert!(
+            authors.lines().all(|author| author.ends_with(name)),
+            "{authors}"
+        );
+    }
+    assert_eq!(shared.git(&["log", "--merges", "--format=%H", "main"]), "");
+}
+
+#[test]
+fn recording_goes_on_during_a_sync() {
+    let shared = Shared::new();
+    let (one, two) = (
+        Host::named("host1", &shared.path()),
+        Host::named("host2", &shared.path()),
+    );
+    std::thread::scope(|scope| {
+        for host in [&one, &two] {
+            for shell in 0..2 {
+                scope.spawn(move || {
+                    let edits: String = (0..8).map(|n| format!("echo {n} > f{shell}\n")).collect();
+                    let run = host.shell("bash", &format!("trops on\n{edits}"));
+                    assert!(!run.err.contains("trops:"), "{}", run.err);
+                });
+            }
+            scope.spawn(move || (0..5).for_each(|_| drop(sync(host))));
+        }
+    });
+    for (host, name) in [(&one, "host1"), (&two, "host2")] {
+        sync(host);
+        shared.assert_complete(host, name);
+        let changes = host
+            .logs()
+            .iter()
+            .flatten()
+            .map(|r| blobs(r).len().min(1))
+            .sum::<usize>();
+        assert_eq!(changes, 16);
+        assert_eq!(repo(host, &["status", "--porcelain"]), "");
+    }
+}
+
+#[test]
+fn an_interrupted_sync_can_be_run_again() {
+    let shared = Shared::new();
+    let (one, two) = (
+        Host::named("host1", &shared.path()),
+        Host::named("host2", &shared.path()),
+    );
+    for round in 0..8 {
+        for host in [&one, &two] {
+            host.shell(
+                "bash",
+                &format!("trops on\necho {round} > f\necho x{round} > g"),
+            );
+        }
+        sync(&two);
+        // Stopped at a different moment each time.
+        let mut child = one.command(TROPS).arg("sync").spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(round * 25));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    one.shell("bash", "trops on\necho end > f");
+    sync(&one);
+    sync(&two);
+    shared.assert_complete(&one, "host1");
+    shared.assert_complete(&two, "host2");
+    assert_eq!(repo(&one, &["status", "--porcelain"]), "");
+}
+
+/// The files are in place, but the branch was not moved yet.
+#[test]
+fn stopped_just_before_the_branch_moves() {
+    let shared = Shared::new();
+    let (one, two) = (
+        Host::named("host1", &shared.path()),
+        Host::named("host2", &shared.path()),
+    );
+    one.shell("bash", "trops on\necho 1 > f");
+    two.shell("bash", "trops on\necho 1 > f");
+    sync(&two);
+    let old = repo(&one, &["rev-parse", "HEAD"]);
+    sync(&one);
+    repo(&one, &["update-ref", "refs/heads/main", old.trim()]);
+    two.shell("bash", "trops on\necho 2 > f\necho 3 > new");
+    sync(&two);
+    let files = shared.files();
+
+    one.shell("bash", "trops on\necho 2 > f");
+    sync(&one);
+
+    let now = shared.files();
+    assert!(files.is_subset(&now));
+    shared.assert_complete(&one, "host1");
+    shared.assert_complete(&two, "host2");
+    let home = home(&two);
+    let file = format!("main:host2/files/{home}/f");
+    assert_eq!(shared.git(&["show", &file]), "2\n");
+}
+
+#[test]
+fn a_shared_repository_that_was_lost_is_filled_again() {
+    let shared = Shared::new();
+    let (one, two) = (
+        Host::named("host1", &shared.path()),
+        Host::named("host2", &shared.path()),
+    );
+    for host in [&one, &two, &one] {
+        host.shell("bash", "trops on\necho 1 > f");
+        sync(host);
+    }
+    let commits = shared.commits();
+    fs::remove_dir_all(shared.path()).unwrap();
+    assert!(!trops(&one, &["sync"]).status.success());
+    shared.create();
+    sync(&two);
+    sync(&one);
+    assert_eq!(shared.commits(), commits);
+    shared.assert_complete(&one, "host1");
+    shared.assert_complete(&two, "host2");
+}
+
+/// Names that this computer cannot use must not stop the sync.
+#[test]
+fn files_of_others_with_odd_names() {
+    let shared = Shared::new();
+    let one = Host::named("host1", &shared.path());
+    sync(&one);
+    // As another system would have pushed them.
+    let blob = git(
+        &one.dir().join("repo"),
+        &["rev-parse", "HEAD:host1/root.json"],
+    );
+    let mut script = b"commit refs/heads/main\ncommitter u <u@host2> 0 +0000\ndata 0\n".to_vec();
+    script.extend(b"from refs/heads/main^0\n");
+    for name in [
+        "root.json",
+        "files/a/Name",
+        "files/a/name",
+        "files/\\377",
+        "files/con",
+    ] {
+        script.extend(format!("M 100644 {} \"host2/{name}\"\n", blob.trim()).bytes());
+    }
+    let input = shared.place.path().join("script");
+    fs::write(&input, script).unwrap();
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(shared.path())
+        .args(["fast-import", "--quiet"])
+        .stdin(fs::File::open(input).unwrap())
+        .status();
+    assert!(status.unwrap().success());
+    let others = shared.git(&["rev-parse", "main:host2"]);
+
+    one.shell("bash", "trops on\necho 1 > f");
+    sync(&one);
+    one.shell("bash", "trops on\necho 2 > f");
+    one.setup(&["--workspace", "work"]);
+    sync(&one);
+
+    assert_eq!(shared.git(&["rev-parse", "main:host2"]), others);
+    assert!(shared.files().contains("host1+work/root.json"));
+    assert_eq!(repo(&one, &["status", "--porcelain"]), "");
+    shared.assert_complete(&one, "host1");
+}
+
+#[test]
+fn a_repository_with_other_things_is_refused() {
+    let shared = Shared::new();
+    let work = shared.place.path().join("work");
+    git(shared.place.path(), &["clone", "-q", "shared.git", "work"]);
+    let commit = |file: &str| {
+        fs::create_dir_all(work.join(file).parent().unwrap()).unwrap();
+        fs::write(work.join(file), "x").unwrap();
+        git(&work, &["add", "."]);
+        let name = ["-c", "user.name=u", "-c", "user.email=u@host1"];
+        git(&work, &[&name[..], &["commit", "-qm", "x"]].concat());
+        git(&work, &["push", "-q", "origin", "HEAD:main"]);
+    };
+    let one = Host::named("host1", &shared.path());
+    // Some services create this file.
+    commit("README.md");
+    sync(&one);
+    git(&work, &["pull", "-q", "--rebase", "origin", "main"]);
+    commit("src/main.rs");
+    let before = shared.git(&["rev-parse", "main"]);
+
+    one.shell("bash", "trops on\necho 1 > f");
+    let output = trops(&one, &["sync"]);
+
+    assert!(!output.status.success());
+    assert_contains(&text(&output.stderr), "holds other things, such as src/");
+    assert_eq!(shared.git(&["rev-parse", "main"]), before);
+}
+
+#[test]
+fn status_shows_the_sync() {
+    let shared = Shared::new();
+    let alone = Host::new();
+    let out = text(&trops(&alone, &["status"]).stdout);
+    assert_contains(&out, "Shared:    no, only on this host\n");
+    let output = trops(&alone, &["sync"]);
+    assert_contains(&text(&output.stderr), "Run: trops setup --remote <url>");
+
+    let one = Host::named("host1", &shared.path());
+    one.shell("bash", "trops on\necho 1 > f");
+    let count = one.logs()[0].len();
+    let status = || text(&trops(&one, &["status"]).stdout);
+    assert_contains(
+        &status(),
+        &format!("Shared:    {}\n", shared.path().display()),
+    );
+    assert_contains(
+        &status(),
+        &format!("Sync:      never, {count} records to send\n"),
+    );
+    sync(&one);
+    assert_contains(&status(), "Sync:      last 20");
+    assert_contains(&status(), ", nothing to send\n");
+    assert!(!status().contains("Failed:"), "{}", status());
+
+    let away = shared.place.path().join("away.git");
+    fs::rename(shared.path(), &away).unwrap();
+    assert!(!trops(&one, &["sync"]).status.success());
+    assert_contains(&status(), "Failed:    git fetch failed: ");
+    fs::rename(&away, shared.path()).unwrap();
+    sync(&one);
+    assert!(!status().contains("Failed:"), "{}", status());
+
+    // A password in the address is not shown.
+    one.setup(&["--remote", "https://user1:hunter2@host9.invalid/r.git"]);
+    assert_contains(&status(), "https://user1:[masked]@host9.invalid/r.git");
+    let output = trops(&one, &["sync"]);
+    assert!(!output.status.success());
+    assert!(!text(&output.stderr).contains("hunter2"));
+    assert!(!status().contains("hunter2"), "{}", status());
+}

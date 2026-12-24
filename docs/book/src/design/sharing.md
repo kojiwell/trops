@@ -32,6 +32,21 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 - **Transport:** write to NFS if it is available. Otherwise, sync with Git. Every host without NFS can reach a common Git repository.
 - **When another host has pushed first:** trops fetches, rebases and pushes again automatically. Hosts write to different roots, so their files do not conflict.
 
+### How `trops sync` works
+
+1. Copy the new lines of the logs from `live/` into the repository, and commit them.
+2. Fetch the shared branch.
+3. If it has commits that are not here yet, put the commits of this host after them.
+4. Push. If another host has pushed in the meantime, start again at step 2.
+
+- **Recording goes on.** The repository is locked only for steps 1 and 3, which are short. It is never locked while trops waits for the network.
+- **It can be stopped at any point and run again.** Step 3 does not use `git rebase`, because commits that are made while a rebase is unfinished can be lost. Instead, trops builds the new commits first and then moves the branch in one step.
+- **Every commit is kept**, with its time and message. Only its ID changes.
+- **Folders of other hosts are not checked out.** They are in Git, but not in the working directory, because a file name from one system may not be possible on another. To read one by hand: `git -C ~/.local/share/trops/repo show HEAD:host2/files/etc/hosts`.
+- **If the shared repository was lost**, create an empty one at the same address. The next sync of each host fills it again.
+- **The shared branch is `main`.** trops refuses a repository whose `main` has folders of another kind, such as source code. Files at the top, such as a `README.md`, are fine.
+- Many single objects are packed into one file after a sync. Nothing is removed from the repository.
+
 ## Rules that keep this safe (Decided)
 
 These come from checking the layout against several workspaces and several users on one host.

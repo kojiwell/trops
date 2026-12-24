@@ -5,10 +5,11 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
+use trops::config::Config;
 use trops::record::{Details, Record};
 use trops::session_log::read;
 
@@ -30,6 +31,18 @@ impl Host {
             home: TempDir::new().unwrap(),
         };
         host.setup(&[]);
+        host
+    }
+
+    /// One of several hosts. The real name of this computer does not matter.
+    pub fn named(name: &str, remote: &Path) -> Self {
+        let host = Self {
+            home: TempDir::new().unwrap(),
+        };
+        fs::create_dir(host.dir()).unwrap();
+        let config = Config::new_file(&name.parse().unwrap());
+        fs::write(host.dir().join("config.toml"), config).unwrap();
+        host.setup(&["--remote", remote.to_str().unwrap()]);
         host
     }
 

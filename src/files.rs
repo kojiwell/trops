@@ -300,7 +300,7 @@ fn make_room(repo: &Path, in_repo: &Path) -> io::Result<()> {
     fs::create_dir_all(place)
 }
 
-fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     OpenOptions::new()
         .write(true)
         .create(true)

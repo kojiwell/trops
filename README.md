@@ -4,7 +4,7 @@ trops records the commands you run and the files you change, without you having 
 
 This repository is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), written in Rust for macOS and Linux and built together with AI. The program is still called `trops`, and will replace the current one.
 
-> **Status:** early work. Recording and looking back works on one host. Working with AI and sharing between hosts are designed, but do not work yet.
+> **Status:** early work. Recording and looking back works on one host. Working with AI works too. Sharing between hosts has started: [`trops sync`](docs/book/src/sharing-records.md) exchanges records, but they cannot be looked up on another host yet.
 
 ## What it does
 
