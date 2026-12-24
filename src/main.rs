@@ -18,6 +18,7 @@ use trops::files::full_path;
 use trops::git::Repo;
 use trops::history::Log;
 use trops::hook::{ClaudeCode, Work};
+use trops::mask::mask;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::root::{Name, Root};
 use trops::shell::Shell;
@@ -29,7 +30,8 @@ use trops::unread::State;
 use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
 use trops::{
-    capture, diff, export, file_list, history, output, session, session_log, setup, shell, tmux,
+    capture, diff, export, file_list, history, output, session, session_log, setup, shell, sync,
+    tmux,
 };
 
 /// Record the commands you run and the files you change.
@@ -181,7 +183,14 @@ enum Command {
         /// Keep these records apart from the others of this host
         #[arg(long, value_name = "NAME")]
         workspace: Option<Name>,
+        /// Share the records with other hosts through this Git repository
+        #[arg(long, value_name = "URL")]
+        remote: Option<String>,
     },
+    /// Exchange records with the other hosts
+    ///
+    /// Needs a shared repository: trops setup --remote <url>.
+    Sync,
     /// Print the shell setup
     ///
     /// For zsh, add this line to ~/.zshrc: eval "$(trops shell-init zsh)".
@@ -468,7 +477,8 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             }
         }
         Command::Status { on } => run_status(on)?,
-        Command::Setup { workspace } => run_setup(workspace)?,
+        Command::Setup { workspace, remote } => run_setup(workspace, remote.as_deref())?,
+        Command::Sync => run_sync()?,
         Command::RecordShell {
             session,
             cwd,
@@ -1060,6 +1070,7 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
         fields.push(("Host", host.to_string()));
     }
     fields.push(("Directory", dir.path().display().to_string()));
+    fields.extend(sync_state(&dir)?);
     for (name, value) in fields {
         println!("{:<11}{value}", format!("{name}:"));
     }
@@ -1107,9 +1118,55 @@ fn print(text: &str) -> std::io::Result<()> {
     }
 }
 
-fn run_setup(workspace: Option<Name>) -> Result<(), Box<dyn Error>> {
+fn run_sync() -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
-    let done = setup::setup(&dir, workspace)?;
+    // Finds out whether trops is set up.
+    setup::host(&dir)?;
+    let done = sync::sync(&dir)?;
+    let records = |count| match count {
+        1 => "1 record".to_owned(),
+        count => format!("{count} records"),
+    };
+    println!("Sent:     {}", records(done.sent));
+    let from = match done.from.as_slice() {
+        [] => String::new(),
+        from => format!(" from {}", from.join(", ")),
+    };
+    println!("Received: {}{from}", records(done.received));
+    Ok(())
+}
+
+/// Where the records are shared, and whether all of them are.
+fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Error>> {
+    let Some(remote) = Repo::new(dir.repo()).remote()? else {
+        return Ok(vec![("Shared", "no, only on this host".to_owned())]);
+    };
+    let state = sync::State::load(dir);
+    let last = match state.done {
+        Some(time) => {
+            let time = time.to_zoned_datetime(TimeZone::system());
+            format!("last {}", time.strftime("%Y-%m-%d %H:%M"))
+        }
+        None => "never".to_owned(),
+    };
+    let unsent = match sync::unsent(dir)? {
+        0 => "nothing to send".to_owned(),
+        1 => "1 record to send".to_owned(),
+        count => format!("{count} records to send"),
+    };
+    let mut fields = vec![
+        ("Shared", mask(&remote).text),
+        ("Sync", format!("{last}, {unsent}")),
+    ];
+    if let Some(error) = state.error {
+        fields.push(("Failed", error));
+    }
+    Ok(fields)
+}
+
+fn run_setup(workspace: Option<Name>, remote: Option<&str>) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    let done = setup::setup(&dir, workspace, remote)?;
     if done.is_new {
         println!("trops is set up.");
     } else {
@@ -1117,5 +1174,8 @@ fn run_setup(workspace: Option<Name>) -> Result<(), Box<dyn Error>> {
     }
     println!("  Directory: {}", dir.path().display());
     println!("  Records:   {}", done.root.folder());
+    if let Some(remote) = Repo::new(dir.repo()).remote()? {
+        println!("  Shared:    {}", mask(&remote).text);
+    }
     Ok(())
 }

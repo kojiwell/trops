@@ -54,7 +54,11 @@ pub struct Setup {
 
 /// Can be run again at any time. It completes what is missing, and it adds a
 /// root when another workspace is given.
-pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupError> {
+pub fn setup(
+    dir: &TropsDir,
+    workspace: Option<Name>,
+    remote: Option<&str>,
+) -> Result<Setup, SetupError> {
     // Everything that can be refused is checked before anything is written.
     let config = existing_config(dir)?;
     let is_new_directory = config.is_none();
@@ -78,10 +82,14 @@ pub fn setup(dir: &TropsDir, workspace: Option<Name>) -> Result<Setup, SetupErro
     let _lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
     let repo = Repo::new(dir.repo());
     repo.init(&root.user, root.host.as_ref())?;
+    if let Some(remote) = remote {
+        repo.set_remote(&full_address(remote)?)?;
+    }
     if is_new_root {
         create_directory(&dir.repo().join(root.folder()))?;
         let json = serde_json::to_string(&root).expect("a root is always valid JSON");
         write(&dir.repo().join(&root_file), &(json + "\n"))?;
+        repo.include(&root)?;
     }
     repo.commit(&[&root_file], &format!("Set up {}", root.folder()))?;
 
@@ -118,6 +126,16 @@ pub fn existing_root(dir: &TropsDir, workspace: Option<Name>) -> Result<Root, Se
     } else {
         Err(SetupError::NotSetUp(root.folder(), advice))
     }
+}
+
+/// Git would look for `../shared.git` from its own directory.
+fn full_address(remote: &str) -> Result<String, SetupError> {
+    let path = Path::new(remote);
+    if path.is_absolute() || !path.exists() {
+        return Ok(remote.to_owned());
+    }
+    let path = std::path::absolute(path).map_err(io_error(path))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn root_of_this_user(host: Name, workspace: Option<Name>) -> Root {

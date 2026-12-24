@@ -63,6 +63,16 @@ impl TropsDir {
         self.0.join("state/repo.lock")
     }
 
+    /// Held during a sync.
+    pub fn sync_lock(&self) -> PathBuf {
+        self.0.join("state/sync.lock")
+    }
+
+    /// How the last sync ended.
+    pub fn sync_state(&self) -> PathBuf {
+        self.0.join("state/sync.json")
+    }
+
     /// The tags that are set in each session.
     pub fn tags_state(&self) -> PathBuf {
         self.0.join("state/tags")

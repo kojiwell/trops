@@ -23,6 +23,7 @@ pub mod setup;
 pub mod shell;
 pub mod show;
 pub mod since;
+pub mod sync;
 pub mod table;
 pub mod tags;
 pub mod tmux;

@@ -427,7 +427,7 @@ host2/</pre></div>
 ├── state/read/  <i># how far each AI has read</i>
 └── index.db     <i># search index, can be rebuilt</i></pre></div>
       <div style="display:grid; gap:12px; align-content:start">
-        <p><strong>Why <code>live/</code>:</strong> Git refuses to rebase while a log in the clone is changing. Sync copies it over.</p>
+        <p><strong>Why <code>live/</code>:</strong> Git cannot move the commits while a log in the clone is changing. Sync copies it over.</p>
         <p><strong>With NFS:</strong> <code>live/</code> and <code>repo/</code> are on NFS. The rest stays on the local disk.</p>
         <p><strong>Old records:</strong> grouped by month, and never deleted automatically at first.</p>
       </div>

@@ -260,7 +260,12 @@ Tags:      app#12
 Workspace: none
 Host:      host1
 Directory: /home/user1/.local/share/trops
+Shared:    git@host9:records.git
+Sync:      last 2026-12-24 10:00, 4 records to send
 ```
+
+- `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
+- Without a shared repository, `Shared` says so, and `Sync` is left out.
 
 If trops is not on in this shell, the first line says so. This is also the case in a shell that was started from one that records, because it does not record by itself.
 
