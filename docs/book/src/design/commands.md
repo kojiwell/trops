@@ -19,6 +19,19 @@ For the same reason, these draft names were replaced:
 | `--actor` | `--by human`, `--by ai` | A technical word; the log field is still called `actor` |
 | `--new` | `--unread` | Does not say since when |
 
+## The shell setup
+
+A program cannot change the shell that started it. `trops shell-init` therefore prints a shell function called `trops`, which handles `trops on` and `trops off` and passes everything else to the program.
+
+```sh
+eval "$(trops shell-init zsh)"    # in ~/.zshrc
+eval "$(trops shell-init bash)"   # in ~/.bashrc
+```
+
+- The session ID is in `TROPS_SESSION`, so programs started from the shell can find the session.
+- A shell started from another shell does not record until `trops on` is run in it, and then it gets its own session.
+- If the older trops is active in the shell, the new one does not start, and says why.
+
 ## The full set
 
 | Command | What it does |

@@ -4,7 +4,7 @@ trops records the commands you run and the files you change, without you having 
 
 This repository is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), written in Rust for macOS and Linux and built together with AI. The program is still called `trops`, and will replace the current one.
 
-> **Status:** early work. The design is decided, but the program does not record anything yet. So far, only `trops setup` works, which prepares the directory for the records.
+> **Status:** early work. The design is decided, but the program does not record anything yet. So far, `trops setup`, `trops on` and `trops off` work.
 
 ## What it will do
 
@@ -54,10 +54,16 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-To try `trops setup` without touching your own files, give it an empty directory:
+The tests also need `zsh`, and `bash` 4.4 or later.
+
+To try trops without touching your own files, give it an empty directory:
 
 ```sh
-TROPS_DIR=/tmp/trops-try target/debug/trops setup
+export TROPS_DIR=/tmp/trops-try
+target/debug/trops setup
+eval "$(target/debug/trops shell-init zsh)"   # or bash
+trops on
+trops off
 ```
 
 ## Documentation

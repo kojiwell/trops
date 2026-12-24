@@ -16,6 +16,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
+      # macOS already has it.
+      - name: Install zsh
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy zsh
       # Installs the version and components in rust-toolchain.toml.
       - run: rustup toolchain install
       - name: Formatting

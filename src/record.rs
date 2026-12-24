@@ -22,6 +22,18 @@ pub struct InvalidId(String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SessionId(String);
 
+impl SessionId {
+    /// A new ID. Eight characters are enough to make a repeated one unlikely.
+    pub fn random() -> Result<Self, getrandom::Error> {
+        const CHARACTERS: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+
+        let mut bytes = [0; 8];
+        getrandom::fill(&mut bytes)?;
+        let character = |byte: u8| char::from(CHARACTERS[usize::from(byte) % CHARACTERS.len()]);
+        Ok(Self(bytes.into_iter().map(character).collect()))
+    }
+}
+
 impl FromStr for SessionId {
     type Err = InvalidId;
 
