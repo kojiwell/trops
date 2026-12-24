@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::capture::Copy;
 use crate::config::TropsDir;
 use crate::files::{FileError, Store};
-use crate::git;
+use crate::git::{GitError, Repo};
 use crate::mask::mask;
 use crate::record::{Actor, Details, Output, RecordId, SessionId};
 use crate::session::{self, SessionError};
@@ -40,6 +40,8 @@ pub enum OutputError {
     },
     #[error(transparent)]
     File(#[from] FileError),
+    #[error(transparent)]
+    Git(#[from] GitError),
     #[error(transparent)]
     Session(#[from] SessionError),
     #[error(transparent)]
@@ -241,9 +243,12 @@ pub fn record(
     output: Text,
 ) -> Result<(), OutputError> {
     let session = &command.session;
+    // First, so that the record never points to something that is missing. The
+    // file is committed later, because its name is the ID of the record.
+    let blob = Repo::new(dir.repo()).store(output.text.as_bytes())?;
     let details = Details::Output(Output {
         of: command.clone(),
-        blob: git::blob_id(output.text.as_bytes()),
+        blob,
         bytes: output.bytes,
         omitted: output.omitted,
         masked: output.masked,

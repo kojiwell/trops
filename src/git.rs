@@ -101,6 +101,13 @@ impl Repo {
         self.run(["cat-file", "blob", blob])
     }
 
+    /// Stores content without a commit, and returns its ID. Git does not remove
+    /// it again, because it never tidies up this repository by itself.
+    pub fn store(&self, content: &[u8]) -> Result<String, GitError> {
+        let id = self.run_with_input(["hash-object", "-w", "--stdin", "--no-filters"], content)?;
+        Ok(String::from_utf8_lossy(&id).trim().to_owned())
+    }
+
     /// Commits these files, also when they were deleted. The caller makes sure
     /// that nobody else uses the repository at the same time. Does nothing if
     /// they are already committed as they are.

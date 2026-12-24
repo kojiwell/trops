@@ -299,3 +299,16 @@ fn colours_stay_when_only_the_screen_is_a_terminal() {
     screen.wait_for("ready> ");
     screen.type_keys("exit\n");
 }
+
+#[test]
+fn no_record_points_to_output_that_is_missing() {
+    let host = Host::new();
+    let run = host.shell(
+        "zsh",
+        "trops on\nmv trops/repo/.git away\ntrops capture -- echo a\nmv away trops/repo/.git\ntrops capture -- echo b",
+    );
+    assert_contains(&run.err, "this command was not fully recorded");
+    let outputs = outputs(&host);
+    assert_eq!(outputs.len(), 1, "{outputs:?}");
+    assert_contains(&text(&host, &outputs[0].1), "b\n");
+}
