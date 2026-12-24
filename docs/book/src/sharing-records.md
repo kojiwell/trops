@@ -44,6 +44,8 @@ trops show r9t4c2vb-2             # with the diffs, also from another host
 trops tag --id r9t4c2vb-2 'app#12'  # tag work of another host; needs trops on
 ```
 
+- `Received: 0 records` often means that a sync in the background was faster. The lines below it say how many records of each host are already here.
+- All hosts should use the same version of trops.
 - It is safe to stop a sync and run it again, and to work in other shells meanwhile.
 - If there is no network, nothing is lost. The records are sent with the next sync that works.
 - Before you shut down a host, run `trops sync` to send the last records at once. Otherwise they are sent the next time that you use trops there.

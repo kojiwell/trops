@@ -1226,6 +1226,13 @@ fn run_sync(background: bool) -> Result<(), Box<dyn Error>> {
         from => format!(" from {}", from.join(", ")),
     };
     println!("Received: {}{from}", records(done.received));
+    // Otherwise it looks as if the others had sent nothing, although a sync in
+    // the background was only faster.
+    if done.received == 0 {
+        for (root, count) in sync::received_until_now(&dir)? {
+            println!("          {} from {root} already here", records(count));
+        }
+    }
     for root in done.left_out {
         eprintln!(
             "trops: {root} was not sent, because another machine uses this name in the shared repository. Its records stay on this host. Start new sessions in your own workspace: trops on <workspace>"
