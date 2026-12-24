@@ -83,6 +83,15 @@ Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--l
 - **Ctrl-Z** does not stop a command inside `trops capture`.
 - It needs a session. If trops is not on, it says so and does not run the command.
 
+### Afterwards
+
+`trops capture --last` keeps the output of the last command, when `trops capture` was forgotten. It works only inside tmux. Elsewhere, trops shows how to run the command again with `trops capture`.
+
+- trops looks for the line with the last command in the window, and takes what is between it and the next prompt. It then shows the beginning and the end, and asks before anything is kept.
+- Commands that start with `trops` are skipped, so it still works after a look at `trops log`.
+- If the line is not found, trops says so and keeps nothing. This happens when it has scrolled out of the memory of tmux, when the window was cleared, and when the command ends with a masked secret, because the end of the secret is not known.
+- Masking and the limit are the same as above.
+
 ## Recording a file now
 
 `trops add` is for changes that trops cannot find by itself, for example those made by a script. Run it before and after the script to get a diff.

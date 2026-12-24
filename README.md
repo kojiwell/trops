@@ -99,6 +99,7 @@ trops show 5
 | `trops show <record>` | Show one record, with the diffs of its files |
 | `trops diff <file>` | Compare a file as it is now with the last recorded copy |
 | `trops capture -- <command>` | Run a command and keep its output. `trops show <record> --output` shows it |
+| `trops capture --last` | Keep the output of the last command afterwards. Works inside tmux |
 | `trops add <file>` | Record a file now, for example after a script changed it |
 
 `trops <command> --help` explains the options. Some things to know:
@@ -147,7 +148,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-The tests need both `zsh` and `bash` 4.4 or later.
+The tests need `zsh`, `bash` 4.4 or later, and `tmux`.
 
 To try a build without touching your own records, give it a directory of its own:
 

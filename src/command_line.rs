@@ -91,7 +91,8 @@ pub fn is_small(line: &str) -> bool {
         && commands.iter().all(|words| {
             let mut words = words.iter().map(|word| text(&word.letters));
             let program = words.find(|word| !is_assignment(word));
-            let is_capture = words.next().is_some_and(|word| word == "capture");
+            let is_capture = words.next().is_some_and(|word| word == "capture")
+                && words.next().is_none_or(|word| word != "--last");
             program.is_some_and(|program| {
                 SMALL.contains(&program.as_str()) && !(program == "trops" && is_capture)
             })
@@ -597,6 +598,7 @@ mod tests {
             "cd /tmp && ls; pwd",
             "LANG=C man ls",
             "trops tag 'app#12'",
+            "trops capture --last",
             "(cd / && ls)",
         ] {
             assert!(is_small(line), "{line}");

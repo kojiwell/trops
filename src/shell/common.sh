@@ -12,6 +12,12 @@ function trops {
         # TROPS_SESSION alone does not tell, because a shell inside this one
         # has it too and does not record.
         status) shift; "$__trops_program" status ${__trops_session:+--on} "$@" ;;
+        capture)
+            case "${2-}" in
+                --last) TROPS_PROMPT_LINES=$(__trops_prompt_lines) "$__trops_program" "$@" ;;
+                *) "$__trops_program" "$@" ;;
+            esac
+            ;;
         *) "$__trops_program" "$@" ;;
     esac
 }

@@ -216,7 +216,8 @@ pub fn attach(
     Ok(())
 }
 
-fn record(
+/// Adds a record for an output. The command was recorded before.
+pub fn record(
     dir: &TropsDir,
     actor: &Actor,
     command: &RecordId,

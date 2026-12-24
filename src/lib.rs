@@ -23,5 +23,6 @@ pub mod show;
 pub mod since;
 pub mod table;
 pub mod tags;
+pub mod tmux;
 pub mod users;
 pub mod view;
