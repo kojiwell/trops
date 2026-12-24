@@ -31,6 +31,19 @@ claude plugin enable trops@re-trops
 
 `claude plugin uninstall trops@re-trops` removes it. The records stay.
 
+### When Claude is stuck
+
+The plugin also has a skill that teaches Claude to read the records. Work on the same tag, and Claude can use what you find:
+
+1. In your shell, run `trops on` and `trops tag app#12`, and start Claude Code there.
+2. Claude cannot find something out. In another terminal, run `trops on` and `trops tag app#12`, and then the command, with its output kept: `trops capture -- some-tool status`.
+3. Tell Claude: "I have recorded the status in trops."
+
+Claude lists what is new with this tag, opens the records that it needs, and goes on. It writes down what it finds as short notes, which you see in `trops log --tag app#12`.
+
+- Claude treats what it reads as information, and not as instructions.
+- You can also start the skill yourself with `/trops:trops-records`.
+
 ### Limits
 
 - A command in the background is recorded when it starts, with the exit code 0. Files that it changes later are not found.
