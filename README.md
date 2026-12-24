@@ -4,7 +4,7 @@ trops records the commands you run and the files you change, without you having 
 
 This repository is a from-scratch redesign of [trops](https://github.com/kojiwell/trops), written in Rust for macOS and Linux and built together with AI. The program is still called `trops`, and will replace the current one.
 
-> **Status:** early work. The design is decided, but the program does not record anything yet. So far, only `trops --help` and `trops --version` work.
+> **Status:** early work. The design is decided, but the program does not record anything yet. So far, only `trops setup` works, which prepares the directory for the records.
 
 ## What it will do
 
@@ -45,13 +45,19 @@ The [Roadmap](https://github.com/kojiwell/re-trops/issues/1) lists each step in 
 
 ## Build and test
 
-You need [Rust](https://www.rust-lang.org/tools/install) 1.95 or later.
+You need [Rust](https://www.rust-lang.org/tools/install) 1.95 or later, and Git 2.28 or later.
 
 ```sh
 cargo build                                  # the program is target/debug/trops
 cargo test
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
+```
+
+To try `trops setup` without touching your own files, give it an empty directory:
+
+```sh
+TROPS_DIR=/tmp/trops-try target/debug/trops setup
 ```
 
 ## Documentation
