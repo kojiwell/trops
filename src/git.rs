@@ -178,6 +178,11 @@ impl Repo {
         Ok(())
     }
 
+    /// The newest commit on this host.
+    pub fn head(&self) -> Result<String, GitError> {
+        Ok(self.text(["rev-parse", "HEAD"])?.trim().to_owned())
+    }
+
     /// The newest commit of the shared branch that is known here.
     pub fn upstream(&self) -> Result<Option<String>, GitError> {
         let id = self.text(["for-each-ref", "--format=%(objectname)", UPSTREAM])?;
@@ -211,7 +216,7 @@ impl Repo {
     /// not use `git rebase`: if that is stopped halfway, the next commits can
     /// be lost. Here, the branch moves in one step at the end.
     pub fn rebase(&self, upstream: Option<&str>, own: &[Root]) -> Result<String, GitError> {
-        let head = self.text(["rev-parse", "HEAD"])?.trim().to_owned();
+        let head = self.head()?;
         let Some(upstream) = upstream else {
             return Ok(head);
         };
@@ -261,7 +266,7 @@ impl Repo {
 
     /// Keeps the commits up to now, also when they leave the branch.
     pub fn keep(&self, root: &Root) -> Result<(), GitError> {
-        let head = self.text(["rev-parse", "HEAD"])?.trim().to_owned();
+        let head = self.head()?;
         let name = format!("refs/trops/kept/{}/{head}", root.folder());
         self.run(["update-ref", &name, &head])?;
         Ok(())

@@ -274,6 +274,7 @@ fn stop_later(dir: TropsDir) {
 
 fn exchange(dir: &TropsDir, repo: &Repo, received: impl Fn()) -> Result<Exchanged, SyncError> {
     let before = repo.upstream()?;
+    let here = repo.head()?;
     let mut roots = own_roots(dir)?;
     let mut left_out = Vec::new();
     copy_logs(dir, repo, &roots)?;
@@ -331,10 +332,15 @@ fn exchange(dir: &TropsDir, repo: &Repo, received: impl Fn()) -> Result<Exchange
         left_out,
         ..Exchanged::default()
     };
+    let is_own = |root: &str| roots.iter().any(|own| own.folder() == root);
     for (root, records) in repo.new_lines(before.as_deref(), &head, "logs")? {
-        if roots.iter().any(|own| own.folder() == root) {
+        if is_own(&root) {
             exchanged.sent += records;
-        } else {
+        }
+    }
+    // Not since the last fetch, because `trops setup` fetches too.
+    for (root, records) in repo.new_lines(Some(&here), &head, "logs")? {
+        if !is_own(&root) {
             exchanged.received += records;
             exchanged.from.push(root);
         }
