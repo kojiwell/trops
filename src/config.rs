@@ -58,6 +58,15 @@ impl TropsDir {
         self.0.join("repo")
     }
 
+    /// The tags that are set in each session.
+    pub fn tags_state(&self) -> PathBuf {
+        self.0.join("state/tags")
+    }
+
+    pub fn tags(&self, session: &SessionId) -> PathBuf {
+        self.tags_state().join(format!("{session}.json"))
+    }
+
     /// How far each AI session has read.
     pub fn read_state(&self) -> PathBuf {
         self.0.join("state/read")

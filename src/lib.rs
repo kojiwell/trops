@@ -10,3 +10,4 @@ pub mod session;
 pub mod session_log;
 pub mod setup;
 pub mod shell;
+pub mod tags;
