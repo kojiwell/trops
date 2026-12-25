@@ -20,6 +20,7 @@ use trops::git::Repo;
 use trops::history::Log;
 use trops::hook::{ClaudeCode, Work};
 use trops::mask::mask;
+use trops::no_content::{self, NoContent};
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::removed::{self, Removed};
 use trops::root::{Name, Root};
@@ -190,6 +191,14 @@ enum Command {
     Remove {
         #[arg(value_name = "FILE", required = true)]
         files: Vec<PathBuf>,
+    },
+    /// Record changes in some directories without the content
+    ///
+    /// For example for source code, which is in a repository of its own. The
+    /// log then says which file changed and when, but trops keeps no copy.
+    NoContent {
+        #[command(subcommand)]
+        action: NoContentAction,
     },
     /// Set up this host
     ///
@@ -375,6 +384,22 @@ impl Command {
     }
 }
 
+#[derive(Subcommand)]
+enum NoContentAction {
+    /// Record changes below these directories without the content
+    Add {
+        #[arg(value_name = "DIRECTORY", required = true)]
+        directories: Vec<PathBuf>,
+    },
+    /// Record changes below these directories with the content again
+    Remove {
+        #[arg(value_name = "DIRECTORY", required = true)]
+        directories: Vec<PathBuf>,
+    },
+    /// Show the directories
+    List,
+}
+
 fn main() -> ExitCode {
     let command = Cli::parse().command;
     let is_recording = command.is_recording();
@@ -506,6 +531,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         }
         Command::Add { files } => run_add(&files)?,
         Command::Remove { files } => run_remove(&files)?,
+        Command::NoContent { action } => run_no_content(action)?,
         Command::Log(options) => run_log(options)?,
         Command::Show {
             record,
@@ -810,6 +836,7 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
                 continue;
             }
         };
+        let is_content_kept = added.change.is_some() && added.skipped.is_none();
         let result = match (added.change, added.skipped) {
             (None, _) => "has not changed since it was last recorded.".to_owned(),
             (Some(Change::Deleted), _) => "was recorded as deleted.".to_owned(),
@@ -819,6 +846,9 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
             }
         };
         println!("{} {result}", added.path.display());
+        if is_content_kept && NoContent::load(&dir)?.covers(&added.path)? {
+            println!("Its later changes are recorded without the content, as for its directory.");
+        }
         if removed::set(&dir, &added.path, false)? {
             println!("From now on, its changes are recorded again.");
         }
@@ -827,6 +857,65 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
         0 => Ok(()),
         1 => Err("one file was not recorded".into()),
         _ => Err(format!("{failed} files were not recorded").into()),
+    }
+}
+
+fn run_no_content(action: NoContentAction) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    // Finds out whether trops is set up.
+    setup::host(&dir)?;
+    let mut failed = false;
+    match action {
+        NoContentAction::Add { directories } => {
+            for directory in directories {
+                match no_content::add(&dir, &directory) {
+                    Ok((path, true)) => println!(
+                        "Changes below {} are recorded without the content from now on. Earlier records stay.",
+                        path.display()
+                    ),
+                    Ok((path, false)) => println!("{} was already on the list.", path.display()),
+                    Err(error) => {
+                        eprintln!("trops: {error}");
+                        failed = true;
+                    }
+                }
+            }
+        }
+        NoContentAction::Remove { directories } => {
+            for directory in directories {
+                let (path, was_there) = no_content::remove(&dir, &directory)?;
+                let shown = path.display();
+                if !was_there {
+                    eprintln!(
+                        "trops: {shown} is not on the list. To see it: trops no-content list"
+                    );
+                    failed = true;
+                } else if NoContent::load(&dir)?.covers(&path)? {
+                    println!(
+                        "{shown} was taken off the list, but it is still below another directory on it. To see it: trops no-content list"
+                    );
+                } else {
+                    println!(
+                        "Changes below {shown} are recorded with the content again from now on."
+                    );
+                }
+            }
+        }
+        NoContentAction::List => {
+            let list = NoContent::load(&dir)?;
+            for path in list.listed() {
+                println!("{path}");
+            }
+            if list.listed().next().is_none() {
+                eprintln!(
+                    "No directory is on the list, so all changes are recorded with the content."
+                );
+            }
+        }
+    }
+    match failed {
+        true => Err("the list was not changed for every directory".into()),
+        false => Ok(()),
     }
 }
 

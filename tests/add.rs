@@ -72,7 +72,10 @@ fn a_reason_is_given_when_the_content_is_left_out() {
         &run.out,
         "/large was recorded without its content, because it is larger than 1 MB.",
     );
-    let skipped: Vec<_> = files(&host).iter().map(|file| file.skipped).collect();
+    let skipped: Vec<_> = files(&host)
+        .iter()
+        .map(|file| file.skipped.clone())
+        .collect();
     assert_eq!(skipped, [Some(Skipped::Secret), Some(Skipped::TooLarge)]);
 }
 

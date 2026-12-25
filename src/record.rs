@@ -176,6 +176,14 @@ pub struct FileChange {
     pub after: Option<FileState>,
 }
 
+impl FileChange {
+    /// Why there is no content, if this has nothing to do with the file itself.
+    pub fn content_not_wanted(&self) -> Option<&Skipped> {
+        let skipped = self.skipped.as_ref();
+        skipped.filter(|reason| matches!(reason, Skipped::NoContent | Skipped::Other(_)))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Change {
@@ -197,7 +205,7 @@ impl fmt::Display for Change {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Skipped {
     /// On the list of secret files, or with a private key in it.
@@ -205,6 +213,11 @@ pub enum Skipped {
     /// This user was not allowed to read it.
     Unreadable,
     TooLarge,
+    /// In a directory on the list of `trops no-content`.
+    NoContent,
+    /// From a newer version of trops.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// Completes a sentence that starts with "because it".
@@ -214,6 +227,13 @@ impl fmt::Display for Skipped {
             Self::Secret => "is on the list of secret files or holds a private key",
             Self::Unreadable => "cannot be read by this user",
             Self::TooLarge => "is larger than 1 MB",
+            Self::NoContent => "is below a directory on the list of trops no-content",
+            Self::Other(reason) => {
+                return write!(
+                    f,
+                    "has the reason {reason:?}, which this version of trops does not know"
+                );
+            }
         })
     }
 }

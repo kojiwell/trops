@@ -38,6 +38,9 @@ pub enum Gap<'a> {
         from: Option<&'a FileState>,
         to: Option<&'a FileState>,
     },
+    /// The change before was recorded without the content, and this one shows
+    /// it again. Nobody knows whether it changed in between.
+    Content(&'a FileState),
 }
 
 /// One state of the file.
@@ -97,6 +100,9 @@ impl<'a> History<'a> {
             entry.gap = match last {
                 None => now.map(Gap::First),
                 Some(last) if last.after.as_ref() == now => None,
+                Some(last) if is_content_missing(last, entry.file) => {
+                    now.filter(|now| now.blob.is_some()).map(Gap::Content)
+                }
                 Some(last) => Some(Gap::Outside {
                     from: last.after.as_ref(),
                     to: now,
@@ -116,7 +122,7 @@ impl<'a> History<'a> {
                 is_recorded,
             };
             let gap = match entry.gap {
-                Some(Gap::First(state)) => Some(state),
+                Some(Gap::First(state) | Gap::Content(state)) => Some(state),
                 Some(Gap::Outside { to, .. }) => to,
                 None => None,
             };
@@ -170,6 +176,21 @@ impl<'a> History<'a> {
         let blob = state.and_then(|state| state.blob.as_deref());
         blob.map(|blob| self.short(blob)).unwrap_or_default().into()
     }
+}
+
+/// Whether the file is the same before a change as after the one before, except
+/// that one of them has no content because the user does not want it.
+fn is_content_missing(last: &FileChange, next: &FileChange) -> bool {
+    let (Some(old), Some(new)) = (&last.after, &next.before) else {
+        return false;
+    };
+    let is_missing = (old.blob.is_none() && last.content_not_wanted().is_some())
+        || (new.blob.is_none() && next.content_not_wanted().is_some());
+    let rest = |state: &FileState| FileState {
+        blob: None,
+        ..state.clone()
+    };
+    is_missing && rest(old) == rest(new)
 }
 
 /// The times have no parts of a second. If several sessions changed the file in
@@ -232,13 +253,14 @@ pub fn table(
         if let Some(gap) = &entry.gap {
             let (state, what) = match *gap {
                 Gap::First(state) => (Some(state), "(before the first record)"),
+                Gap::Content(state) => (Some(state), "(before, with its content)"),
                 Gap::Outside { to: None, .. } => (None, "(deleted outside trops)"),
                 Gap::Outside { from: None, to } => (to, "(created outside trops)"),
                 Gap::Outside { to, .. } => (to, "(changed outside trops)"),
             };
             let about = match *gap {
                 Gap::Outside { from, to } => metadata(from, to),
-                Gap::First(_) => String::new(),
+                Gap::First(_) | Gap::Content(_) => String::new(),
             };
             let empty = String::new;
             let version = history.version(state);
@@ -291,8 +313,8 @@ pub fn table(
 /// Such as `modified, 0644 -> 0600`.
 fn change(file: &FileChange) -> String {
     let mut text = file.change.to_string();
-    if let Some(skipped) = file.skipped {
-        text += reason(skipped);
+    if let Some(skipped) = &file.skipped {
+        text += &reason(skipped);
     }
     if file.change == Change::Modified {
         let more = metadata(file.before.as_ref(), file.after.as_ref());

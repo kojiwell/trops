@@ -37,6 +37,9 @@ A `file` record has a `skipped` field when a content ID is missing:
 | `secret` | the file is on [the list of secret files](#files-left-out-by-default) |
 | `unreadable` | the user was not allowed to read it |
 | `too-large` | it is over 1 MB |
+| `no-content` | it is below a directory [on the list of the user](commands.md#recording-changes-without-the-content) |
+
+A later version of trops can have more reasons. One that is not known is shown as it is. Versions up to 1.0.0-alpha.3 cannot do this: they leave out a line with `no-content`, and say that it could not be read.
 
 Example: a human session. Content IDs are shortened here; real records hold the full Git blob ID.
 
@@ -95,6 +98,7 @@ $TROPS_DIR/
 ├── state/before/    # files as they were before the command that is running
 ├── state/output/ # captured output of the command that is running
 ├── state/removed.json # files that are not recorded any more
+├── state/no-content.json # directories whose changes are recorded without the content
 ├── state/sync.json  # how the last sync ended
 ├── state/suspended/ # files of commands that were stopped with Ctrl-Z
 └── index.db         # search index; can be rebuilt at any time

@@ -193,8 +193,8 @@ pub(crate) struct File {
 impl File {
     pub fn new(file: &FileChange) -> Self {
         let mut about = file.change.to_string();
-        if let Some(skipped) = file.skipped {
-            about.push_str(reason(skipped));
+        if let Some(skipped) = &file.skipped {
+            about.push_str(&reason(skipped));
         }
         let who = |state: &FileState| format!("{}:{}", state.owner, state.group);
         let both = |before: Option<String>, after: String| match before {
@@ -232,12 +232,15 @@ impl File {
 }
 
 /// Why there is no content, to be added to the change.
-pub(crate) fn reason(skipped: Skipped) -> &'static str {
-    match skipped {
-        Skipped::Secret => ", secret",
-        Skipped::Unreadable => ", unreadable",
-        Skipped::TooLarge => ", too large",
-    }
+pub(crate) fn reason(skipped: &Skipped) -> String {
+    let reason = match skipped {
+        Skipped::Secret => "secret",
+        Skipped::Unreadable => "unreadable",
+        Skipped::TooLarge => "too large",
+        Skipped::NoContent => "no content",
+        Skipped::Other(reason) => &clean(reason),
+    };
+    format!(", {reason}")
 }
 
 /// A simple table where only the last column can be cut. Below each line comes
