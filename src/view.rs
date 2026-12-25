@@ -6,9 +6,8 @@ use jiff::Timestamp;
 
 use crate::command_line::is_small;
 use crate::history::Log;
-use crate::record::{
-    Actor, Details, FileChange, Output, Record, RecordId, Session, SessionId, Tag, Target,
-};
+use crate::record::{Actor, Details, FileChange, Output, Record, RecordId, Session, SessionId};
+use crate::tags::Changes;
 
 /// What to show.
 #[derive(Debug, Clone, Default)]
@@ -66,7 +65,7 @@ pub struct View<'a> {
 
 /// The matching rows of all logs, the oldest one first.
 pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
-    let added = tags_added(logs);
+    let changes = Changes::new(logs);
     let mut view = View::default();
     for log in logs {
         let id = &log.records[0].id.session;
@@ -105,7 +104,7 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
                 Details::Note(_) => Vec::new(),
                 Details::Session(_) | Details::Output(_) | Details::Tag(_) => continue,
             };
-            let tags = tags_of(record, &added);
+            let tags = changes.tags_of(record);
             let is_wanted = |tag: &String| filter.tags.contains(tag);
             if !(filter.tags.is_empty() || tags.iter().any(is_wanted))
                 || filter.by.is_some_and(|wanted| !wanted.is(&record.actor))
@@ -171,37 +170,7 @@ pub fn find<'a>(logs: &'a [Log], id: &RecordId) -> Option<Row<'a>> {
         record,
         session: &log.session,
         is_from_elsewhere: log.is_from_elsewhere,
-        tags: tags_of(record, &tags_added(logs)),
+        tags: Changes::new(logs).tags_of(record),
         files: files.collect(),
     })
-}
-
-/// The tags that were added afterwards, for each record and session.
-fn tags_added(logs: &[Log]) -> HashMap<&Target, Vec<&Tag>> {
-    let mut added: HashMap<&Target, Vec<&Tag>> = HashMap::new();
-    for record in logs.iter().flat_map(|log| &log.records) {
-        if let Details::Tag(tag) = &record.details {
-            added.entry(&tag.of).or_default().push(tag);
-        }
-    }
-    added
-}
-
-fn tags_of(record: &Record, added: &HashMap<&Target, Vec<&Tag>>) -> Vec<String> {
-    let mut tags = record.tags.clone();
-    for target in [
-        Target::Record(record.id.clone()),
-        Target::Session(record.id.session.clone()),
-    ] {
-        let added = added.get(&target).into_iter().flatten();
-        for tag in added
-            .filter(|tag| tag.covers(&record.id))
-            .flat_map(|tag| &tag.add)
-        {
-            if !tags.contains(tag) {
-                tags.push(tag.clone());
-            }
-        }
-    }
-    tags
 }

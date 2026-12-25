@@ -132,7 +132,11 @@ pub fn record(
         Details::Tag(tag) => {
             add("Tagged", Some(tag.of.to_string()));
             add("Through", tag.through.as_ref().map(ToString::to_string));
-            add("With", Some(tag.add.join(", ")));
+            add("With", (!tag.add.is_empty()).then(|| tag.add.join(", ")));
+            add(
+                "Removed",
+                (!tag.remove.is_empty()).then(|| tag.remove.join(", ")),
+            );
         }
     }
     let mut text = String::new();

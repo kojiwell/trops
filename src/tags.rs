@@ -1,13 +1,14 @@
 //! The tags of a session, and tags for earlier work.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::config::TropsDir;
-use crate::history;
-use crate::record::{Actor, Details, SessionId, Tag, Target};
+use crate::history::{self, Log};
+use crate::record::{Actor, Details, Record, RecordId, SessionId, Tag, Target};
 use crate::session::{self, SessionError};
 use crate::session_log::{self, LogError};
 
@@ -49,8 +50,14 @@ pub enum TagError {
     },
     #[error("there is no record or session {0}")]
     NotFound(Target),
-    #[error("{0} is from another host. To tag it from here, run trops on first")]
+    #[error("{0} is from another host. To change its tags from here, run trops on first")]
     Elsewhere(Target),
+    #[error("{0} is not set, so it cannot be removed")]
+    NotSet(String),
+    #[error("{0} does not have the tag {1}")]
+    NotTagged(Target, String),
+    #[error("{0} has no tags")]
+    Untagged(Target),
     #[error(transparent)]
     Log(#[from] LogError),
     #[error(transparent)]
@@ -85,27 +92,181 @@ pub fn write(dir: &TropsDir, session: &SessionId, tags: &[String]) -> Result<(),
         .map_err(|source| TagError::Io { path, source })
 }
 
-/// What was tagged by `add_to`.
+/// Takes some of the tags off, for new records of this session.
+pub fn unset(dir: &TropsDir, session: &SessionId, tags: Vec<TagName>) -> Result<(), TagError> {
+    let mut set = current(dir, session)?;
+    for name in names(tags) {
+        let Some(position) = set.iter().position(|tag| *tag == name) else {
+            return Err(TagError::NotSet(name));
+        };
+        set.remove(position);
+    }
+    write(dir, session, &set)
+}
+
+/// How `tag` records change the tags of other records.
+#[derive(Debug, Default)]
+pub struct Changes<'a>(HashMap<&'a Target, Vec<(&'a RecordId, &'a Tag)>>);
+
+impl<'a> FromIterator<&'a Record> for Changes<'a> {
+    fn from_iter<T: IntoIterator<Item = &'a Record>>(records: T) -> Self {
+        let mut changes = Self::default();
+        for record in records {
+            if let Details::Tag(tag) = &record.details {
+                changes
+                    .0
+                    .entry(&tag.of)
+                    .or_default()
+                    .push((&record.id, tag));
+            }
+        }
+        changes
+    }
+}
+
+impl<'a> Changes<'a> {
+    pub fn new(logs: &'a [Log]) -> Self {
+        logs.iter().flat_map(|log| &log.records).collect()
+    }
+
+    /// The tags that a record has now.
+    pub fn tags_of(&self, record: &Record) -> Vec<String> {
+        self.apply(&record.id, &record.tags)
+    }
+
+    /// The tags that the next record of a session gets, if these are set there.
+    pub fn tags_of_next(&self, session: &SessionId, set: &[String]) -> Vec<String> {
+        let next = RecordId {
+            session: session.clone(),
+            number: u64::MAX,
+        };
+        self.apply(&next, set)
+    }
+
+    fn apply(&self, id: &RecordId, own: &[String]) -> Vec<String> {
+        let targets = [
+            Target::Record(id.clone()),
+            Target::Session(id.session.clone()),
+        ];
+        let changes: Vec<_> = targets
+            .iter()
+            .filter_map(|target| self.0.get(target))
+            .flatten()
+            .collect();
+        let is_removed = |tag: &String| {
+            let mut removed = changes.iter().filter(|(_, change)| change.covers(id));
+            removed.any(|(_, change)| change.remove.contains(tag))
+        };
+        // This also ends a tag that was given to all records of a session.
+        let is_canceled = |tag: &String, by: &RecordId| {
+            let mut removed = changes.iter().filter(|(_, c)| c.remove.contains(tag));
+            removed.any(|(_, change)| change.cancels.contains(by))
+        };
+        let own = own.iter().filter(|tag| !is_removed(tag));
+        let mut tags: Vec<String> = own.cloned().collect();
+        for (by, change) in changes.iter().filter(|(_, change)| change.covers(id)) {
+            for tag in &change.add {
+                if !tags.contains(tag) && !is_canceled(tag, by) {
+                    tags.push(tag.clone());
+                }
+            }
+        }
+        tags
+    }
+
+    /// The records that add one of these tags to this session or record. For a
+    /// session, this includes the tags of single records.
+    fn adding(&self, target: &Target, tags: &[String]) -> Vec<RecordId> {
+        let is_about = |of: &Target| match (target, of) {
+            (Target::Session(session), Target::Record(id)) => id.session == *session,
+            (Target::Record(id), Target::Session(session)) => id.session == *session,
+            _ => target == of,
+        };
+        let about = self.0.iter().filter(|(of, _)| is_about(of));
+        let mut ids: Vec<RecordId> = about
+            .flat_map(|(_, changes)| changes)
+            .filter(|(_, change)| change.add.iter().any(|tag| tags.contains(tag)))
+            .map(|(id, _)| (*id).clone())
+            .collect();
+        ids.sort_by_key(|id| (id.session.to_string(), id.number));
+        ids
+    }
+}
+
+/// Which tags a session has.
+#[derive(Debug, Default)]
+pub struct OfSession {
+    /// New records get them.
+    pub new: Vec<String>,
+    /// Only some of the earlier records have them.
+    pub earlier: Vec<String>,
+}
+
+pub fn of_session(
+    dir: &TropsDir,
+    logs: &[Log],
+    session: &SessionId,
+) -> Result<OfSession, TagError> {
+    let changes = Changes::new(logs);
+    let new = changes.tags_of_next(session, &current(dir, session)?);
+    let log = logs
+        .iter()
+        .find(|log| log.records[0].id.session == *session);
+    let mut earlier = tags_of_all(&changes, log.into_iter().flat_map(|log| &log.records));
+    earlier.retain(|tag| !new.contains(tag));
+    Ok(OfSession { new, earlier })
+}
+
+/// The tags of the work in these records. Only work is found by its tag.
+fn tags_of_all<'a>(
+    changes: &Changes,
+    records: impl IntoIterator<Item = &'a Record>,
+) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for record in records {
+        if matches!(record.details, Details::Session(_) | Details::Tag(_)) {
+            continue;
+        }
+        for tag in changes.tags_of(record) {
+            if !all.contains(&tag) {
+                all.push(tag);
+            }
+        }
+    }
+    all
+}
+
+/// How to change the tags of earlier work.
+#[derive(Debug, Clone)]
+pub enum Edit {
+    Add(Vec<TagName>),
+    Remove(Vec<TagName>),
+    Clear,
+}
+
+/// What was changed by `change`.
 #[derive(Debug)]
-pub struct Tagged {
+pub struct Changed {
     /// Who worked in the session that was tagged, or that the record is in.
     pub actor: Actor,
     /// How many records the session had.
     pub records: usize,
+    /// The tags that were added or removed.
+    pub tags: Vec<String>,
 }
 
-/// Tags an earlier record or session. Nothing that was written is changed: a
-/// new record says what the tags belong to.
+/// Changes the tags of an earlier record or session. Nothing that was written
+/// is changed: a new record says what the tags belong to.
 ///
-/// A session can still be in use. The tags are then added to those that are set
-/// there, and the new record only covers what the session has up to now. So
+/// A session can still be in use. The tags that are set there are then changed
+/// too, and the new record only covers what the session has up to now. So
 /// whoever works in it sees the tags, and can replace them for the next task.
-pub fn add_to(
+pub fn change(
     dir: &TropsDir,
     session: Option<SessionId>,
     target: Target,
-    tags: Vec<TagName>,
-) -> Result<Tagged, TagError> {
+    edit: Edit,
+) -> Result<Changed, TagError> {
     let owner = match &target {
         Target::Session(id) => id,
         Target::Record(id) => &id.session,
@@ -131,14 +292,53 @@ pub fn add_to(
         None if log.is_from_elsewhere => return Err(TagError::Elsewhere(target)),
         None => (owner.clone(), Actor::Human),
     };
-    let tagged = Tagged {
-        actor: log.records[0].actor.clone(),
-        records: log.records.len(),
+
+    let changes = Changes::new(&logs);
+    // What is set on another host cannot be changed from here.
+    let in_use = match &target {
+        Target::Session(id) if !log.is_from_elsewhere => Some(id),
+        _ => None,
     };
-    let add = names(tags);
-    let through = match &target {
-        Target::Session(id) if !log.is_from_elsewhere => {
-            let mut tags = current(dir, id)?;
+    let set = match in_use {
+        Some(id) => current(dir, id)?,
+        None => Vec::new(),
+    };
+    let had = || {
+        let records = log.records.iter().filter(|record| match &target {
+            Target::Session(_) => true,
+            Target::Record(id) => record.id == *id,
+        });
+        let mut had = match &target {
+            Target::Session(id) => changes.tags_of_next(id, &set),
+            Target::Record(_) => Vec::new(),
+        };
+        for tag in tags_of_all(&changes, records) {
+            if !had.contains(&tag) {
+                had.push(tag);
+            }
+        }
+        had
+    };
+    let (add, remove) = match edit {
+        Edit::Add(tags) => (names(tags), Vec::new()),
+        Edit::Remove(tags) => {
+            let (remove, had) = (names(tags), had());
+            if let Some(tag) = remove.iter().find(|tag| !had.contains(tag)) {
+                return Err(TagError::NotTagged(target, tag.clone()));
+            }
+            (Vec::new(), remove)
+        }
+        Edit::Clear => match had() {
+            had if had.is_empty() => return Err(TagError::Untagged(target)),
+            had => (Vec::new(), had),
+        },
+    };
+    let cancels = changes.adding(&target, &remove);
+
+    let through = match in_use {
+        Some(id) => {
+            let mut tags = set.clone();
+            tags.retain(|tag| !remove.contains(tag));
             for tag in &add {
                 if !tags.contains(tag) {
                     tags.push(tag.clone());
@@ -146,24 +346,30 @@ pub fn add_to(
             }
             write(dir, id, &tags)?;
             // Read again only now: a command that ended in the meantime either
-            // has the tags already, or is covered.
+            // has the new tags already, or is covered.
             let contents = session_log::read(&dir.live_log(id))?;
-            contents
-                .records
-                .into_iter()
-                .map(|record| record.id)
-                .next_back()
+            contents.records.last().map(|record| record.id.clone())
         }
-        // What is set on another host cannot be changed from here.
-        _ => None,
+        // Work that is not here yet has the tags that are set on that host.
+        None if matches!(target, Target::Session(_)) && !remove.is_empty() => {
+            log.records.last().map(|record| record.id.clone())
+        }
+        None => None,
+    };
+    let changed = Changed {
+        actor: log.records[0].actor.clone(),
+        records: log.records.len(),
+        tags: if remove.is_empty() { &add } else { &remove }.clone(),
     };
     let details = Details::Tag(Tag {
         of: target,
         add,
+        remove,
+        cancels,
         through,
     });
     session::append(dir, session, actor, details)?;
-    Ok(tagged)
+    Ok(changed)
 }
 
 /// Without repeated ones.

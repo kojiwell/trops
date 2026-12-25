@@ -246,19 +246,26 @@ pub struct Note {
     pub text: String,
 }
 
-/// Adds tags to something that was recorded earlier.
+/// Adds tags to something that was recorded earlier, or takes them off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tag {
     pub of: Target,
+    /// Always written, because older versions cannot read a record without it.
     pub add: Vec<String>,
-    /// The last record of the session that gets the tags. Later ones have what
-    /// is set in the session. Without it, all records get them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
+    /// The earlier `tag` records that no longer give the removed tags. The time
+    /// would not be enough, because the clocks of two hosts can differ.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cancels: Vec<RecordId>,
+    /// The last record of the session that this is about. Later ones have what
+    /// is set in the session. Without it, it is about all records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<RecordId>,
 }
 
 impl Tag {
-    /// Whether this record gets the tags.
+    /// Whether the tags of this record change.
     pub fn covers(&self, record: &RecordId) -> bool {
         match &self.of {
             Target::Record(id) => id == record,

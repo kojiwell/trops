@@ -401,7 +401,7 @@ some-tool --password [masked]    <i># what is recorded</i></pre></div>
     <div class="thirds" style="gap:28px">
       <div><h3>On every record</h3><p>Version, ID, time, kind, actor and tags. The ID is the session ID plus a number.</p></div>
       <div><h3>Six kinds</h3><p><code>session</code>, <code>command</code>, <code>file</code>, <code>output</code>, <code>note</code> and <code>tag</code>. <code>of</code> links one to another.</p></div>
-      <div><h3>Tags can come later</h3><p>A <code>tag</code> record adds one to an earlier record or session. Old lines never change.</p></div>
+      <div><h3>Tags can come later</h3><p>A <code>tag</code> record adds one to an earlier record or session, or takes it off. Old lines never change.</p></div>
     </div>
     <p class="soft">To read a log by hand, use <code>jq</code>. A sample to try is in <code>docs/examples/k7m2q9x4.jsonl</code>.</p>
   </div>
@@ -493,7 +493,7 @@ host2/</pre></div>
       <div class="cmd d"><b>Every day</b>
 <pre style="font-size:17px">trops on [workspace]   <i># start, or: ontrops</i>
 trops tag 'app#12'     <i># tag from now on</i>
-trops tag --clear      <i># remove tags</i>
+trops tag --remove x   <i># or --clear for all</i>
 trops off              <i># stop, or: offtrops</i></pre></div>
       <div class="cmd d"><b>Look back</b>
 <pre style="font-size:17px">trops log              <i># current tag, or session</i>
@@ -504,7 +504,7 @@ trops diff &lt;file&gt;      <i># what the last change did</i></pre></div>
 <pre style="font-size:17px">trops capture -- &lt;command&gt;  <i># keep the output</i>
 trops capture --last        <i># afterwards</i>
 trops note '&lt;text&gt;'
-trops tag 'app#12' --id &lt;id&gt;  <i># earlier work</i>
+trops tag 'app#12' --id &lt;id&gt;  <i># earlier work; also --remove</i>
 trops add &lt;file&gt;        <i># record a file now</i></pre></div>
       <div class="cmd d"><b>Set up and share</b>
 <pre style="font-size:17px">trops setup [--workspace &lt;name&gt;] [--remote &lt;url&gt;]

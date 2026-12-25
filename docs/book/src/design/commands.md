@@ -55,7 +55,7 @@ trops looks at the files that a command line names, before the command starts an
 |---|---|
 | `trops on [workspace]` | Start recording in this shell (alias: `ontrops`); `--by ai --tool <name>` starts a session for an AI |
 | `trops off` | Stop recording (alias: `offtrops`) |
-| `trops tag '<tag>'` | Tag the work from now on; `--clear` removes tags, `--id <id>` tags an earlier record or session |
+| `trops tag '<tag>'` | Tag the work from now on; `--remove '<tag>'` and `--clear` take tags off, `--id <id>` is for an earlier record or session |
 | `trops log` | Show this session as a table |
 | `trops files` | List the files that were recorded |
 | `trops log <file>` | Show the history of one file |
@@ -178,6 +178,7 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 
 - `trops tag 'app#12'` replaces the tags that were set before. Several can be given: `trops tag 'app#12' 'app#13'`.
 - `trops tag` alone shows the tags that are set.
+- `trops tag --remove 'app#12'` takes one of them off, and `--clear` all. `--remove` can be given several times.
 - When an AI sets or clears its tags, trops names the session, so that it is clear that the shell of the person was not tagged: `New records of session p3w8d5nh (some-agent) get: app#13`.
 - The tags belong to the session, so other sessions keep their own.
 - A tag has no spaces and no commas.
@@ -185,6 +186,23 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 - A session of this host that is tagged with `--id` can still be in use. The tag is therefore also added to those that are set there, so that `trops status` and `trops log --unread` in that session know it. This is how a person gives a tag to a running AI.
 - The `tag` record covers what the session has done up to then. What it does next has the tags that are set, so `trops tag 'app#13'` or `--clear` in that session ends the tag there.
 - For a session of another host, the tag is for all of its records, also later ones, because what is set there cannot be changed from here.
+
+### Take a tag off earlier work
+
+A tag that was given by mistake can be removed from an earlier record or session:
+
+```sh
+trops tag --id k7m2q9x4-2 --remove 'app#12'   # from one record
+trops tag --id k7m2q9x4 --remove 'app#12'     # from a session, and all of its records
+trops tag --id k7m2q9x4 --clear               # all tags
+```
+
+- Nothing that was written is changed. A new `tag` record says which tags are taken off, and trops says what it did: `Removed app#12 from session k7m2q9x4 (human, 9 records).`
+- It does not matter whether the tag was set when the work was done, or was given later. It can also be given again.
+- If the session is of this host, the tag is also taken off those that are set there. For a session of another host, this is not possible: if the tag is still set there, later work gets it.
+- If the work does not have the tag, trops says so and records nothing.
+- **A tag for a whole session:** version 1.0.0-alpha.1 and other hosts give a tag to all records of a session, also later ones. `trops tag` says so if that is the case in this session, and `--id <session> --remove` ends it.
+- All hosts need a version of trops that knows this. An older one ignores it, and still shows the tag.
 
 ## What `trops log` shows
 
@@ -294,6 +312,7 @@ Shared:    git@host9:records.git
 Sync:      last 2026-12-24 10:00, 4 records to send
 ```
 
+- `Tags` are those that new records get. `Old tags` is added if earlier records of the session have others.
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
 - Without a shared repository, `Shared` says so, and `Sync` is left out.
 - A warning is added on the error output if the directory was set up on another host. See [Hosts with the same home directory](../sharing-records.md#hosts-with-the-same-home-directory).
