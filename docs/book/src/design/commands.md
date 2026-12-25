@@ -73,7 +73,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops record-file <file>` | Used by hooks and editors: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
-Options for `trops log`: `--tag`, `--session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
+Options for `trops log`: `--tag`, `--session`, `--this-session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
 
 ## Keeping the output of a command
 
@@ -202,7 +202,22 @@ TIME      ID  EXIT  COMMAND              FILES
 - **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`.
 - **Time:** local time. The date is added if not everything is from today.
 - **Width:** the table fits the terminal. If there is no room for the files next to the commands, they are shown below them. Long commands lose their end, and long paths lose their start. Nothing is cut when the output goes to a file or another program.
-- **Which session:** the one of this shell. If trops is not on, it is the session that started last.
+- **Which work:** if tags are set, all work with any of them, as described [below](#the-work-with-the-current-tag). Otherwise the session of this shell. If trops is not on, it is the session that started last.
+
+### The work with the current tag
+
+Whoever has set a tag usually wants to see the work on that task, also what an AI, another terminal or another host did. So in a session with tags, `trops log` alone shows that work from all sessions, without typing the tag again:
+
+```text
+This is the work with app#12 from all sessions.
+2 rows of this session without app#12 are not shown. Use --this-session to see this session.
+```
+
+- **The messages** are on the error output. The second one is for work from before the tag was set, which would otherwise be missed without a word.
+- **The newest 50 rows** are shown, because a task can go on for weeks. trops says how many earlier ones there are. `--limit` changes the number, and `--tag 'app#12'` shows all.
+- **`--this-session`** shows only this session. It can be used together with the options below.
+- **With `--session`, `--tag`, `--host`, `--by`, `--since` or a file,** the tags that are set make no difference.
+- **`--json` and `--markdown`** choose the same rows.
 
 ### Finding work in other sessions
 
@@ -211,7 +226,7 @@ TIME      ID  EXIT  COMMAND              FILES
 | Option | Shows |
 |---|---|
 | `--tag 'app#12'` | work with this tag, including tags that were added afterwards |
-| `--session <id>` | one session |
+| `--session <id>`, `--this-session` | one session, or that of this shell |
 | `--host host1` | work on one host |
 | `--by human`, `--by ai` | the work of people, or that of AI tools |
 | `--since <time>` | work since then: `30m`, `2h`, `3d`, `1w`, `10:00` (today), `2026-12-24` or `'2026-12-24 10:00'` |

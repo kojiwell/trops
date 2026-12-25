@@ -70,9 +70,10 @@ enum Command {
     Off,
     /// Show the recorded work as a table
     ///
-    /// Shows the session of this shell, or the one that started last if trops
-    /// is not on. With --tag, --host, --by or --since, looks at all sessions.
-    /// Small commands such as ls are left out.
+    /// If tags are set, shows the newest work with them from all sessions.
+    /// Otherwise shows the session of this shell, or the one that started last
+    /// if trops is not on. With --tag, --host, --by or --since, looks at all
+    /// sessions. Small commands such as ls are left out.
     Log(LogOptions),
     /// Show one record in detail, with the changes in its files
     Show {
@@ -323,6 +324,9 @@ struct LogOptions {
     /// Only this session
     #[arg(long, value_name = "ID")]
     session: Option<SessionId>,
+    /// Only the session of this shell, also when it has a tag
+    #[arg(long, conflicts_with_all = ["session", "unread"])]
+    this_session: bool,
     /// Only work on this host
     #[arg(long, value_name = "NAME")]
     host: Option<Name>,
@@ -503,7 +507,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let since = since.map(|since| since.timestamp(now, &zone));
             let filter = Filter {
                 session,
-                tag: tag.map(String::from),
+                tags: tag.map(String::from).into_iter().collect(),
                 by,
                 since: since.transpose()?,
                 all: true,
@@ -841,11 +845,18 @@ fn run_remove(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
+/// How many rows `trops log` shows of the work with the tags of the session.
+/// Nobody asked for that work by name, and it can go back for weeks.
+const ROWS_OF_CURRENT_TAGS: usize = 50;
+
+fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     // The log on this host can be shown in any case. `trops status` says why
     // a sync did not work.
     if let Err(error) = sync::start(&trops_dir()?) {
         eprintln!("trops: cannot sync: {error}");
+    }
+    if options.this_session {
+        options.session = Some(required_session()?);
     }
     if let Some(file) = &options.file {
         return run_file_log(file, &options);
@@ -858,14 +869,24 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
         || options.host.is_some()
         || options.by.is_some()
         || options.since.is_some();
-    let session = match (options.session, current_session()?) {
+    let current = current_session()?;
+    // Whoever has set a tag wants to see all work on that task, not only what
+    // was done in this shell.
+    let current_tags = match &current {
+        Some(session) if options.session.is_none() && !is_everywhere => {
+            tags::current(&trops_dir()?, session)?
+        }
+        _ => Vec::new(),
+    };
+    let is_by_current_tags = !current_tags.is_empty();
+    let session = match (options.session, current.clone()) {
         (Some(session), _) => {
             if !logs.iter().any(|log| log.records[0].id.session == session) {
                 return Err(format!("there is no session {session}").into());
             }
             Some(session)
         }
-        (None, _) if is_everywhere => None,
+        (None, _) if is_everywhere || is_by_current_tags => None,
         (None, Some(session)) => Some(session),
         (None, None) => {
             let last =
@@ -877,16 +898,37 @@ fn run_log(options: LogOptions) -> Result<(), Box<dyn Error>> {
     let since = options.since.map(|since| since.timestamp(now, &zone));
     let filter = Filter {
         session,
-        tag: options.tag.map(String::from),
+        tags: match options.tag {
+            Some(tag) => vec![tag.into()],
+            None => current_tags,
+        },
         host: options.host.map(String::from),
         by: options.by,
         since: since.transpose()?,
-        limit: options.limit.map(NonZeroUsize::get),
+        limit: match options.limit {
+            Some(limit) => Some(limit.get()),
+            None => is_by_current_tags.then_some(ROWS_OF_CURRENT_TAGS),
+        },
         all: options.all,
     };
     let view = view::select(&logs, &filter);
     print_rows(&logs, &view.rows, zone, options.json, options.markdown)?;
-    warn_of_earlier(view.earlier);
+    if is_by_current_tags {
+        let names = filter.tags.join(" or ");
+        eprintln!("This is the work with {names} from all sessions.");
+        warn_of_other_rows(&logs, current, &filter);
+    }
+    match view.earlier {
+        0 => {}
+        earlier if is_by_current_tags && options.limit.is_none() => {
+            let rows = match earlier {
+                1 => "One earlier row is".to_owned(),
+                earlier => format!("{earlier} earlier rows are"),
+            };
+            eprintln!("{rows} not shown. Use --limit <NUMBER> to see more.");
+        }
+        earlier => warn_of_earlier(earlier),
+    }
     match view.hidden {
         0 => {}
         1 => eprintln!("One small command is not shown. Use --all to see it."),
@@ -913,7 +955,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
         .map(|since| since.timestamp(now, &zone));
     let filter = Filter {
         session: options.session.clone(),
-        tag: options.tag.clone().map(String::from),
+        tags: options.tag.clone().map(String::from).into_iter().collect(),
         by: options.by,
         since: since.transpose()?,
         all: true,
@@ -969,6 +1011,24 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
     warn_of_earlier(earlier);
     warn_of_unreadable(&logs);
     Ok(())
+}
+
+/// Work from before the tag was set would otherwise be missed without a word.
+fn warn_of_other_rows(logs: &[Log], session: Option<SessionId>, filter: &Filter) {
+    let of_session = Filter {
+        session,
+        all: filter.all,
+        ..Filter::default()
+    };
+    let rows = view::select(logs, &of_session).rows;
+    let is_other = |row: &&Row| !row.tags.iter().any(|tag| filter.tags.contains(tag));
+    let names = filter.tags.join(" or ");
+    let rows = match rows.iter().filter(is_other).count() {
+        0 => return,
+        1 => format!("One row of this session without {names} is"),
+        others => format!("{others} rows of this session without {names} are"),
+    };
+    eprintln!("{rows} not shown. Use --this-session to see this session.");
 }
 
 fn warn_of_earlier(earlier: usize) {

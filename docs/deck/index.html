@@ -193,7 +193,7 @@ ping host2
 
 trops off            <i># stop recording</i></pre></div>
       <div class="cmd d"><b>Look back</b>
-<pre><i># this session</i>
+<pre><i># the current tag, or this session</i>
 trops log
 
 <i># every session and host with this tag</i>
@@ -496,7 +496,7 @@ trops tag 'app#12'     <i># tag from now on</i>
 trops tag --clear      <i># remove tags</i>
 trops off              <i># stop, or: offtrops</i></pre></div>
       <div class="cmd d"><b>Look back</b>
-<pre style="font-size:17px">trops log              <i># this session, as a table</i>
+<pre style="font-size:17px">trops log              <i># current tag, or session</i>
 trops log --tag 'app#12'  <i># all hosts</i>
 trops show &lt;record&gt;    <i># details and diff</i>
 trops diff &lt;file&gt;      <i># what the last change did</i></pre></div>
@@ -515,7 +515,7 @@ trops status    <i># workspace, session, tags, sync</i></pre></div>
     <div class="cmd d"><b>For hooks and skills</b>
 <pre style="font-size:17px">trops record-command --by ai --tool &lt;name&gt; --exit &lt;code&gt; -- '&lt;command&gt;'
 trops log --unread --json      trops show &lt;record&gt; --output --json</pre></div>
-    <p class="soft" style="font-size:18px">Options for <code>trops log</code>: <code>--tag --session --host --by --since --limit --all --markdown --json --unread</code></p>
+    <p class="soft" style="font-size:18px">Options for <code>trops log</code>: <code>--tag --session --this-session --host --by --since --limit --all --markdown --json --unread</code></p>
   </div>
 </section>
 

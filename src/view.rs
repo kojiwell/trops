@@ -14,7 +14,8 @@ use crate::record::{
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
     pub session: Option<SessionId>,
-    pub tag: Option<String>,
+    /// Work with any of them. Without one, all work.
+    pub tags: Vec<String>,
     pub host: Option<String>,
     pub by: Option<By>,
     pub since: Option<Timestamp>,
@@ -105,10 +106,8 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
                 Details::Session(_) | Details::Output(_) | Details::Tag(_) => continue,
             };
             let tags = tags_of(record, &added);
-            if filter
-                .tag
-                .as_ref()
-                .is_some_and(|wanted| !tags.contains(wanted))
+            let is_wanted = |tag: &String| filter.tags.contains(tag);
+            if !(filter.tags.is_empty() || tags.iter().any(is_wanted))
                 || filter.by.is_some_and(|wanted| !wanted.is(&record.actor))
                 || filter.since.is_some_and(|since| record.time < since)
             {
