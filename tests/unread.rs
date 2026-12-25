@@ -200,3 +200,21 @@ fn a_tag_is_needed() {
     assert_contains(&logs.run(&[]).1, "trops log --unread --tag <tag>");
     assert_contains(&logs.run(&["--by", "ai"]).1, "cannot be used with");
 }
+
+#[test]
+fn a_tag_that_was_removed_and_given_again() {
+    let logs = Logs::new();
+    logs.start("aaaa");
+    logs.start("bbbb");
+    logs.command("aaaa-2", 10, TAG);
+    logs.command("aaaa-3", 11, TAG);
+    let remove = r#""kind":"tag","of":"aaaa-2","add":[],"remove":["app#12"]"#;
+    logs.add("bbbb-2", 12, "", remove);
+    logs.expect(&[], &["aaaa-3"]);
+    logs.expect(&[], &[]);
+
+    // It was not shown so far.
+    logs.tag("bbbb-3", "aaaa-2");
+    logs.expect(&[], &["aaaa-2"]);
+    logs.expect(&[], &[]);
+}

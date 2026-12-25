@@ -888,6 +888,21 @@ fn a_record_of_another_host_can_be_tagged() {
         let table = text(&trops(host, &["log", "--tag", "app#12"]).stdout);
         assert_contains(&table, "echo 1 > f");
     }
+
+    // The clocks of the hosts do not matter for what is removed.
+    let session = id.split_once('-').unwrap().0;
+    let run = two.shell(
+        "bash",
+        &format!("trops on\ntrops tag --id {session} --remove app#12"),
+    );
+    assert_contains(&run.out, &format!("Removed app#12 from session {session}"));
+    sync(&two);
+    sync(&one);
+    for host in [&one, &two] {
+        let output = trops(host, &["log", "--tag", "app#12"]);
+        assert_eq!(text(&output.stdout), "");
+        assert_contains(&text(&output.stderr), "Nothing to show.");
+    }
 }
 
 /// An AI goes on with the work of another host.

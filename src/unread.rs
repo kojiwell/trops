@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::TropsDir;
 use crate::history::Log;
-use crate::record::{Details, SessionId, Tag, Target};
+use crate::record::{Details, SessionId, Target};
+use crate::tags::Changes;
 use crate::view::Row;
 
 #[derive(Debug, thiserror::Error)]
@@ -80,7 +81,7 @@ impl State {
         let mut unread_for = vec![HashSet::new(); tags.len()];
         for (tag, unread) in tags.iter().zip(&mut unread_for) {
             let position = self.0.entry(tag.clone()).or_default();
-            let had_tag = position.tagged(logs, tag);
+            let changes = position.changes(logs);
             for row in rows.iter().filter(|row| row.tags.contains(tag)) {
                 let id = &row.record.id;
                 // Output can be added to a command that was read before.
@@ -88,8 +89,7 @@ impl State {
                 let outputs = row.outputs.iter().map(|(record, _)| record);
                 let last = files.chain(outputs).map(|record| record.id.number).max();
                 let was_there = last.unwrap_or(0).max(id.number) <= position.last(&id.session);
-                let had_tag =
-                    row.record.tags.contains(tag) || had_tag.iter().any(|added| added.covers(id));
+                let had_tag = changes.tags_of(row.record).contains(tag);
                 if !(was_there && had_tag) || position.rest.contains(&id.to_string()) {
                     unread.insert(id.clone());
                 }
@@ -115,15 +115,11 @@ impl Position {
         self.read.get(&session.to_string()).copied().unwrap_or(0)
     }
 
-    /// What had been given this tag afterwards at the time of the last read.
-    fn tagged<'a>(&self, logs: &'a [Log], tag: &String) -> Vec<&'a Tag> {
+    /// How tags had been changed afterwards at the time of the last read.
+    fn changes<'a>(&self, logs: &'a [Log]) -> Changes<'a> {
         let records = logs.iter().flat_map(|log| &log.records);
         records
             .filter(|record| record.id.number <= self.last(&record.id.session))
-            .filter_map(|record| match &record.details {
-                Details::Tag(added) if added.add.contains(tag) => Some(added),
-                _ => None,
-            })
             .collect()
     }
 
@@ -135,11 +131,11 @@ impl Position {
             if record.tags.contains(tag) {
                 sessions.insert(&record.id.session);
             }
-            if let Details::Tag(added) = &record.details
-                && added.add.contains(tag)
+            if let Details::Tag(change) = &record.details
+                && (change.add.contains(tag) || change.remove.contains(tag))
             {
                 sessions.insert(&record.id.session);
-                sessions.insert(match &added.of {
+                sessions.insert(match &change.of {
                     Target::Session(session) => session,
                     Target::Record(id) => &id.session,
                 });

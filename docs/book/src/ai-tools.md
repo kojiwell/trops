@@ -21,7 +21,7 @@ trops log --by ai
 - **Edits** that Claude makes without a command are recorded with their difference.
 - **Session:** each session of Claude Code gets a trops session. If you start it in a shell where trops is on, it gets the tags and the workspace of that shell. Otherwise it is recorded without tags.
 - **In a running Claude Code,** recording starts with the next command. That session gets the tags that are set at that moment in the shell that it was started from. To set another tag, tell Claude: "Run `trops tag app#12`". It then applies to the session of Claude, and not to your shell.
-- **To tag a running AI yourself,** look for its ID in `trops status`, and run `trops tag --id <ID> 'app#12'` in any terminal. This tags what it has done and what it does next.
+- **To tag a running AI yourself,** look for its ID in `trops status`, and run `trops tag --id <ID> 'app#12'` in any terminal. This tags what it has done and what it does next. If it was the wrong tag, `trops tag --id <ID> --remove 'app#12'` takes it off again.
 - **To go on to another task** in the same session, also after `claude --resume`, tell Claude: "Run `trops tag app#13`". This replaces the tags for what comes next. Earlier work keeps its tags.
 - **For one project only:** if you install the plugin with `--scope local`, it only works when Claude Code is started in that directory.
 - **Problems:** trops never stops Claude Code. You see a message if something could not be recorded.

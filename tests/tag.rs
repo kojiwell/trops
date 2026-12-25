@@ -123,6 +123,9 @@ fn wrong_use_is_refused() {
         &["tag", "a,b"],
         &["tag", ""],
         &["tag", "--clear", "a"],
+        &["tag", "--clear", "--remove", "a"],
+        &["tag", "a", "--remove", "b"],
+        &["tag", "--remove", "a,b"],
         &["tag", "--id", "k7m2q9x4"],
         // Trops is not on.
         &["tag", "a"],
@@ -131,4 +134,175 @@ fn wrong_use_is_refused() {
         let output = host.command(TROPS).args(args).output().unwrap();
         assert!(!output.status.success(), "{args:?}");
     }
+}
+
+/// One session with commands, and what trops says about it.
+struct Session {
+    host: Host,
+    id: String,
+}
+
+impl Session {
+    fn new(lines: &str) -> Self {
+        let host = Host::new();
+        host.shell("zsh", lines);
+        let id = host.logs()[0][0].id.session.to_string();
+        Self { host, id }
+    }
+
+    /// Also runs commands that need trops to be on.
+    fn trops(&self, args: &[&str]) -> (bool, String) {
+        let mut command = self.host.command(TROPS);
+        let output = command.args(args).env("TROPS_SESSION", &self.id).output();
+        let output = output.unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(text).unwrap())
+    }
+
+    #[track_caller]
+    fn works(&self, args: &[&str]) -> String {
+        let (is_ok, text) = self.trops(args);
+        assert!(is_ok, "{args:?}: {text}");
+        text
+    }
+
+    #[track_caller]
+    fn fails(&self, args: &[&str]) -> String {
+        let (is_ok, text) = self.trops(args);
+        assert!(!is_ok, "{args:?}: {text}");
+        text
+    }
+
+    /// Records one more command.
+    fn record(&self, line: &str) {
+        self.works(&["record-command", "--exit", "0", "--", line]);
+    }
+
+    /// The commands that are found by this tag.
+    fn found(&self, tag: &str) -> Vec<String> {
+        let json = self.works(&["log", "--all", "--json", "--tag", tag]);
+        let lines = json.lines().filter(|line| line.starts_with('{'));
+        lines
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter_map(|record| Some(record["command"].as_str()?.to_owned()))
+            .filter(|command| command.starts_with("echo"))
+            .collect()
+    }
+
+    /// Writes a line as an older version, or another host, would.
+    fn add_line(&self, line: &str) {
+        let log = self.host.dir().join(format!("live/{}.jsonl", self.id));
+        let text = fs::read_to_string(&log).unwrap();
+        fs::write(&log, text + line + "\n").unwrap();
+    }
+}
+
+#[test]
+fn one_of_the_tags_that_are_set_can_be_removed() {
+    for shell in SHELLS {
+        let host = Host::new();
+        let run = host.shell(
+            shell,
+            "trops on\ntrops tag x y z\ntrops tag --remove y\necho a\ntrops tag --remove y\ntrops tag --remove x --remove z\necho b",
+        );
+        let expected = expected(&[("echo a", &["x", "z"]), ("echo b", &[])]);
+        assert_eq!(tags(&host.logs()[0]), expected, "{shell}: {}", run.err);
+        assert_contains(&run.out, "Tags: x, z\n");
+        assert_contains(&run.err, "y is not set");
+    }
+}
+
+#[test]
+fn a_wrong_tag_of_one_record_is_removed() {
+    let session = Session::new("trops on\ntrops tag x\necho a\necho b");
+    let ids: Vec<String> = session.host.logs()[0]
+        .iter()
+        .filter(|record| {
+            matches!(&record.details, Details::Command(command) if command.command.starts_with("echo"))
+        })
+        .map(|record| record.id.to_string())
+        .collect();
+
+    // One that was set when the work was done.
+    let out = session.works(&["tag", "--id", &ids[0], "--remove", "x"]);
+    assert_eq!(out, format!("Removed x from record {}.\n", ids[0]));
+    assert_eq!(session.found("x"), ["echo b"]);
+
+    // One that was given later, to the record or to its session.
+    session.works(&["tag", "--id", &ids[1], "y"]);
+    session.works(&["tag", "--id", &session.id, "y"]);
+    session.works(&["tag", "--id", &ids[1], "--remove", "y"]);
+    assert_eq!(session.found("y"), ["echo a"]);
+
+    // It can be given again.
+    session.works(&["tag", "--id", &ids[0], "x"]);
+    assert_eq!(session.found("x"), ["echo a", "echo b"]);
+    session.works(&["tag", "--id", &ids[0], "--clear"]);
+    assert_eq!(session.found("x"), ["echo b"]);
+    assert_eq!(session.found("y"), [""; 0]);
+
+    let err = session.fails(&["tag", "--id", &ids[0], "--remove", "x"]);
+    assert_contains(&err, &format!("{} does not have the tag x", ids[0]));
+    let err = session.fails(&["tag", "--id", &ids[0], "--clear"]);
+    assert_contains(&err, &format!("{} has no tags", ids[0]));
+}
+
+#[test]
+fn a_wrong_tag_of_a_session_is_removed() {
+    let session = Session::new("trops on\ntrops tag x\necho a\necho b");
+    let log = session
+        .host
+        .dir()
+        .join(format!("live/{}.jsonl", session.id));
+    session.works(&["tag", "--id", &session.id, "wrong"]);
+    session.record("echo c");
+    assert_eq!(session.found("wrong"), ["echo a", "echo b", "echo c"]);
+    assert_contains(&session.works(&["tag"]), "Tags: x, wrong\n");
+    let before = fs::read_to_string(&log).unwrap();
+
+    let out = session.works(&["tag", "--id", &session.id, "--remove", "wrong"]);
+    assert_contains(
+        &out,
+        &format!("Removed wrong from session {} (human, ", session.id),
+    );
+
+    // Also from what is set, and nothing that was written has changed.
+    assert_eq!(session.found("wrong"), [""; 0]);
+    assert_eq!(session.found("x"), ["echo a", "echo b", "echo c"]);
+    assert_contains(&session.works(&["tag"]), "Tags: x\n");
+    assert!(fs::read_to_string(&log).unwrap().starts_with(&before));
+
+    // What is set later counts for later work, and does not bring it back.
+    session.works(&["tag", "wrong"]);
+    session.record("echo d");
+    assert_eq!(session.found("wrong"), ["echo d"]);
+
+    session.works(&["tag", "--id", &session.id, "--clear"]);
+    for tag in ["x", "wrong"] {
+        assert_eq!(session.found(tag), [""; 0]);
+    }
+    assert_contains(&session.works(&["tag"]), "No tags are set.");
+}
+
+/// Such a tag was written by 1.0.0-alpha.1, and still is by another host.
+#[test]
+fn a_tag_for_the_whole_session_can_be_ended() {
+    let session = Session::new("trops on\necho a");
+    let id = &session.id;
+    session.add_line(&format!(
+        r#"{{"v":1,"id":"{id}-90","time":"2026-12-24T01:05:00Z","kind":"tag","actor":{{"type":"human"}},"tags":[],"of":"{id}","add":["old"]}}"#
+    ));
+    session.record("echo b");
+    assert_eq!(session.found("old"), ["echo a", "echo b"]);
+
+    let hint = format!("trops tag --id {id} --remove 'old'");
+    for args in [&["tag"] as &[&str], &["tag", "new"]] {
+        assert_contains(&session.works(args), &hint);
+    }
+
+    session.works(&["tag", "--id", id, "--remove", "old"]);
+    session.record("echo c");
+    assert_eq!(session.found("old"), [""; 0]);
+    assert_eq!(session.found("new"), ["echo c"]);
+    assert_eq!(session.works(&["tag"]), "Tags: new\n");
 }

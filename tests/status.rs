@@ -37,6 +37,16 @@ fn on_off_and_inside() {
 }
 
 #[test]
+fn tags_of_earlier_records_are_shown_apart() {
+    let host = Host::new();
+    let run = host.shell(
+        "zsh",
+        "trops on\ntrops tag 'app#12' x\necho a > f\ntrops tag x\ntrops status",
+    );
+    assert_contains(&run.out, "Tags:      x\nOld tags:  app#12\n");
+}
+
+#[test]
 fn before_setup() {
     let host = Host::new();
     let output = host

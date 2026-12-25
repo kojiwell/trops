@@ -26,7 +26,7 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 | `file` | path, change, and the content ID, owner, group and mode before and after |
 | `output` | content ID, size, bytes left out, number of masked values |
 | `note` | text |
-| `tag` | tags added to an earlier record or session, and for a session the last record that gets them (`through`) |
+| `tag` | tags added to an earlier record or session (`add`) or taken off (`remove`), and for a session the last record that this is about (`through`) |
 
 The `change` of a `file` record is `created`, `modified` or `deleted`, or `added` for a file that was recorded with `trops add` for the first time.
 
@@ -47,6 +47,16 @@ Example: a human session. Content IDs are shortened here; real records hold the 
 The last line tags the session afterwards. Earlier lines stay as they are; trops applies the tag when it reads them.
 
 `through` is the last record that gets the tag. Later records of the session only have the tags in their own `tags`, so the session can go on to another task. Without `through`, the tag is for all records of the session. That is the case in older logs, and when the session is from another host.
+
+A tag is taken off with another `tag` record:
+
+```json
+{"v":1,"id":"k7m2q9x4-7","time":"2026-12-24T01:08:00Z","kind":"tag","actor":{"type":"human"},"tags":[],"of":"k7m2q9x4","add":[],"remove":["app#12"],"cancels":["k7m2q9x4-6"],"through":"k7m2q9x4-6"}
+```
+
+- Records up to `through` lose the tag that is in their own `tags`.
+- `cancels` lists the `tag` records that gave the tag before. They no longer give it, also not to later records. A `tag` record that is not listed is newer, so the tag was given again. The time is not used for this, because the clocks of two hosts can differ.
+- `add` is always there. Versions up to 1.0.0-alpha.3 need it, and ignore `remove`: they can read the log, but still show the tag.
 
 Example: an AI session started from it.
 

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{ArgGroup, Args, Parser, Subcommand};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use trops::add::add;
@@ -28,7 +28,7 @@ use trops::shell::Shell;
 use trops::show::{self, ShowError, Versions};
 use trops::since::Since;
 use trops::table::{Style, table};
-use trops::tags::{self, TagName};
+use trops::tags::{self, Edit, TagName};
 use trops::unread::State;
 use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
@@ -152,15 +152,19 @@ enum Command {
     ///
     /// Without a tag, shows the tags that are set. New tags replace the ones
     /// that were set before.
+    #[command(group(ArgGroup::new("change").args(["tags", "remove", "clear"])))]
     Tag {
         /// For example an issue or task ID, such as 'app#12'
         #[arg(value_name = "TAG")]
         tags: Vec<TagName>,
-        /// Remove the tags
-        #[arg(long, conflicts_with_all = ["tags", "id"])]
+        /// Remove this tag. Can be given several times
+        #[arg(long, value_name = "TAG")]
+        remove: Vec<TagName>,
+        /// Remove all tags
+        #[arg(long)]
         clear: bool,
-        /// Tag an earlier record or session instead
-        #[arg(long, requires = "tags")]
+        /// Change the tags of an earlier record or session instead
+        #[arg(long, requires = "change")]
         id: Option<Target>,
     },
     /// Add a note to this session
@@ -421,36 +425,55 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         }
         Command::Tag {
             tags,
+            remove,
+            clear,
             id: Some(target),
-            ..
         } => {
-            let names: Vec<String> = tags.iter().cloned().map(String::from).collect();
-            let names = names.join(", ");
+            let is_removal = clear || !remove.is_empty();
+            let edit = match (clear, is_removal) {
+                (true, _) => Edit::Clear,
+                (_, true) => Edit::Remove(remove),
+                _ => Edit::Add(tags),
+            };
             let of = target.clone();
-            let tagged = tags::add_to(&trops_dir()?, current_session()?, target, tags)?;
-            match of {
-                Target::Record(id) => println!("Tagged record {id} with {names}."),
+            let changed = tags::change(&trops_dir()?, current_session()?, target, edit)?;
+            let names = changed.tags.join(", ");
+            let of = match of {
+                Target::Record(id) => format!("record {id}"),
                 Target::Session(id) => {
-                    let who = match tagged.actor {
+                    let who = match changed.actor {
                         Actor::Human => "human".to_owned(),
                         Actor::Ai { tool } => tool,
                     };
-                    let records = match tagged.records {
+                    let records = match changed.records {
                         1 => "1 record".to_owned(),
                         number => format!("{number} records"),
                     };
-                    println!("Tagged session {id} ({who}, {records}) with {names}.");
+                    format!("session {id} ({who}, {records})")
                 }
+            };
+            if is_removal {
+                println!("Removed {names} from {of}.");
+            } else {
+                println!("Tagged {of} with {names}.");
             }
         }
-        Command::Tag { tags, clear, .. } => {
+        Command::Tag {
+            tags,
+            remove,
+            clear,
+            id: None,
+        } => {
             let dir = trops_dir()?;
             let session = required_session()?;
-            let is_change = clear || !tags.is_empty();
-            if is_change {
+            let is_change = clear || !tags.is_empty() || !remove.is_empty();
+            if !remove.is_empty() {
+                tags::unset(&dir, &session, remove)?;
+            } else if is_change {
                 tags::set(&dir, &session, tags)?;
             }
             let tags = tags::current(&dir, &session)?;
+            warn_of_lasting_tags(&dir, &session, &tags)?;
             // An AI is started from the shell of a person, so say which of the
             // two sessions it was. Earlier records do not get the tags.
             if is_change && let Actor::Ai { tool } = session::actor(&dir, &session)? {
@@ -1242,9 +1265,13 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
             fields.push(("By", format!("AI ({tool})")));
         }
         fields.push(("Records", contents.records.len().to_string()));
-        match tags::current(&dir, session)?.as_slice() {
+        let tags = tags::of_session(&dir, &history::logs(&dir)?, session)?;
+        match tags.new.as_slice() {
             [] => fields.push(("Tags", "none".to_owned())),
             tags => fields.push(("Tags", tags.join(", "))),
+        }
+        if !tags.earlier.is_empty() {
+            fields.push(("Old tags", tags.earlier.join(", ")));
         }
         let root = session::root(&dir, session)?;
         fields.push((
@@ -1272,6 +1299,22 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     }
     warn_of_other_host(&dir)?;
     print_ai_sessions(&dir, current.as_ref())
+}
+
+/// An earlier version, or another host, can have given a tag to all records of
+/// this session. It is not among those that are set, but new records get it.
+fn warn_of_lasting_tags(
+    dir: &TropsDir,
+    session: &SessionId,
+    set: &[String],
+) -> Result<(), Box<dyn Error>> {
+    let tags = tags::of_session(dir, &history::logs(dir)?, session)?;
+    for tag in tags.new.iter().filter(|tag| !set.contains(tag)) {
+        eprintln!(
+            "New records also get {tag}, because it was given to the whole session. To remove it: trops tag --id {session} --remove '{tag}'"
+        );
+    }
+    Ok(())
 }
 
 /// So that a person can find the session of a running AI, and tag it.

@@ -7,7 +7,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::config::TropsDir;
 use crate::history;
 use crate::record::{Actor, Details, SessionId};
-use crate::tags::{self, TagError};
+use crate::tags::{self, Changes, TagError};
 
 /// trops does not know when an AI has ended. This is about one working day.
 const RECENT: SignedDuration = SignedDuration::from_hours(12);
@@ -27,7 +27,9 @@ pub struct AiSession {
 /// The AI sessions of this host with recent work, the newest work first.
 pub fn ai_sessions(dir: &TropsDir, now: Timestamp) -> Result<Vec<AiSession>, TagError> {
     let mut sessions = Vec::new();
-    for log in history::logs_of_this_host(dir)? {
+    let logs = history::logs(dir)?;
+    let changes = Changes::new(&logs);
+    for log in logs.iter().filter(|log| !log.is_from_elsewhere) {
         let first = &log.records[0];
         let Actor::Ai { tool } = &first.actor else {
             continue;
@@ -48,7 +50,7 @@ pub fn ai_sessions(dir: &TropsDir, now: Timestamp) -> Result<Vec<AiSession>, Tag
             started: first.time,
             last,
             cwd,
-            tags: tags::current(dir, &first.id.session)?,
+            tags: changes.tags_of_next(&first.id.session, &tags::current(dir, &first.id.session)?),
         });
     }
     sessions.sort_by_key(|session| Reverse((session.last, session.started)));
