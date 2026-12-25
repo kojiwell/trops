@@ -59,7 +59,12 @@ Hosts often have the same home directory on NFS. Each host then has its own trop
 
 - **Why not one directory for all:** its files say who works there, which tags are set and which command is running. Two hosts would mix them up, and their work would count as that of one host.
 - **Why not the local disk:** not every host has a place there that is private and is kept. A shell with its home on NFS depends on NFS anyway. If NFS does not answer, such a shell may have to wait until it is back. This was accepted. A host can avoid it with `TROPS_DIR` on its own disk.
-- **How the directory is chosen:** by the user, with one line in the setup file of the shell. trops does not add the name of the host by itself, because nothing should change for a single host whose name changes with the network.
+- **How the directory is chosen:** the first of these that fits is used, so that nobody has to think of it.
+  1. `TROPS_DIR`, if it is set.
+  2. `~/.local/share/trops`, if it is a trops directory itself. Versions up to 1.0.0-alpha.3 did not add the name of the host, and such a setup goes on without a change.
+  3. The directory with the name of this host, `~/.local/share/trops/<host>`.
+  4. On a disk of this computer: the only one that is there, with another name. The name of a computer can change with the network that it is in, and recording must not stop because of this. On a network disk, it can be the directory of another host, so it is not used.
+  5. Otherwise `~/.local/share/trops/<host>`, which `trops setup` creates.
 - **The warning:** `trops setup` and `trops status` warn if the directory was set up under another host name. They only do so if it is on a disk that is reached through the network.
 - **Several hosts at once:** each host only writes to its own directory. In the shared repository, Git lets one push at a time move the branch. The others fetch and try again.
 - **Tried with two hosts on NFS 4.2:** a new record was visible on the other host after 3 to 7 seconds. When both hosts recorded at the same time, nothing was lost. While NFS did not answer, a shell with its trops directory there waited, and went on by itself afterwards. With the directory on its own disk, it did not wait.

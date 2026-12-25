@@ -1,11 +1,13 @@
 //! The trops directory, and the settings in its `config.toml`.
 
 use std::ffi::OsString;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::network_disk;
 use crate::record::SessionId;
 use crate::root::Name;
 use crate::secret_files;
@@ -23,7 +25,8 @@ pub enum DirectoryError {
 }
 
 impl TropsDir {
-    /// `$TROPS_DIR`, or `~/.local/share/trops` if it is not set.
+    /// `$TROPS_DIR`, or the directory of this host in `~/.local/share/trops` if
+    /// it is not set.
     pub fn from_env(
         trops_dir: Option<OsString>,
         home: Option<OsString>,
@@ -31,7 +34,11 @@ impl TropsDir {
         let given = |value: Option<OsString>| value.filter(|value| !value.is_empty());
         let path = given(trops_dir)
             .map(PathBuf::from)
-            .or_else(|| given(home).map(|home| Path::new(&home).join(".local/share/trops")))
+            .or_else(|| {
+                let base = Path::new(&given(home)?).join(".local/share/trops");
+                let host = Name::of_this_host().ok();
+                Some(default_path(base, host.as_ref(), network_disk::has))
+            })
             .ok_or(DirectoryError::Unknown)?;
         Ok(Self(std::path::absolute(path)?))
     }
@@ -120,6 +127,35 @@ impl TropsDir {
     /// How far each AI session has read.
     pub fn read_state(&self) -> PathBuf {
         self.0.join("state/read")
+    }
+}
+
+/// Hosts can have the same home directory, so each one gets a directory with its
+/// name. A setup that is already there goes on, wherever it is.
+fn default_path(
+    base: PathBuf,
+    host: Option<&Name>,
+    is_on_network: impl FnOnce(&Path) -> bool,
+) -> PathBuf {
+    let is_set_up = |path: &Path| path.join("config.toml").is_file();
+    // Earlier versions did not add the name. A host without a valid name cannot
+    // be set up, and setup says so.
+    let Some(host) = host.filter(|_| !is_set_up(&base)) else {
+        return base;
+    };
+    let own = base.join(host.as_ref());
+    if is_set_up(&own) {
+        return own;
+    }
+    // The name of a host can change with the network that it is in. On a network
+    // disk, the directory can also belong to another host.
+    let entries = fs::read_dir(&base).into_iter().flatten().flatten();
+    let mut others = entries
+        .map(|entry| entry.path())
+        .filter(|path| is_set_up(path));
+    match (others.next(), others.next()) {
+        (Some(only), None) if !is_on_network(&base) => only,
+        _ => own,
     }
 }
 
@@ -222,5 +258,63 @@ automatic = true
 # seconds = 300
 "#
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// Which directory `host1` uses if these are set up. An empty name stands
+    /// for the one that holds the others.
+    fn choice(set_up: &[&str], is_on_network: bool) -> String {
+        let home = TempDir::new().unwrap();
+        let base = home.path().join("trops");
+        for name in set_up {
+            fs::create_dir_all(base.join(name)).unwrap();
+            fs::write(base.join(name).join("config.toml"), "").unwrap();
+        }
+        let host = "host1".parse().unwrap();
+        let path = default_path(base.clone(), Some(&host), |_| is_on_network);
+        path.strip_prefix(&base).unwrap().display().to_string()
+    }
+
+    #[test]
+    fn each_host_gets_a_directory_with_its_name() {
+        for is_on_network in [false, true] {
+            assert_eq!(choice(&[], is_on_network), "host1");
+            assert_eq!(choice(&["host1"], is_on_network), "host1");
+            assert_eq!(choice(&["host1", "host2"], is_on_network), "host1");
+            assert_eq!(choice(&["host2", "host3"], is_on_network), "host1");
+        }
+    }
+
+    #[test]
+    fn a_setup_of_an_earlier_version_goes_on() {
+        for is_on_network in [false, true] {
+            assert_eq!(choice(&[""], is_on_network), "");
+            assert_eq!(choice(&["", "host1"], is_on_network), "");
+        }
+    }
+
+    #[test]
+    fn a_host_with_a_new_name_goes_on_with_its_directory() {
+        assert_eq!(choice(&["old-name"], false), "old-name");
+        // It can be that of another host.
+        assert_eq!(choice(&["host2"], true), "host1");
+    }
+
+    #[test]
+    fn other_files_are_not_taken_for_a_setup() {
+        let home = TempDir::new().unwrap();
+        let base = home.path().to_owned();
+        fs::create_dir(base.join("something")).unwrap();
+        fs::write(base.join("a-file"), "").unwrap();
+        let host = "host1".parse().unwrap();
+        let path = default_path(base.clone(), Some(&host), |_| false);
+        assert_eq!(path, base.join("host1"));
+        assert_eq!(default_path(base.clone(), None, |_| false), base);
     }
 }

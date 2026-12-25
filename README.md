@@ -46,7 +46,7 @@ If you use the older trops, first read [Moving from the older trops](#moving-fro
    cargo install --path . --locked
    ```
 
-2. Create the directory for the records. It is `~/.local/share/trops`, unless you set `TROPS_DIR`. If several hosts have the same home directory, for example on NFS, [each of them needs its own](docs/book/src/sharing-records.md#hosts-with-the-same-home-directory).
+2. Create the directory for the records. It has the name of the host, such as `~/.local/share/trops/host1`, unless you set `TROPS_DIR`. If several hosts have the same home directory, for example on NFS, first read [what to do there](docs/book/src/sharing-records.md#hosts-with-the-same-home-directory).
 
    ```sh
    trops setup
