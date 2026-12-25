@@ -62,6 +62,7 @@ Hosts often have the same home directory on NFS. Each host then has its own trop
 - **How the directory is chosen:** by the user, with one line in the setup file of the shell. trops does not add the name of the host by itself, because nothing should change for a single host whose name changes with the network.
 - **The warning:** `trops setup` and `trops status` warn if the directory was set up under another host name. They only do so if it is on a disk that is reached through the network.
 - **Several hosts at once:** each host only writes to its own directory. In the shared repository, Git lets one push at a time move the branch. The others fetch and try again.
+- **Tried with two hosts on NFS 4.2:** a new record was visible on the other host after 3 to 7 seconds. When both hosts recorded at the same time, nothing was lost. While NFS did not answer, a shell with its trops directory there waited, and went on by itself afterwards. With the directory on its own disk, it did not wait.
 
 ## Rules that keep this safe (Decided)
 

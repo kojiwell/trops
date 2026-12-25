@@ -54,11 +54,16 @@ If you have used trops in this home directory before, first [move what is there]
    trops sync
    ```
 
-From then on, `trops log --tag 'app#12'` shows the work of all hosts. New records are sent about 5 seconds after a command, because the repository is a folder. Any folder that all hosts can reach works in the same way, also if they have different home directories. Then the line in step 1 is not needed.
+From then on, `trops log --tag 'app#12'` shows the work of all hosts. New records are usually visible on the other hosts within 10 seconds, because the repository is a folder. Any folder that all hosts can reach works in the same way, also if they have different home directories. Then the line in step 1 is not needed.
 
 - **The wrong directory:** `trops setup` and `trops status` warn if the directory was set up on another host. Without the line in step 1, all hosts would write to the same place, and their work would count as that of one host.
-- **If NFS does not answer,** a shell can wait at a command until NFS is back, because trops writes its records there. Nothing is lost.
-- **To avoid this wait on one host,** keep its trops directory on its own disk. Set `TROPS_DIR` to a place there that is not cleaned up, such as `/data/user1/trops`, and use the same shared repository. Only the exchange then waits for NFS, and it runs in the background.
+- **If NFS does not answer,** a shell can wait at a command until NFS is back, because trops writes its records there. Nothing is lost. The other hosts get the records soon after NFS is back.
+- **To avoid this wait on one host,** keep its trops directory on its own disk. Set `TROPS_DIR` to a place there that is not cleaned up, such as `/data/user1/trops`, and use the same shared repository. Only the exchange then waits for NFS, and it runs in the background. If the host already has a directory in the shared home, run `trops off` in its shells and move that one, because its name is taken in the shared repository:
+
+  ```sh
+  mv ~/.local/share/trops/host1 /data/user1/trops
+  ```
+
 - **An older `config.toml`** can have the line `seconds = 300`. Remove it to send after 5 seconds.
 
 ### If you have used trops there before
