@@ -8,6 +8,7 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 use trops::config::Config;
+use trops::root::Name;
 
 struct Host {
     home: TempDir,
@@ -241,10 +242,37 @@ fn a_directory_with_other_files_is_left_alone() {
 fn without_trops_dir_the_home_directory_is_used() {
     let host = Host::new();
 
-    assert_ok(&host.command(&[]).env_remove("TROPS_DIR").output().unwrap());
+    let setup = || host.command(&[]).env_remove("TROPS_DIR").output().unwrap();
+    assert_ok(&setup());
 
-    let dir = host.home.path().join(".local/share/trops");
-    assert!(dir.join("config.toml").is_file());
+    let base = host.home.path().join(".local/share/trops");
+    let dirs = || -> Vec<PathBuf> {
+        let entries = fs::read_dir(&base).unwrap();
+        entries.map(|entry| entry.unwrap().path()).collect()
+    };
+    let name = Name::of_this_host().unwrap();
+    assert_eq!(dirs(), [base.join(name.as_ref())]);
+    assert!(dirs()[0].join("config.toml").is_file());
+
+    // The computer had another name before. It goes on in the same place.
+    fs::rename(&dirs()[0], base.join("old-name")).unwrap();
+    assert_ok(&setup());
+    assert_eq!(dirs(), [base.join("old-name")]);
+}
+
+#[test]
+fn a_directory_without_the_name_of_the_host_is_still_used() {
+    let host = Host::new();
+    let base = host.home.path().join(".local/share/trops");
+    assert_ok(&host.command(&[]).env("TROPS_DIR", &base).output().unwrap());
+
+    let output = host.command(&[]).env_remove("TROPS_DIR").output().unwrap();
+
+    assert_ok(&output);
+    let out = text(&output.stdout);
+    assert!(out.contains("already set up"), "{out}");
+    let name = Name::of_this_host().unwrap();
+    assert!(!base.join(name.as_ref()).exists());
 }
 
 /// The user's own Git settings must not stop trops, or end up in the records.

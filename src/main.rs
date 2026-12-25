@@ -189,8 +189,8 @@ enum Command {
     },
     /// Set up this host
     ///
-    /// Creates the trops directory, which is $TROPS_DIR or
-    /// ~/.local/share/trops. It is safe to run this again.
+    /// Creates the trops directory. It is $TROPS_DIR, or a directory with the
+    /// name of this host in ~/.local/share/trops. It is safe to run this again.
     Setup {
         /// Keep these records apart from the others of this host
         #[arg(long, value_name = "NAME")]

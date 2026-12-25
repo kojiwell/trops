@@ -289,7 +289,7 @@ Records:   6
 Tags:      app#12
 Workspace: none
 Host:      host1
-Directory: /home/user1/.local/share/trops
+Directory: /home/user1/.local/share/trops/host1
 Shared:    git@host9:records.git
 Sync:      last 2026-12-24 10:00, 4 records to send
 ```
