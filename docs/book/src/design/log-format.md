@@ -100,7 +100,7 @@ $TROPS_DIR/
 └── index.db         # search index; can be rebuilt at any time
 ```
 
-- `$TROPS_DIR` is `~/.local/share/trops` if it is not set. `trops setup` creates it, and only its user can enter it.
+- `$TROPS_DIR` is `~/.local/share/trops/<host>` if it is not set, with [a few exceptions](sharing.md#hosts-with-the-same-home-directory-decided). `trops setup` creates it, and only its user can enter it.
 - `trops setup` refuses a directory that holds other files, such as those of the older trops, and one that belongs to another user.
 - `config.toml` keeps the name of the host, so the root stays the same when the host name changes later.
 - `root.json` is one line, such as `{"host":"host1","user":"user1","workspace":null}`. It is committed at setup.
@@ -111,7 +111,6 @@ $TROPS_DIR/
 - A deleted file is removed from `files/`. Its versions stay in the history.
 - In `files/`, a directory called `.git` is written as `_git`, because Git does not accept that name inside a repository.
 - Logs are written in `live/` and copied into `repo/` at sync, because Git refuses to rebase while a log in the clone is being changed.
-- Hosts with the same home directory each have a trops directory of their own, such as `~/.local/share/trops/host1/`. See [Sharing between hosts](sharing.md#hosts-with-the-same-home-directory-decided).
 - Logs and output are grouped by month, by the start of the session. Nothing is deleted automatically at first.
 
 ## Remembering what an AI session has read
