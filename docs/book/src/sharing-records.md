@@ -57,7 +57,7 @@ If you have used trops in this home directory before, first [move what is there]
    trops status
    ```
 
-   `Directory` in the last output must end with the name of this host.
+   Unless you set `TROPS_DIR`, `Directory` in the last output must end with the name of this host.
 
 From then on, `trops log --tag 'app#12'` shows the work of all hosts. New records are usually visible on the other hosts within 10 seconds, because the repository is a folder. Any folder that all hosts can reach works in the same way, also if they have different home directories.
 
@@ -66,7 +66,7 @@ A repository on a server, such as `git@host9:records.git`, works too. Then leave
 ### What to watch out for
 
 - **Never let two hosts use the same directory,** also not with a repository on a server. trops first writes to its directory, and only then sends the records. The name of the host is saved there by the first `trops setup`. The work of all hosts would count as that of this one, and the changes of `/etc/hosts` on two hosts would look like those of one file. This is hard to separate later.
-- **If you set `TROPS_DIR` yourself,** the place must be different on each host, because trops uses it as it is.
+- **If you set `TROPS_DIR` yourself,** no other host may use the same place, because trops uses it as it is. The same path is fine if it is on the disk of each host.
 - **If `~/.local/share/trops` was set up by version 1.0.0-alpha.3 or older,** all hosts go on using it until you [move it](#if-you-have-used-trops-there-before).
 - **Do not rely on the warning.** `trops setup` and `trops status` warn if the directory was set up on another host, but trops goes on recording.
 - **Two hosts with the same short name,** such as `host1.lab1` and `host1.lab2`, get the same directory, without a warning. Set `TROPS_DIR` to a different place on each of them, and give them [a workspace](#set-it-up).
