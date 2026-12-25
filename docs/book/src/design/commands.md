@@ -296,6 +296,7 @@ Sync:      last 2026-12-24 10:00, 4 records to send
 
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
 - Without a shared repository, `Shared` says so, and `Sync` is left out.
+- A warning is added on the error output if the directory was set up on another host. See [Hosts with the same home directory](../sharing-records.md#hosts-with-the-same-home-directory).
 
 Below it are the AI sessions of this host that a person may want to tag:
 

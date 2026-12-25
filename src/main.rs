@@ -1270,6 +1270,7 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     for (name, value) in fields {
         println!("{:<11}{value}", format!("{name}:"));
     }
+    warn_of_other_host(&dir)?;
     print_ai_sessions(&dir, current.as_ref())
 }
 
@@ -1425,6 +1426,13 @@ fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Err
     Ok(fields)
 }
 
+fn warn_of_other_host(dir: &TropsDir) -> Result<(), Box<dyn Error>> {
+    if let Some(other) = setup::other_host(dir)? {
+        eprintln!("trops: warning: {other}.");
+    }
+    Ok(())
+}
+
 fn run_setup(workspace: Option<Name>, remote: Option<&str>) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
     let done = setup::setup(&dir, workspace, remote)?;
@@ -1438,6 +1446,7 @@ fn run_setup(workspace: Option<Name>, remote: Option<&str>) -> Result<(), Box<dy
     if let Some(remote) = Repo::new(dir.repo()).remote()? {
         println!("  Shared:    {}", mask(&remote).text);
     }
+    warn_of_other_host(&dir)?;
     if let Some(reason) = done.unchecked {
         eprintln!(
             "trops: could not find out whether another machine already uses {}. The first trops sync will. The reason: {reason}",

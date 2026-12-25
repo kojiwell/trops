@@ -157,15 +157,16 @@ impl Default for OutputSettings {
 pub struct SyncSettings {
     /// Sync when the log is shown, and after commands.
     pub automatic: bool,
-    /// After commands, at most once in this time.
-    pub seconds: u32,
+    /// After commands, at most once in this time. If it is not set, it depends
+    /// on where the shared repository is.
+    pub seconds: Option<u32>,
 }
 
 impl Default for SyncSettings {
     fn default() -> Self {
         Self {
             automatic: true,
-            seconds: 300,
+            seconds: None,
         }
     }
 }
@@ -216,8 +217,9 @@ max_bytes = 1000000
 # If there is a shared repository, sync when `trops log` is run, and in the
 # background after commands were recorded.
 automatic = true
-# After commands, at most once in this many seconds.
-seconds = 300
+# After commands, at most once in this many seconds. Without this line, it is
+# 300, or 5 if the shared repository is a folder, for example on NFS.
+# seconds = 300
 "#
         )
     }

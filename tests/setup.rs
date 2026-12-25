@@ -271,3 +271,23 @@ fn git_settings_of_the_user_do_not_matter() {
     assert!(author.starts_with(&user()), "{author}");
     assert!(!author.contains("example.com"), "{author}");
 }
+
+#[test]
+fn a_directory_inside_another_one_is_refused() {
+    let host = Host::new();
+    assert!(host.setup(&[]).status.success());
+    let inner = host.dir().join("host2");
+    let output = host.command(&[]).env("TROPS_DIR", &inner).output().unwrap();
+    assert!(!output.status.success());
+    let message = text(&output.stderr);
+    assert!(message.contains("a trops directory itself"), "{message}");
+    assert!(!inner.exists());
+
+    // Next to each other, they are fine.
+    let shared = host.home.path().join("hosts");
+    for name in ["host1", "host2"] {
+        let mut command = host.command(&[]);
+        let output = command.env("TROPS_DIR", shared.join(name)).output();
+        assert!(output.unwrap().status.success());
+    }
+}

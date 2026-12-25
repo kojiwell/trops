@@ -4,7 +4,7 @@ trops records the commands you run and the files you change, without you having 
 
 The original idea comes from [trops-legacy](https://github.com/kojiwell/trops-legacy), the first trops, written in Python. The project has moved from there to this repository: a from-scratch redesign in Rust for macOS and Linux, built together with AI.
 
-> **Status:** early work. Recording and looking back works on one host. Working with AI works too. Records can be [shared between hosts](docs/book/src/sharing-records.md) through a Git repository; sharing through NFS does not work yet.
+> **Status:** early work. Recording and looking back works on one host. Working with AI works too. Records can be [shared between hosts](docs/book/src/sharing-records.md) through a Git repository, on a server or in a folder on NFS.
 
 ## What it does
 
@@ -18,7 +18,7 @@ The original idea comes from [trops-legacy](https://github.com/kojiwell/trops-le
 Planned:
 
 - **Put human and AI work in one log.** An AI can read what you did and continue from there, and you can see what the AI did.
-- **Share between hosts.** Records are shared through NFS or a Git repository.
+- **Share between hosts.** Records are shared through a Git repository, on a server or in a folder on NFS.
 
 ## Install
 

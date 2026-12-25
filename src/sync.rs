@@ -180,7 +180,10 @@ pub fn send_later(dir: &TropsDir) -> Result<(), SyncError> {
     let Some(waiting) = try_lock(&dir.send_lock())? else {
         return Ok(());
     };
-    let pause = Duration::from_secs(Config::read(&dir.config())?.sync.seconds.into());
+    let pause = match Config::read(&dir.config())?.sync.seconds {
+        Some(seconds) => Duration::from_secs(seconds.into()),
+        None => usual_pause(&Repo::new(dir.repo()).remote()?.unwrap_or_default()),
+    };
     // Another sync in the meantime starts the time again.
     while let Some(rest) = rest_of(dir, pause) {
         std::thread::sleep(rest);
@@ -195,6 +198,12 @@ pub fn send_later(dir: &TropsDir) -> Result<(), SyncError> {
     stop_later(dir.clone());
     sync(dir, false)?;
     Ok(())
+}
+
+/// A folder is asked more often than a server, because that costs little.
+fn usual_pause(remote: &str) -> Duration {
+    let is_folder = remote.starts_with('/') || remote.starts_with("file://");
+    Duration::from_secs(if is_folder { 5 } else { 300 })
 }
 
 /// How long to wait until a sync is allowed. Nothing if it is now.
@@ -499,4 +508,21 @@ fn lock(dir: &TropsDir) -> Result<File, SyncError> {
 fn io_error(path: &Path) -> impl FnOnce(io::Error) -> SyncError {
     let path = path.to_owned();
     |source| SyncError::Io { path, source }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_folder_is_asked_often() {
+        for (remote, seconds) in [
+            ("/home/user1/shared.git", 5),
+            ("file:///srv/shared.git", 5),
+            ("git@host9:records.git", 300),
+            ("https://host9/records.git", 300),
+        ] {
+            assert_eq!(usual_pause(remote).as_secs(), seconds, "{remote}");
+        }
+    }
 }

@@ -101,7 +101,7 @@ $TROPS_DIR/
 - A deleted file is removed from `files/`. Its versions stay in the history.
 - In `files/`, a directory called `.git` is written as `_git`, because Git does not accept that name inside a repository.
 - Logs are written in `live/` and copied into `repo/` at sync, because Git refuses to rebase while a log in the clone is being changed.
-- With NFS, `live/` and `repo/` are on NFS, so other hosts see new records at once. `state/` and `index.db` stay on the local disk.
+- Hosts with the same home directory each have a trops directory of their own, such as `~/.local/share/trops/host1/`. See [Sharing between hosts](sharing.md#hosts-with-the-same-home-directory-decided).
 - Logs and output are grouped by month, by the start of the session. Nothing is deleted automatically at first.
 
 ## Remembering what an AI session has read

@@ -2,9 +2,9 @@
 
 ## Problem
 
-If the trops directory is on NFS, there is no problem: logs and diffs from every host end up in the same place.
+The older trops could share its directory on NFS: logs and diffs from every host ended up in the same place.
 
-Without NFS, trops has no good way to share. Each env (the earlier name for a workspace) has its own branch, normally one per host. The branches are collected in one Git repository, and a host then fetches another host's branch and merges it.
+Without NFS, it had no good way to share. Each env (the earlier name for a workspace) had its own branch, normally one per host. The branches were collected in one Git repository, and a host then fetched another host's branch and merged it.
 
 ## Layout (Decided)
 
@@ -29,7 +29,7 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 ## Logs and transport (Decided)
 
 - **Logs:** each session has its own append-only file under its root, on the same branch as the recorded files.
-- **Transport:** write to NFS if it is available. Otherwise, sync with Git. Every host without NFS can reach a common Git repository.
+- **Transport:** sync with Git. The common repository is on a server, or in a folder that all hosts can reach, for example on NFS.
 - **When another host has pushed first:** trops fetches, rebases and pushes again automatically. Hosts write to different roots, so their files do not conflict.
 
 ### How `trops sync` works
@@ -47,6 +47,22 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 - **The shared branch is `main`.** trops refuses a repository whose `main` has folders of another kind, such as source code. Files at the top, such as a `README.md`, are fine.
 - Many single objects are packed into one file after a sync. Nothing is removed from the repository.
 
+### Hosts with the same home directory (Decided)
+
+Hosts often have the same home directory on NFS. Each host then has its own trops directory in it, and a bare Git repository next to them is the common one:
+
+| Place | What it is |
+|---|---|
+| `~/.local/share/trops/host1/` | the trops directory of `host1` |
+| `~/.local/share/trops/host2/` | that of `host2` |
+| `~/.local/share/trops-shared.git` | the shared repository |
+
+- **Why not one directory for all:** its files say who works there, which tags are set and which command is running. Two hosts would mix them up, and their work would count as that of one host.
+- **Why not the local disk:** not every host has a place there that is private and is kept. A shell with its home on NFS depends on NFS anyway. If NFS does not answer, such a shell may have to wait until it is back. This was accepted. A host can avoid it with `TROPS_DIR` on its own disk.
+- **How the directory is chosen:** by the user, with one line in the setup file of the shell. trops does not add the name of the host by itself, because nothing should change for a single host whose name changes with the network.
+- **The warning:** `trops setup` and `trops status` warn if the directory was set up under another host name. They only do so if it is on a disk that is reached through the network.
+- **Several hosts at once:** each host only writes to its own directory. In the shared repository, Git lets one push at a time move the branch. The others fetch and try again.
+
 ## Rules that keep this safe (Decided)
 
 These come from checking the layout against several workspaces and several users on one host.
@@ -61,9 +77,9 @@ These come from checking the layout against several workspaces and several users
 
 - **At `trops log`** (Decided): trops first fetches what the other hosts have sent, and then sends the records of this host. It waits at most 2 seconds for the first part. After that, it shows the log, and the sync goes on in the background.
 - **By hand:** `trops sync`, at any time.
-- **After commands** (Decided): new records are sent in the background, at most once in 5 minutes. If the last sync was less than 5 minutes ago, a program in the background waits for the rest of that time. So the last commands before a break are sent too, and hosts where nobody runs `trops log` are covered.
+- **After commands** (Decided): new records are sent in the background, at most once in 5 minutes. If the shared repository is a folder, it is once in 5 seconds, because asking it costs little. If the last sync was less than that ago, a program in the background waits for the rest of that time. So the last commands before a break are sent too, and hosts where nobody runs `trops log` are covered.
 
-The prompt never waits for the network. If a sync fails, `trops status` says why, and the next command or `trops log` tries again, without waiting for it. A sync in the background cannot ask for a password, and it is stopped after 2 minutes. To turn it off, set `automatic = false` below `[sync]` in `config.toml`. There, `seconds` changes the 5 minutes.
+The prompt never waits for the network. If a sync fails, `trops status` says why, and the next command or `trops log` tries again, without waiting for it. A sync in the background cannot ask for a password, and it is stopped after 2 minutes. To turn it off, set `automatic = false` below `[sync]` in `config.toml`. There, `seconds` changes the 5 minutes or 5 seconds.
 
 ## When a root is already taken
 
