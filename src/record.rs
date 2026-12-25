@@ -251,6 +251,23 @@ pub struct Note {
 pub struct Tag {
     pub of: Target,
     pub add: Vec<String>,
+    /// The last record of the session that gets the tags. Later ones have what
+    /// is set in the session. Without it, all records get them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<RecordId>,
+}
+
+impl Tag {
+    /// Whether this record gets the tags.
+    pub fn covers(&self, record: &RecordId) -> bool {
+        match &self.of {
+            Target::Record(id) => id == record,
+            Target::Session(session) => {
+                let last = self.through.as_ref();
+                *session == record.session && last.is_none_or(|last| record.number <= last.number)
+            }
+        }
+    }
 }
 
 /// The part of a record that depends on its kind.

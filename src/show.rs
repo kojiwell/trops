@@ -131,6 +131,7 @@ pub fn record(
         Details::Note(note) => add("Note", Some(note.text.clone())),
         Details::Tag(tag) => {
             add("Tagged", Some(tag.of.to_string()));
+            add("Through", tag.through.as_ref().map(ToString::to_string));
             add("With", Some(tag.add.join(", ")));
         }
     }

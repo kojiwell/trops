@@ -26,7 +26,7 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 | `file` | path, change, and the content ID, owner, group and mode before and after |
 | `output` | content ID, size, bytes left out, number of masked values |
 | `note` | text |
-| `tag` | tags added to an earlier record or session |
+| `tag` | tags added to an earlier record or session, and for a session the last record that gets them (`through`) |
 
 The `change` of a `file` record is `created`, `modified` or `deleted`, or `added` for a file that was recorded with `trops add` for the first time.
 
@@ -44,7 +44,9 @@ Example: a human session. Content IDs are shortened here; real records hold the 
 {{#include ../../../examples/k7m2q9x4.jsonl}}
 ```
 
-The last line tags the whole session afterwards. Earlier lines stay as they are; trops applies the tag when it reads them.
+The last line tags the session afterwards. Earlier lines stay as they are; trops applies the tag when it reads them.
+
+`through` is the last record that gets the tag. Later records of the session only have the tags in their own `tags`, so the session can go on to another task. Without `through`, the tag is for all records of the session. That is the case in older logs, and when the session is from another host.
 
 Example: an AI session started from it.
 

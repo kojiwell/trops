@@ -98,6 +98,8 @@ fn earlier_work_is_tagged_without_changing_it() {
         })
         .collect();
     assert_eq!(targets, [format!("{id}-2 app#12"), format!("{id} app#12")]);
+    // It says how far it goes, so that later work can have other tags.
+    assert_contains(&after, &format!(r#""through":"{id}-3""#));
 
     // From another session, the record goes to that session.
     host.shell("zsh", &format!("trops on\ntrops tag 'app#13' --id {id}-2"));

@@ -3,4 +3,4 @@
 {"v":1,"id":"k7m2q9x4-3","time":"2026-12-24T01:02:44Z","kind":"file","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4-2","path":"/etc/hosts","change":"modified","before":{"blob":"3f1a9c2e","owner":"root","group":"root","mode":"0644"},"after":{"blob":"b70d51e8","owner":"root","group":"root","mode":"0644"}}
 {"v":1,"id":"k7m2q9x4-4","time":"2026-12-24T01:03:10Z","kind":"command","actor":{"type":"human"},"tags":["app#12"],"cwd":"/home/user1","command":"some-tool --password [masked] status","exit":0,"ms":820}
 {"v":1,"id":"k7m2q9x4-5","time":"2026-12-24T01:03:11Z","kind":"output","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4-4","blob":"91c4e07a","bytes":5120,"omitted":0,"masked":1}
-{"v":1,"id":"k7m2q9x4-6","time":"2026-12-24T01:05:00Z","kind":"tag","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4","add":["app#12"]}
+{"v":1,"id":"k7m2q9x4-6","time":"2026-12-24T01:05:00Z","kind":"tag","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4","add":["app#12"],"through":"k7m2q9x4-5"}

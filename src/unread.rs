@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::TropsDir;
 use crate::history::Log;
-use crate::record::{Details, SessionId, Target};
+use crate::record::{Details, SessionId, Tag, Target};
 use crate::view::Row;
 
 #[derive(Debug, thiserror::Error)]
@@ -88,9 +88,8 @@ impl State {
                 let outputs = row.outputs.iter().map(|(record, _)| record);
                 let last = files.chain(outputs).map(|record| record.id.number).max();
                 let was_there = last.unwrap_or(0).max(id.number) <= position.last(&id.session);
-                let had_tag = row.record.tags.contains(tag)
-                    || had_tag.contains(&Target::Record(id.clone()))
-                    || had_tag.contains(&Target::Session(id.session.clone()));
+                let had_tag =
+                    row.record.tags.contains(tag) || had_tag.iter().any(|added| added.covers(id));
                 if !(was_there && had_tag) || position.rest.contains(&id.to_string()) {
                     unread.insert(id.clone());
                 }
@@ -117,12 +116,12 @@ impl Position {
     }
 
     /// What had been given this tag afterwards at the time of the last read.
-    fn tagged(&self, logs: &[Log], tag: &String) -> HashSet<Target> {
+    fn tagged<'a>(&self, logs: &'a [Log], tag: &String) -> Vec<&'a Tag> {
         let records = logs.iter().flat_map(|log| &log.records);
         records
             .filter(|record| record.id.number <= self.last(&record.id.session))
             .filter_map(|record| match &record.details {
-                Details::Tag(added) if added.add.contains(tag) => Some(added.of.clone()),
+                Details::Tag(added) if added.add.contains(tag) => Some(added),
                 _ => None,
             })
             .collect()

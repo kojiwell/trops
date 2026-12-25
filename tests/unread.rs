@@ -119,6 +119,31 @@ fn work_that_gets_its_tag_later() {
 }
 
 #[test]
+fn a_tag_for_the_work_up_to_now() {
+    let logs = Logs::new();
+    logs.start("aaaa");
+    logs.start("bbbb");
+    logs.command("aaaa-2", 10, "");
+    logs.command("aaaa-3", 11, "");
+    let tag = |id: &str, through: &str| {
+        let details = format!(r#""kind":"tag","of":"aaaa","add":["app#12"],"through":"{through}""#);
+        logs.add(id, 20, "", &details);
+    };
+    tag("bbbb-2", "aaaa-2");
+    logs.expect(&[], &["aaaa-2"]);
+
+    // What comes next has the tags of its own.
+    logs.command("aaaa-4", 21, "");
+    logs.expect(&[], &[]);
+    logs.command("aaaa-5", 22, TAG);
+    logs.expect(&[], &["aaaa-5"]);
+    // Only what was not covered before is new.
+    tag("bbbb-3", "aaaa-4");
+    logs.expect(&[], &["aaaa-3", "aaaa-4"]);
+    logs.expect(&[], &[]);
+}
+
+#[test]
 fn a_list_that_was_cut_short() {
     let logs = Logs::new();
     logs.start("aaaa");
