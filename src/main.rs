@@ -442,10 +442,22 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::Tag { tags, clear, .. } => {
             let dir = trops_dir()?;
             let session = required_session()?;
-            if clear || !tags.is_empty() {
+            let is_change = clear || !tags.is_empty();
+            if is_change {
                 tags::set(&dir, &session, tags)?;
             }
-            match tags::current(&dir, &session)?.as_slice() {
+            let tags = tags::current(&dir, &session)?;
+            // An AI is started from the shell of a person, so say which of the
+            // two sessions it was. Earlier records do not get the tags.
+            if is_change && let Actor::Ai { tool } = session::actor(&dir, &session)? {
+                let tags = match tags.as_slice() {
+                    [] => "no tags".to_owned(),
+                    tags => tags.join(", "),
+                };
+                println!("New records of session {session} ({tool}) get: {tags}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            match tags.as_slice() {
                 [] => println!("No tags are set."),
                 tags => println!("Tags: {}", tags.join(", ")),
             }
