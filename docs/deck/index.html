@@ -262,10 +262,10 @@ trops setup --workspace work  <i># root: host1+work</i></pre>
 </section>
 
 <section class="slide">
-  <div class="head"><h2>Use NFS if it is there, otherwise sync with Git</h2><span class="tag d">Decided</span></div>
+  <div class="head"><h2>Sync with Git, on a server or on NFS</h2><span class="tag d">Decided</span></div>
   <div class="body">
     <div class="cols">
-      <div class="card"><h3>With NFS</h3><p>Write to the shared directory. Every host sees the same place.</p></div>
+      <div class="card"><h3>With NFS</h3><p>The common Git repository is a folder there. Each host has a trops directory of its own.</p></div>
       <div class="card"><h3>Without NFS</h3><p>Every host can reach a common Git repository, and syncs through it.</p></div>
     </div>
     <h3 style="margin:8px 0 0">When another host has pushed first</h3>
@@ -428,7 +428,7 @@ host2/</pre></div>
 └── index.db     <i># search index, can be rebuilt</i></pre></div>
       <div style="display:grid; gap:12px; align-content:start">
         <p><strong>Why <code>live/</code>:</strong> Git cannot move the commits while a log in the clone is changing. Sync copies it over.</p>
-        <p><strong>With NFS:</strong> <code>live/</code> and <code>repo/</code> are on NFS. The rest stays on the local disk.</p>
+        <p><strong>With a shared home:</strong> one such directory for each host, such as <code>trops/host1/</code>.</p>
         <p><strong>Old records:</strong> grouped by month, and never deleted automatically at first.</p>
       </div>
     </div>

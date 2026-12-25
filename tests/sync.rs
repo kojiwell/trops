@@ -579,7 +579,7 @@ fn sync_by_itself(host: &Host, seconds: u32) {
     let path = host.dir().join("config.toml");
     let config = fs::read_to_string(&path).unwrap();
     let config = config.replace("automatic = false", "automatic = true");
-    let changed = config.replace("seconds = 300", &format!("seconds = {seconds}"));
+    let changed = config.replace("# seconds = 300", &format!("seconds = {seconds}"));
     fs::write(&path, changed).unwrap();
 }
 
@@ -630,6 +630,29 @@ fn the_log_syncs_by_itself() {
     });
     log(&one);
     wait_until("host1 has the records of host2", || has(&one, "host2"));
+}
+
+/// With the usual settings for a server, this would take five minutes.
+#[test]
+fn a_shared_folder_gets_new_records_soon() {
+    let shared = Shared::new();
+    let one = Host::named("host1", &shared.path());
+    let path = one.dir().join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        config.replace("automatic = false", "automatic = true"),
+    )
+    .unwrap();
+    for number in [1, 2] {
+        one.shell("bash", &format!("trops on\necho {number} > f{number}"));
+        wait_until("the record is sent", || {
+            shared.git(&["for-each-ref"]).contains("main")
+                && shared
+                    .files()
+                    .contains(&format!("host1/files/{}/f{number}", home(&one)))
+        });
+    }
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Prepares the trops directory and the root of this host.
 
+use std::fmt;
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::git::{self, GitError, Repo};
+use crate::network_disk;
 use crate::root::{InvalidName, Name, Root};
 use crate::sync::{self, SyncError};
 use crate::users;
@@ -25,6 +27,12 @@ pub enum SetupError {
         path.display()
     )]
     NotOurs { path: PathBuf },
+    #[error(
+        "{} is inside {}, which is a trops directory itself. If you have just moved that one, wait a minute and try again, because NFS can still show the old place. Otherwise move it first, or set TROPS_DIR to another place",
+        path.display(),
+        outer.display()
+    )]
+    Inside { path: PathBuf, outer: PathBuf },
     #[error(
         "{folder} is already used by {} on {}. Choose a workspace of your own: trops setup --workspace <name>",
         owner.user,
@@ -71,6 +79,12 @@ pub fn setup(
     // Everything that can be refused is checked before anything is written.
     let config = existing_config(dir)?;
     let is_new_directory = config.is_none();
+    if is_new_directory && let Some(outer) = outer_directory(dir.path()) {
+        return Err(SetupError::Inside {
+            path: dir.path().to_owned(),
+            outer: outer.to_owned(),
+        });
+    }
     let host = match config {
         Some(config) => config.host,
         None => Name::of_this_host()?,
@@ -118,6 +132,47 @@ pub fn setup(
         is_new: is_new_directory || is_new_root,
         unchecked,
     })
+}
+
+/// Hosts with the same home directory must not share a trops directory: what is
+/// done on one of them would count as the work of the other.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OtherHost {
+    path: PathBuf,
+    set_up_on: Name,
+    here: Name,
+}
+
+impl fmt::Display for OtherHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} was set up on {}, but this is {}. What you do here is recorded as the work of {}. If both hosts use the same home directory, give each one a trops directory of its own, as \"Hosts with the same home directory\" in the guide explains",
+            self.path.display(),
+            self.set_up_on,
+            self.here,
+            self.set_up_on,
+        )
+    }
+}
+
+/// Nothing if the directory is on a disk of this computer. There, only the name
+/// of the host has changed, which is fine.
+pub fn other_host(dir: &TropsDir) -> Result<Option<OtherHost>, SetupError> {
+    let Some(config) = existing_config(dir)? else {
+        return Ok(None);
+    };
+    let Ok(here) = Name::of_this_host() else {
+        return Ok(None);
+    };
+    if config.host == here || !network_disk::has(dir.path()) {
+        return Ok(None);
+    }
+    Ok(Some(OtherHost {
+        path: dir.path().to_owned(),
+        set_up_on: config.host,
+        here,
+    }))
 }
 
 /// The name of this host in the records. Fails if trops is not set up.
@@ -192,6 +247,14 @@ fn existing_config(dir: &TropsDir) -> Result<Option<Config>, SetupError> {
         });
     }
     Ok(None)
+}
+
+/// The trops directory that this one would be in. This happens if the
+/// directories of several hosts are put into the one that they shared before.
+fn outer_directory(path: &Path) -> Option<&Path> {
+    path.ancestors()
+        .skip(1)
+        .find(|outer| outer.join("config.toml").exists() && outer.join("live").is_dir())
 }
 
 /// Whether this root was set up before. Fails if it belongs to someone else.

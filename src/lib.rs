@@ -13,6 +13,7 @@ pub mod git;
 pub mod history;
 pub mod hook;
 pub mod mask;
+pub mod network_disk;
 pub mod output;
 pub mod record;
 pub mod removed;
