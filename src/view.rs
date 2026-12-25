@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use crate::command_line::is_small;
 use crate::history::Log;
 use crate::record::{
-    Actor, Details, FileChange, Output, Record, RecordId, Session, SessionId, Target,
+    Actor, Details, FileChange, Output, Record, RecordId, Session, SessionId, Tag, Target,
 };
 
 /// What to show.
@@ -178,25 +178,29 @@ pub fn find<'a>(logs: &'a [Log], id: &RecordId) -> Option<Row<'a>> {
 }
 
 /// The tags that were added afterwards, for each record and session.
-fn tags_added(logs: &[Log]) -> HashMap<&Target, Vec<&String>> {
-    let mut added: HashMap<&Target, Vec<&String>> = HashMap::new();
+fn tags_added(logs: &[Log]) -> HashMap<&Target, Vec<&Tag>> {
+    let mut added: HashMap<&Target, Vec<&Tag>> = HashMap::new();
     for record in logs.iter().flat_map(|log| &log.records) {
         if let Details::Tag(tag) = &record.details {
-            added.entry(&tag.of).or_default().extend(&tag.add);
+            added.entry(&tag.of).or_default().push(tag);
         }
     }
     added
 }
 
-fn tags_of(record: &Record, added: &HashMap<&Target, Vec<&String>>) -> Vec<String> {
+fn tags_of(record: &Record, added: &HashMap<&Target, Vec<&Tag>>) -> Vec<String> {
     let mut tags = record.tags.clone();
     for target in [
         Target::Record(record.id.clone()),
         Target::Session(record.id.session.clone()),
     ] {
-        for tag in added.get(&target).into_iter().flatten() {
+        let added = added.get(&target).into_iter().flatten();
+        for tag in added
+            .filter(|tag| tag.covers(&record.id))
+            .flat_map(|tag| &tag.add)
+        {
             if !tags.contains(tag) {
-                tags.push((*tag).clone());
+                tags.push(tag.clone());
             }
         }
     }

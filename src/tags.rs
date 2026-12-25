@@ -9,7 +9,7 @@ use crate::config::TropsDir;
 use crate::history;
 use crate::record::{Actor, Details, SessionId, Tag, Target};
 use crate::session::{self, SessionError};
-use crate::session_log::LogError;
+use crate::session_log::{self, LogError};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("not a valid tag: {0:?}. A tag has no spaces and no commas")]
@@ -97,8 +97,9 @@ pub struct Tagged {
 /// Tags an earlier record or session. Nothing that was written is changed: a
 /// new record says what the tags belong to.
 ///
-/// A session can still be in use. Then the tags are also added to those that
-/// are set there, so that whoever works in it sees them.
+/// A session can still be in use. The tags are then added to those that are set
+/// there, and the new record only covers what the session has up to now. So
+/// whoever works in it sees the tags, and can replace them for the next task.
 pub fn add_to(
     dir: &TropsDir,
     session: Option<SessionId>,
@@ -134,23 +135,34 @@ pub fn add_to(
         actor: log.records[0].actor.clone(),
         records: log.records.len(),
     };
-    let running = match &target {
-        Target::Session(id) if !log.is_from_elsewhere => Some(id.clone()),
+    let add = names(tags);
+    let through = match &target {
+        Target::Session(id) if !log.is_from_elsewhere => {
+            let mut tags = current(dir, id)?;
+            for tag in &add {
+                if !tags.contains(tag) {
+                    tags.push(tag.clone());
+                }
+            }
+            write(dir, id, &tags)?;
+            // Read again only now: a command that ended in the meantime either
+            // has the tags already, or is covered.
+            let contents = session_log::read(&dir.live_log(id))?;
+            contents
+                .records
+                .into_iter()
+                .map(|record| record.id)
+                .next_back()
+        }
+        // What is set on another host cannot be changed from here.
         _ => None,
     };
-    let add = names(tags);
     let details = Details::Tag(Tag {
         of: target,
-        add: add.clone(),
+        add,
+        through,
     });
     session::append(dir, session, actor, details)?;
-    if let Some(id) = running {
-        let mut tags = current(dir, &id)?;
-        let new = add.into_iter().filter(|tag| !tags.contains(tag));
-        let new: Vec<String> = new.collect();
-        tags.extend(new);
-        write(dir, &id, &tags)?;
-    }
     Ok(tagged)
 }
 

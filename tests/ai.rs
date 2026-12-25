@@ -541,6 +541,23 @@ fn a_running_ai_is_found_and_tagged() {
     // The person keeps the own tag.
     assert_eq!(trops(&host, Some(&human), &["tag"]).out, "Tags: app#12");
 
+    // For another task, the tags are replaced like any others.
+    trops(&host, Some(&ai), &["tag", "app#20"]);
+    trops(&host, Some(&ai), &["note", "next task"]);
+    trops(&host, Some(&ai), &["tag", "--clear"]);
+    trops(&host, Some(&ai), &["note", "no task"]);
+    let shown = |tag: &str| trops(&host, None, &["log", "--session", &ai, "--tag", tag]).out;
+    for tag in ["app#11", "app#12"] {
+        let log = shown(tag);
+        assert_contains(&log, "make");
+        assert_contains(&log, "seen");
+        assert!(!log.contains("task"), "{log}");
+    }
+    let log = shown("app#20");
+    assert_contains(&log, "next task");
+    assert!(!log.contains("make") && !log.contains("no task"), "{log}");
+    trops(&host, Some(&ai), &["tag", "app#11", "app#12"]);
+
     let record = format!("{ai}-2");
     let ran = trops(&host, Some(&human), &["tag", "--id", &record, "x"]);
     assert_eq!(ran.out, format!("Tagged record {record} with x."));

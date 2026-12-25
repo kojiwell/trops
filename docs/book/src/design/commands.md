@@ -182,6 +182,8 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 - A tag has no spaces and no commas.
 - With `--id`, a new `tag` record is written to the current session, or to the tagged one if trops is not on. trops says what was tagged: `Tagged session p3w8d5nh (some-agent, 9 records) with app#12.`
 - A session of this host that is tagged with `--id` can still be in use. The tag is therefore also added to those that are set there, so that `trops status` and `trops log --unread` in that session know it. This is how a person gives a tag to a running AI.
+- The `tag` record covers what the session has done up to then. What it does next has the tags that are set, so `trops tag 'app#13'` or `--clear` in that session ends the tag there.
+- For a session of another host, the tag is for all of its records, also later ones, because what is set there cannot be changed from here.
 
 ## What `trops log` shows
 

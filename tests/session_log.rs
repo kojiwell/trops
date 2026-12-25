@@ -106,6 +106,7 @@ fn every_kind_is_written_and_read_back() {
         entry(Details::Tag(Tag {
             of: ID.parse().unwrap(),
             add: vec!["app#13".into()],
+            through: Some(format!("{ID}-6").parse().unwrap()),
         })),
     ];
     entries[4].actor = Actor::Ai {
