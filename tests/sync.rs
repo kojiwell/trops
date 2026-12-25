@@ -811,6 +811,14 @@ fn one_tag_finds_the_work_of_two_hosts() {
             "{table}"
         );
         assert!(!table.contains("echo x"), "{table}");
+        // The same for whoever has set the tag.
+        let session = host.logs()[0][0].id.session.to_string();
+        let log = host
+            .command(TROPS)
+            .arg("log")
+            .env("TROPS_SESSION", session)
+            .output();
+        assert_eq!(text(&log.unwrap().stdout), table);
         let only = run(&["log", "--host", name]);
         assert!(!only.contains(&id(host, path)), "{only}");
         // All rows are from there, and the table says so.

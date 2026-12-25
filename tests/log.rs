@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::fs;
+
 use common::{Host, SHELLS, TROPS, assert_contains};
 
 fn log(host: &Host, args: &[&str]) -> (String, String) {
@@ -152,6 +154,96 @@ fn filters_work_alone_and_together() {
     ] {
         assert_eq!(log(&host, wrong).0, "", "{wrong:?}");
     }
+}
+
+/// Whoever has set a tag sees all work on that task.
+#[test]
+fn the_tags_of_the_session_choose_the_work() {
+    let host = sample();
+    let tags = |json: &str| {
+        let state = host.dir().join("state/tags");
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("cccc.json"), json).unwrap();
+    };
+    let run = |args: &[&str]| {
+        let mut command = host.command(TROPS);
+        command.args(["log", "--json"]).args(args);
+        let output = command.env("TROPS_SESSION", "cccc").output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        let ids = text(output.stdout);
+        let ids = ids.lines().map(|line| {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            line["id"].as_str().unwrap().to_owned()
+        });
+        (ids.collect::<Vec<_>>(), text(output.stderr))
+    };
+    let own = ["cccc-2"];
+    let task = ["aaaa-2", "aaaa-3", "aaaa-4", "bbbb-2"];
+
+    // Without a tag, it is this session.
+    tags("[]");
+    assert_eq!(run(&[]), (own.map(String::from).to_vec(), String::new()));
+
+    // Also the work of an AI, and what was tagged afterwards.
+    tags(r#"["app#12"]"#);
+    let (ids, message) = run(&[]);
+    assert_eq!(ids, task);
+    assert_contains(&message, "This is the work with app#12 from all sessions.");
+    assert_contains(
+        &message,
+        "One row of this session without app#12 is not shown. Use --this-session",
+    );
+
+    // Any of several tags is enough.
+    tags(r#"["other", "app#12"]"#);
+    let (ids, message) = run(&[]);
+    assert_eq!(ids, task);
+    assert_contains(&message, "the work with other or app#12 from");
+
+    // Whatever is asked for goes first.
+    for args in [
+        &["--this-session"] as &[&str],
+        &["--session", "cccc"],
+        &["--since", "2026-12-02", "--by", "human"],
+    ] {
+        assert_eq!(run(args), (own.map(String::from).to_vec(), String::new()));
+    }
+    assert_eq!(run(&["--this-session", "--tag", "app#12"]).0, [""; 0]);
+    let (_, message) = log(&host, &["--this-session"]);
+    assert_contains(&message, "not on in this shell");
+}
+
+#[test]
+fn a_long_task_shows_its_newest_rows() {
+    let host = Host::new();
+    let mut lines = "trops on\necho before\ntrops tag 'app#12'\n".to_owned();
+    for number in 1..=52 {
+        lines += &format!("echo n{number}.\n");
+    }
+    let count = |table: &str| table.matches("echo n").count();
+
+    let run = host.shell("bash", &format!("{lines}trops log"));
+    assert_eq!(count(&run.out), 50, "{}", run.out);
+    assert!(!run.out.contains("echo n2."), "{}", run.out);
+    assert_contains(
+        &run.err,
+        "2 earlier rows are not shown. Use --limit <NUMBER> to see more.",
+    );
+    assert_contains(&run.err, "One row of this session without app#12 is");
+
+    let id = host.logs()[0][0].id.session.to_string();
+    let run = |args: &[&str]| {
+        let mut command = host.command(TROPS);
+        command.arg("log").args(args).env("TROPS_SESSION", &id);
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    assert_eq!(count(&run(&["--limit", "60"])), 52);
+    assert_eq!(count(&run(&["--limit", "3"])), 3);
+    // Asked for by name, so it is not cut.
+    assert_eq!(count(&run(&["--tag", "app#12"])), 52);
+    let session = run(&["--this-session"]);
+    assert_eq!(count(&session), 52);
+    assert_contains(&session, "echo before");
 }
 
 /// Written out in full, because other programs depend on it.

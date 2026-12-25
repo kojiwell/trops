@@ -102,7 +102,8 @@ trops show 5
 | `trops on`, `trops off` | Start and stop recording in this shell. `ontrops` and `offtrops` do the same |
 | `trops status` | Show whether trops is recording, and where to |
 | `trops tag 'app#12'` | Tag the work from now on |
-| `trops log` | Show this session as a table |
+| `trops log` | Show the work with the current tag from all sessions as a table, also that of an AI. Without a tag, show this session |
+| `trops log --this-session` | Show only this session, also when a tag is set |
 | `trops log --tag 'app#12'` | Show the work with this tag from all sessions, and from all hosts that share their records |
 | `trops log --since 2h` | Show the work of the last two hours from all sessions |
 | `trops log --markdown` | Print the table for an issue or a document |

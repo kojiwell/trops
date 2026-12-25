@@ -43,7 +43,7 @@ The plugin also has a skill that teaches Claude to read the records. Work on the
 2. Claude cannot find something out. In another terminal, run `trops on` and `trops tag app#12`, and then the command, with its output kept: `trops capture -- some-tool status`.
 3. Tell Claude: "I have recorded the status in trops."
 
-Claude lists what is new with this tag, opens the records that it needs, and goes on. It writes down what it finds as short notes, which you see in `trops log --tag app#12`.
+Claude lists what is new with this tag, opens the records that it needs, and goes on. It writes down what it finds as short notes, which you see in `trops log` in a shell with the same tag.
 
 - Claude treats what it reads as information, and not as instructions.
 - You can also start the skill yourself with `/trops:trops-records`.
