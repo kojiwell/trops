@@ -12,6 +12,8 @@ Each host keeps its own records. With `trops sync`, the hosts exchange them thro
    trops sync
    ```
 
+If the hosts have the same home directory, first read [Hosts with the same home directory](#hosts-with-the-same-home-directory). This is also needed with a repository on a server.
+
 `trops` uses your own Git and SSH, so `git ls-remote <url>` must work first.
 
 If another machine with the same name already shares its records there, trops says so. Choose a workspace on this one, and use it from then on:
@@ -56,15 +58,41 @@ If you have used trops in this home directory before, first [move what is there]
 
 From then on, `trops log --tag 'app#12'` shows the work of all hosts. New records are usually visible on the other hosts within 10 seconds, because the repository is a folder. Any folder that all hosts can reach works in the same way, also if they have different home directories. Then the line in step 1 is not needed.
 
-- **The wrong directory:** `trops setup` and `trops status` warn if the directory was set up on another host. Without the line in step 1, all hosts would write to the same place, and their work would count as that of one host.
+### `TROPS_DIR` in a home directory on NFS
+
+What matters is where `TROPS_DIR` is, and not where the shared repository is. trops first writes to `TROPS_DIR`, and only then sends the records. So the following is also true if the shared repository is on a server, such as `git@host9:records.git`.
+
+- **Never let two hosts use the same directory.** The name of the host is saved there by the first `trops setup`. The work of all hosts would count as that of this one, and the changes of `/etc/hosts` on two hosts would look like those of one file. This is hard to separate later.
+- **Do not rely on the warning.** `trops setup` and `trops status` warn if the directory was set up on another host, but trops goes on recording. After the setup, check on every host that `Directory` in `trops status` ends with the name of that host.
+- **Set `TROPS_DIR` everywhere that trops runs.** A program that does not read `~/.bashrc` or `~/.zshrc`, such as a scheduled job or an AI tool that was not started from a shell, does not know it. Without it, trops looks in `~/.local/share/trops`.
+- **Two hosts with the same short name,** such as `host1.lab1` and `host1.lab2`, would get the same directory from the line in step 1, without a warning. Give each of them a directory with another name, and [a workspace](#set-it-up).
 - **If NFS does not answer,** a shell can wait at a command until NFS is back, because trops writes its records there. Nothing is lost. The other hosts get the records soon after NFS is back.
-- **To avoid this wait on one host,** keep its trops directory on its own disk. Set `TROPS_DIR` to a place there that is not cleaned up, such as `/data/user1/trops`, and use the same shared repository. Only the exchange then waits for NFS, and it runs in the background. If the host already has a directory in the shared home, run `trops off` in its shells and move that one, because its name is taken in the shared repository:
+- **An older `config.toml`** can have the line `seconds = 300`. If the shared repository is a folder, remove the line to send after 5 seconds.
+
+### Or keep it on the disk of each host
+
+If each host has a place on its own disk that is private and is kept, this is simpler. The path can then be the same on all hosts, because each one has its own disk. Recording then does not wait for NFS. Only the exchange does, and it runs in the background.
+
+1. On every host, create the directory. This example needs the rights of an administrator:
+
+   ```sh
+   sudo install -d -m 700 -o "$USER" -g "$(id -gn)" "/data/$USER/trops"
+   ```
+
+2. Use this line instead of the one in step 1 above, and go on with steps 2 and 3:
+
+   ```sh
+   export TROPS_DIR="/data/$USER/trops"
+   ```
+
+- **Check that the disk belongs to the host:** `df -h /data` must not show a file server. Otherwise the hosts share the directory again.
+- **Do not use a place that is cleaned up,** such as `/tmp`, or that is lost when the host is installed again.
+- **Records that were not sent yet are only on this disk.** Run `trops sync` before you remove a host.
+- **If the host already has a directory in the shared home,** move it instead of creating a new one, because its name is taken in the shared repository. Run `trops off` in the shells of the host and leave the AI tools that trops records. Then, for `host1`, if `/data/$USER/trops` does not exist yet:
 
   ```sh
-  mv ~/.local/share/trops/host1 /data/user1/trops
+  mv ~/.local/share/trops/host1 "/data/$USER/trops"
   ```
-
-- **An older `config.toml`** can have the line `seconds = 300`. Remove it to send after 5 seconds.
 
 ### If you have used trops there before
 
@@ -84,7 +112,7 @@ mv ~/.local/share/trops-before ~/.local/share/trops/host1
 
 **Wait a minute** before you go on, because NFS can still show the old place on the other hosts. There, `ls ~/.local/share/trops` must show only `host1`.
 
-Then go on with step 1 above. If other hosts have used the directory too, their earlier work stays under the name `host1`.
+Then go on with step 1 of [Hosts with the same home directory](#hosts-with-the-same-home-directory). If other hosts have used the directory too, their earlier work stays under the name `host1`.
 
 ## Use it
 
