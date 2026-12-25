@@ -178,6 +178,7 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 
 - `trops tag 'app#12'` replaces the tags that were set before. Several can be given: `trops tag 'app#12' 'app#13'`.
 - `trops tag` alone shows the tags that are set.
+- When an AI sets or clears its tags, trops names the session, so that it is clear that the shell of the person was not tagged: `New records of session p3w8d5nh (some-agent) get: app#13`.
 - The tags belong to the session, so other sessions keep their own.
 - A tag has no spaces and no commas.
 - With `--id`, a new `tag` record is written to the current session, or to the tagged one if trops is not on. trops says what was tagged: `Tagged session p3w8d5nh (some-agent, 9 records) with app#12.`

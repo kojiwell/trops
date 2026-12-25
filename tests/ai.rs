@@ -506,7 +506,10 @@ fn a_running_ai_is_found_and_tagged() {
         "make",
     ];
     trops(&host, None, &args);
-    trops(&host, Some(&ai), &["tag", "app#11"]);
+    // It says that this is not the session of a person.
+    let ran = trops(&host, Some(&ai), &["tag", "app#11"]);
+    let expected = format!("New records of session {ai} (some-agent) get: app#11");
+    assert_eq!((&*ran.out, &*ran.err), (&*expected, ""));
 
     let line = |status: &str| {
         let line = status.lines().find(|line| line.contains(&ai));
@@ -544,7 +547,9 @@ fn a_running_ai_is_found_and_tagged() {
     // For another task, the tags are replaced like any others.
     trops(&host, Some(&ai), &["tag", "app#20"]);
     trops(&host, Some(&ai), &["note", "next task"]);
-    trops(&host, Some(&ai), &["tag", "--clear"]);
+    let ran = trops(&host, Some(&ai), &["tag", "--clear"]);
+    let expected = format!("New records of session {ai} (some-agent) get: no tags");
+    assert_eq!((&*ran.out, &*ran.err), (&*expected, ""));
     trops(&host, Some(&ai), &["note", "no task"]);
     let shown = |tag: &str| trops(&host, None, &["log", "--session", &ai, "--tag", tag]).out;
     for tag in ["app#11", "app#12"] {
