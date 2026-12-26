@@ -211,6 +211,36 @@ fn runs_as_root(arguments: &[&str]) -> bool {
         .any(|word| word.starts_with("--user") || (!word.starts_with("--") && word.contains('u')))
 }
 
+/// The command behind `trops capture`, if the line is nothing else.
+pub fn captured(line: &str) -> Option<Vec<String>> {
+    let commands = split(line, &|name| std::env::var(name).ok());
+    let [words] = commands.as_slice() else {
+        return None;
+    };
+    let words = words.iter().filter(|word| word.role == Role::Argument);
+    let words: Vec<String> = words.map(|word| text(&word.letters)).collect();
+    let (program, rest) = words.split_first()?;
+    let (verb, rest) = rest.split_first()?;
+    if program.rsplit('/').next() != Some("trops") || verb != "capture" {
+        return None;
+    }
+    let rest = rest.strip_prefix(&["--".to_owned()]).unwrap_or(rest);
+    (!rest.is_empty()).then(|| rest.to_owned())
+}
+
+/// How a shell would read these words again.
+pub fn quoted(words: &[String]) -> String {
+    let is_plain = |c: char| c.is_alphanumeric() || "_-./:=,@%+".contains(c);
+    let words = words.iter().map(|word| {
+        if !word.is_empty() && word.chars().all(is_plain) {
+            word.clone()
+        } else {
+            format!("'{}'", word.replace('\'', r"'\''"))
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
 /// `trops capture -- make` is about `make`.
 fn without_capture<'a>(arguments: &'a [&'a str]) -> &'a [&'a str] {
     match arguments {

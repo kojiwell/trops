@@ -22,12 +22,15 @@ function __trops_preexec {
     # What the shell keeps out of its history is not recorded either.
     if [[ -o hist_ignore_space && $1 == ' '* ]]; then
         __trops_line=
+        __trops_before "" "$PWD"
+        __trops_is_known=1
         return
     fi
     # The line as typed. It is empty if the history is turned off.
     __trops_line=${1:-$3}
     __trops_cwd=$PWD
     __trops_before "$__trops_line" "$PWD"
+    __trops_is_known=1
     __trops_started=$EPOCHREALTIME
 }
 

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read, Write};
@@ -118,6 +118,17 @@ impl Key {
     /// For one use of a tool, if the AI tool gives it an ID.
     pub fn call(id: &str) -> Self {
         Self(format!("call-{}", git::blob_id(id.as_bytes())))
+    }
+
+    /// For a command that `trops capture` records itself.
+    pub fn capture() -> Self {
+        Self(format!("capture-{}", std::process::id()))
+    }
+
+    /// Whether this is the name of a place for a command of an AI tool.
+    pub fn is_of_a_tool(name: &OsStr) -> bool {
+        let name = name.to_string_lossy();
+        name.starts_with("command-") || name.starts_with("call-")
     }
 
     pub fn file(path: &Path) -> Self {

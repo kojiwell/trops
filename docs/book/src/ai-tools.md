@@ -69,7 +69,7 @@ Any tool works if it can run a program at these moments:
 
 `…` stands for `--by ai --tool <name> --tool-session <id>`. The name is your choice, and the ID is the one that the tool itself uses for its session. trops then keeps everything with this ID in one session.
 
-- **If there are no calls before,** leave them out. Commands are then recorded without their files, and an edit is compared with the version that was last recorded.
+- **If there are no calls before,** leave them out. Commands are then recorded without their files, and an edit is compared with the version that was last recorded. A longer line with `trops capture` in it gets [two records](design/commands.md#recording-the-commands-of-an-ai).
 - **If the tool gives no ID,** leave out `--tool-session`. Everything below one shell then goes to one session, so trops has to be on in that shell.
 - **Never let trops stop the tool.** Some tools do not go on when a hook fails. End the hook with `|| true`.
 - **Secrets:** give the command through the input instead of an argument, so that other users of the host cannot see it: `printf '%s' "$command" | trops record-command …`.

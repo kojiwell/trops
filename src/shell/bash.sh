@@ -99,7 +99,9 @@ function __trops_ps0_step {
             *) is_hidden=1 ;;
         esac
     fi
-    [ -n "$is_hidden" ] || __trops_before "$__trops_line" "$cwd"
+    local visible_line=$__trops_line
+    [ -z "$is_hidden" ] || visible_line=
+    __trops_before "$visible_line" "$cwd"
     printf '%s' "$is_hidden:${__trops_warned-}:$__trops_number:${#cwd}:$cwd$__trops_line"
 }
 
@@ -187,6 +189,8 @@ function __trops_prompt {
         esac
     fi
     __trops_record_step "$code" 0
+    # __trops_ps0_step cannot keep this, because it has a shell of its own.
+    __trops_is_known=1
 
     [ -z "$__trops_drop_repeated" ] || __trops_forget_repeated
     __trops_number=$last_number __trops_line=$last_line

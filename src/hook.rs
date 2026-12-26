@@ -53,6 +53,19 @@ impl Work<'_> {
         Ok(self.changes(key).before(line, cwd)?)
     }
 
+    /// Notes that the hook of the tool will also be called after the command.
+    pub fn start_call(&self, key: Key, cwd: &Path) -> Result<(), HookError> {
+        Ok(self.changes(key).keep_cwd(cwd)?)
+    }
+
+    pub fn is_in_call(&self, key: Key) -> Result<bool, HookError> {
+        Ok(self.changes(key).cwd()?.is_some())
+    }
+
+    pub fn end_call(&self, key: Key) -> Result<(), HookError> {
+        Ok(self.changes(key).clean_up()?)
+    }
+
     pub fn after_command(&self, key: Key, command: Command) -> Result<(), HookError> {
         let (line, cwd) = (command.command.clone(), PathBuf::from(&command.cwd));
         let (exit, ms) = (command.exit, command.ms);
