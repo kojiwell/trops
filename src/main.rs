@@ -701,7 +701,10 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let files = changes(&dir, &session);
             let files = files.after(&line, Path::new(&cwd), exit, &actor, &id);
             output::attach(&dir, &actor, &id, &line, Some(Duration::from_millis(ms)))?;
-            files?;
+            if let Some(reason) = files? {
+                // The shell shows it once.
+                return Err(reason.into());
+            }
         }
         Command::Record {
             who,
