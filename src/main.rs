@@ -26,6 +26,7 @@ use trops::hook::{ClaudeCode, Work};
 use trops::mask::mask;
 use trops::no_content::{self, NoContent};
 use trops::other_host;
+use trops::permission::Unsent;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::removed::{self, Removed};
 use trops::root::{Name, Root};
@@ -34,6 +35,7 @@ use trops::session::SessionError;
 use trops::shell::Shell;
 use trops::show::{self, ShowError, Versions};
 use trops::since::Since;
+use trops::sync::Answer;
 use trops::table::{Style, table};
 use trops::tags::{self, Edit, TagName};
 use trops::unread::State;
@@ -245,16 +247,35 @@ enum Command {
         /// one. The old branch stays as it is.
         #[arg(long, value_name = "NAME", allow_hyphen_values = true)]
         branch: Option<String>,
+        /// Allow to send the records to the shared repository without a question
+        ///
+        /// Without this, the first trops sync shows what it would send, and
+        /// asks. This prints the same list.
+        #[arg(long)]
+        yes: bool,
     },
     /// Exchange records with the other hosts
     ///
-    /// Needs a shared repository: trops setup --remote <url>.
+    /// Needs a shared repository: trops setup --remote <url>. Before anything is
+    /// sent to a repository and branch for the first time, this shows what it
+    /// is, and asks.
     Sync {
+        /// Allow to send for the first time without a question
+        ///
+        /// What is sent is still printed. After a change of the repository or
+        /// the branch, trops asks again.
+        #[arg(long)]
+        yes: bool,
+        /// Show what would be sent, but send nothing
+        ///
+        /// The records of the other hosts are still fetched.
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
         /// Used by trops itself
-        #[arg(long, hide = true)]
+        #[arg(long, hide = true, conflicts_with_all = ["yes", "dry_run"])]
         background: bool,
         /// Used by trops itself
-        #[arg(long, hide = true, conflicts_with = "background")]
+        #[arg(long, hide = true, conflicts_with_all = ["background", "yes", "dry_run"])]
         later: bool,
     },
     /// Print the shell setup
@@ -693,9 +714,17 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             workspace,
             remote,
             branch,
-        } => run_setup(workspace, remote.as_deref(), branch.as_deref())?,
+            yes,
+        } => run_setup(workspace, remote.as_deref(), branch.as_deref(), yes)?,
         Command::Sync { later: true, .. } => sync::send_later(&trops_dir()?)?,
-        Command::Sync { background, .. } => run_sync(background)?,
+        Command::Sync {
+            background: true, ..
+        } => {
+            // Finds out whether trops is set up.
+            setup::host(&trops_dir()?)?;
+            sync::sync(&trops_dir()?, true, Answer::None)?;
+        }
+        Command::Sync { yes, dry_run, .. } => run_sync(yes, dry_run)?,
         Command::RecordShell {
             session,
             cwd,
@@ -1490,16 +1519,21 @@ fn run_capture_last() -> Result<(), Box<dyn Error>> {
     if !std::io::stdin().is_terminal() {
         return Err("the output was not kept, because there is no terminal to ask in".into());
     }
-    print_to(io::stderr(), "Keep this output? [y/N] ")?;
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+    if !ask("Keep this output?")? {
         outln!("Not kept.");
         return Ok(());
     }
     output::record(&dir, &session::actor(&dir, &session)?, id, text)?;
     outln!("Kept. To see it: trops show {id} --output");
     Ok(())
+}
+
+/// Only for a terminal. Without a clear yes, it is a no.
+fn ask(question: &str) -> io::Result<bool> {
+    print_to(io::stderr(), &format!("{question} [y/N] "))?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 /// Enough to recognize a text, without filling the window again.
@@ -1796,18 +1830,56 @@ fn print_line(name: &str, to: impl Write, text: fmt::Arguments) {
     }
 }
 
-fn run_sync(background: bool) -> Result<(), Box<dyn Error>> {
+fn run_sync(yes: bool, dry_run: bool) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
     // Finds out whether trops is set up.
     setup::host(&dir)?;
-    let done = sync::sync(&dir, background)?;
-    if background {
-        return Ok(());
-    }
-    let records = |count| match count {
-        1 => "1 record".to_owned(),
-        count => format!("{count} records"),
+    let first = if dry_run {
+        Answer::OnlyShow
+    } else {
+        Answer::None
     };
+    let mut done = sync::sync(&dir, false, first)?;
+    let mut is_refused = false;
+    let mut is_again = false;
+    // Without a lock, so that nothing waits for the answer. If more files were
+    // recorded meanwhile, this comes again.
+    while let Some(unsent) = done.unsent.take() {
+        let is_terminal = std::io::stdin().is_terminal();
+        let mut list = unsent_list(&unsent);
+        if is_again {
+            list.insert_str(0, "This has changed in the meantime:\n");
+        }
+        if dry_run {
+            outln!("{list}Nothing was sent.");
+            break;
+        }
+        if yes || !is_terminal {
+            print(&list)?;
+        } else {
+            // Next to the question, wherever the output goes.
+            print_to(io::stderr(), &list)?;
+        }
+        if !yes && !is_terminal {
+            is_refused = true;
+            break;
+        }
+        if !yes && !ask("Send this?")? {
+            outln!("Nothing was sent.");
+            break;
+        }
+        let next = sync::sync(&dir, false, Answer::Yes(&unsent))?;
+        done.sent += next.sent;
+        done.received += next.received;
+        for root in next.from {
+            if !done.from.contains(&root) {
+                done.from.push(root);
+            }
+        }
+        done.left_out.extend(next.left_out);
+        done.unsent = next.unsent;
+        is_again = true;
+    }
     outln!("Sent:     {}", records(done.sent));
     let from = match done.from.as_slice() {
         [] => String::new(),
@@ -1826,7 +1898,45 @@ fn run_sync(background: bool) -> Result<(), Box<dyn Error>> {
             "trops: {root} was not sent, because another machine uses this name in the shared repository. Its records stay on this host. Start new sessions in your own workspace: trops on <workspace>"
         );
     }
+    if is_refused {
+        return Err("nothing was sent, because there is no terminal to ask in. A person can run trops sync in a terminal, or allow it with: trops sync --yes".into());
+    }
     Ok(())
+}
+
+fn records(count: usize) -> String {
+    match count {
+        1 => "1 record".to_owned(),
+        count => format!("{count} records"),
+    }
+}
+
+/// What a person has to know before the records leave this host.
+fn unsent_list(unsent: &Unsent) -> String {
+    let files = match unsent.files.len() {
+        0 => "no content of files".to_owned(),
+        1 => "the content of 1 file, with its earlier versions".to_owned(),
+        count => format!("the content of {count} files, with their earlier versions"),
+    };
+    let mut text = format!(
+        "To send to {}, branch {}: {}, and {files}{}\n",
+        mask(&unsent.target.url).text,
+        unsent.target.branch,
+        records(unsent.records),
+        if unsent.files.is_empty() { "." } else { ":" },
+    );
+    for file in &unsent.files {
+        text += &format!("  {}", diff::visible(&file.path));
+        if let Some(root) = &file.from {
+            text += &format!(" (from {})", diff::visible(root));
+        }
+        text.push('\n');
+    }
+    if unsent.is_first {
+        text +=
+            "Everyone who can read this repository can read all of it. It is hard to take back.\n";
+    }
+    text
 }
 
 /// Where the records are shared, and whether all of them are.
@@ -1853,6 +1963,10 @@ fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Err
         ("Branch", repo.branch()?),
         ("Sync", format!("{last}, {unsent}")),
     ];
+    if !sync::is_allowed(dir)? {
+        let advice = "not allowed yet. trops sync shows what it would send, and asks";
+        fields.push(("Sending", advice.to_owned()));
+    }
     if let Some(error) = state.error {
         fields.push(("Failed", error));
     }
@@ -1870,9 +1984,10 @@ fn run_setup(
     workspace: Option<Name>,
     remote: Option<&str>,
     branch: Option<&str>,
+    yes: bool,
 ) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
-    let done = setup::setup(&dir, workspace, remote, branch)?;
+    let done = setup::setup(&dir, workspace, remote, branch, yes)?;
     if done.is_new {
         outln!("trops is set up.");
     } else {
@@ -1889,6 +2004,12 @@ fn run_setup(
         outln!(
             "The next trops sync sends all records of this host to this branch. The branch {old} stays as it is."
         );
+    }
+    if let Some(unsent) = done.allowed {
+        print(&unsent_list(&unsent))?;
+        outln!("The next trops sync sends this without a question.");
+    } else if repo.is_shared() && !sync::is_allowed(&dir)? {
+        outln!("Nothing is sent yet. trops sync shows what it would send, and asks first.");
     }
     warn_of_other_host(&dir)?;
     if let Some(reason) = done.unchecked {

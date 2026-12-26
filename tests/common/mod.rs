@@ -41,7 +41,7 @@ impl Host {
     }
 
     /// One of several hosts. The real name of this computer does not matter. It
-    /// only syncs when the test says so.
+    /// only syncs when the test says so, and may send its records.
     pub fn named(name: &str, remote: &Path) -> Self {
         let host = Self {
             home: TempDir::new().unwrap(),
@@ -50,7 +50,7 @@ impl Host {
         let config = Config::new_file(&name.parse().unwrap());
         let config = config.replace("automatic = true", "automatic = false");
         fs::write(host.dir().join("config.toml"), config).unwrap();
-        host.setup(&["--remote", remote.to_str().unwrap()]);
+        host.setup(&["--remote", remote.to_str().unwrap(), "--yes"]);
         host
     }
 

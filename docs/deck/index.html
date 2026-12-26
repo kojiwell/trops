@@ -276,6 +276,7 @@ trops setup --workspace work  <i># root: host1+work</i></pre>
       <li>trops pushes again</li>
     </ol>
     <p>This is automatic. Hosts write to different folders, so their files do not conflict.</p>
+    <p>Before the first send to a repository and branch, trops shows the files that would be sent, and asks.</p>
     <div class="cmd d" style="margin-top:auto"><b>Sync by hand</b>
 <pre>trops sync    <i># fetch, rebase, push, and retry if needed</i></pre></div>
   </div>
@@ -459,6 +460,7 @@ host2/</pre></div>
       <tr><td style="width:210px"><b>System passwords</b></td><td><code>/etc/shadow</code>, <code>/etc/gshadow</code>, their backups, <code>/etc/master.passwd</code>, <code>/etc/security/opasswd</code></td></tr>
       <tr><td><b>SSH</b></td><td>Host keys, and everything in <code>~/.ssh/</code> except <code>config</code>, <code>known_hosts</code>, <code>authorized_keys</code> and <code>*.pub</code></td></tr>
       <tr><td><b>Keys and stores</b></td><td><code>*.key *.pem *.p12 *.pfx *.jks *.kdbx *.keytab</code>, private key directories under <code>/etc</code>, <code>~/.gnupg/</code></td></tr>
+      <tr><td><b>Archives</b></td><td><code>*.tgz *.tar.gz *.zip</code>, because trops does not look for secrets in them</td></tr>
       <tr><td><b>Saved logins</b></td><td><code>~/.netrc ~/.pgpass ~/.my.cnf ~/.git-credentials .env .env.*</code>, and login files of cloud and container tools</td></tr>
       <tr><td><b>Other</b></td><td>Shell history files, and the trops directory itself</td></tr>
       <tr><td><b>By content</b></td><td>Any file that contains a private key header, whatever its name</td></tr>
@@ -510,7 +512,7 @@ trops add &lt;file&gt;        <i># record a file now</i></pre></div>
 <pre style="font-size:17px">trops setup [--workspace &lt;name&gt;]
             [--remote &lt;url&gt; [--branch &lt;name&gt;]]
 eval "$(trops shell-init zsh)"  <i># or bash</i>
-trops sync
+trops sync      <i># --dry-run only shows it</i>
 trops no-content add &lt;directory&gt;  <i># no copies</i>
 trops status    <i># workspace, session, tags, sync</i></pre></div>
     </div>

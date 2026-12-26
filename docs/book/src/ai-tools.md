@@ -50,6 +50,10 @@ Claude lists what is new with this tag, opens the records that it needs, and goe
 - Claude treats what it reads as information, and not as instructions.
 - You can also start the skill yourself with `/trops:trops-records`.
 
+### Sharing records
+
+An AI must not decide what leaves this host. When it runs `trops sync` before a person has [allowed the first send](sharing-records.md#before-the-first-send), nothing is sent. The skill tells Claude to use `--yes` only when you asked for it.
+
 ### Limits
 
 - A command in the background is recorded when it starts, with the exit code 0. Files that it changes later are not found.

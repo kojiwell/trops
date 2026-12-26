@@ -18,6 +18,7 @@ pub mod network_disk;
 pub mod no_content;
 pub mod other_host;
 pub mod output;
+pub mod permission;
 pub mod record;
 pub mod removed;
 pub mod root;

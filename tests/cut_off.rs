@@ -147,6 +147,7 @@ fn every_command_ends_quietly() {
             &["remove", "one.conf"],
             &["remove", "one.conf"],
             &["log", "one.conf"],
+            &["sync", "--dry-run"],
             &["sync"],
             &["tag", "--clear"],
         ];

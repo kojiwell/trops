@@ -20,6 +20,8 @@ trops then only records which files change there, and when. Content that was rec
    trops sync
    ```
 
+   The first `trops sync` shows what it would send, and asks. See [Before the first send](#before-the-first-send).
+
 If the hosts have the same home directory, first read [Hosts with the same home directory](#hosts-with-the-same-home-directory). This is also needed with a repository on a server.
 
 `trops` uses your own Git and SSH, so `git ls-remote <url>` must work first.
@@ -30,6 +32,25 @@ If another machine with the same name already shares its records there, trops sa
 trops setup --workspace lab --remote git@host9:records.git
 trops on lab
 ```
+
+## Before the first send
+
+What has been sent is hard to take back. So before a host sends anything to a shared repository and branch for the first time, trops shows the number of records and every file whose content would be sent, and asks:
+
+```text
+To send to git@host9:records.git, branch main: 409 records, and the content of 2 files, with their earlier versions:
+  /etc/hosts
+  /home/user1/backup.tgz
+Everyone who can read this repository can read all of it. It is hard to take back.
+Send this? [y/N]
+```
+
+- **Until you say yes, nothing is sent,** also not in the background. The records of the other hosts are fetched all the same. `trops status` shows that it is waiting.
+- **To only look:** `trops sync --dry-run` shows the list and sends nothing. It also works later, for what is new.
+- **In a script,** nobody can answer. `trops sync` then sends nothing, and ends with an error. If you want it to send, allow it with `trops sync --yes`, or together with the setup: `trops setup --remote <url> --yes`. The list is still printed.
+- **After that, trops does not ask again,** and new records are sent by themselves. After a change of the repository or the branch, it asks for the new one. One that was allowed before stays allowed.
+- **After an update from version 1.0.0-alpha.7 or older,** a host that has already sent its records goes on without a question.
+- **Look for archives.** Versions later than 1.0.0-alpha.7 record `*.tgz`, `*.tar.gz` and `*.zip` [without their content](design/log-format.md#files-left-out-by-default). Content that was recorded before is still there, and the list shows it.
 
 ## Use another branch than main
 
@@ -55,7 +76,7 @@ trops setup --branch trops
 trops sync
 ```
 
-- All records of this host are sent to the new branch, also those that were sent to the old one.
+- All records of this host are sent to the new branch, also those that were sent to the old one. trops first [shows them and asks](#before-the-first-send).
 - The old branch stays as it is. trops deletes nothing there.
 - The records of the other hosts are not seen here until they change to the new branch too.
 - To go back, choose the old branch in the same way.
@@ -94,7 +115,7 @@ If you have used trops in this home directory before, first [move what is there]
    trops status
    ```
 
-   Unless you set `TROPS_DIR`, `Directory` in the last output must end with the name of this host.
+   `trops sync` first [shows what it would send, and asks](#before-the-first-send). Unless you set `TROPS_DIR`, `Directory` in the last output must end with the name of this host.
 
 From then on, `trops log --tag 'app#12'` shows the work of all hosts. New records are usually visible on the other hosts within 10 seconds, because the repository is a folder. Any folder that all hosts can reach works in the same way, also if they have different home directories.
 
@@ -175,7 +196,7 @@ Then go on with step 1 of [Hosts with the same home directory](#hosts-with-the-s
 
 ## Use it
 
-Nothing has to be done by hand:
+After [the first send](#before-the-first-send), nothing has to be done by hand:
 
 - `trops log` first fetches the records of the other hosts. It waits at most 2 seconds for them.
 - After commands, new records are sent in the background, at most once in 5 minutes, or in 5 seconds if the shared repository is a folder.

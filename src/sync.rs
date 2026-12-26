@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::files::{self, FileError};
 use crate::git::{self, GitError, Repo};
+use crate::permission::{self, PermissionError, Target, Unsent};
 use crate::root::Root;
 use crate::session;
 use crate::session_log::{self, LogError};
@@ -57,6 +58,19 @@ pub enum SyncError {
     Git(#[from] GitError),
     #[error(transparent)]
     Log(#[from] LogError),
+    #[error(transparent)]
+    Permission(#[from] PermissionError),
+}
+
+/// What a person said about sending records to this repository and branch.
+#[derive(Debug, Clone, Copy)]
+pub enum Answer<'a> {
+    /// Nobody was asked. Records are only sent if this was allowed before.
+    None,
+    /// This may be sent, and from then on everything that is new.
+    Yes(&'a Unsent),
+    /// Only show what would be sent, also if it is allowed.
+    OnlyShow,
 }
 
 /// How many records were exchanged.
@@ -69,6 +83,8 @@ pub struct Exchanged {
     /// Roots of this host that were not sent, because another machine uses
     /// the same name. From now on they are only kept here.
     pub left_out: Vec<String>,
+    /// What was not sent, because it is not allowed yet or was only to be shown.
+    pub unsent: Option<Unsent>,
 }
 
 /// How the last sync ended.
@@ -96,11 +112,12 @@ impl State {
 
 /// Sends the new records of this host, and fetches those of the others.
 ///
-/// It can be stopped at any point and run again.
+/// It can be stopped at any point and run again. Without a permission, it still
+/// fetches the records of the others.
 ///
 /// In the `background`, it says with an empty line when it has the records of
 /// the others. It gives up if another sync is running, or after some time.
-pub fn sync(dir: &TropsDir, background: bool) -> Result<Exchanged, SyncError> {
+pub fn sync(dir: &TropsDir, background: bool, answer: Answer) -> Result<Exchanged, SyncError> {
     let repo = Repo::new(dir.repo());
     if repo.remote()?.is_none() {
         return Err(SyncError::NoRemote);
@@ -118,7 +135,7 @@ pub fn sync(dir: &TropsDir, background: bool) -> Result<Exchanged, SyncError> {
     };
     mark_time(dir)?;
 
-    let result = exchange(dir, &repo, || {
+    let result = exchange(dir, &repo, answer, || {
         if background {
             // Nobody may be waiting any more.
             let _ = io::stdout().write_all(b"\n");
@@ -186,6 +203,10 @@ pub fn send_later(dir: &TropsDir) -> Result<(), SyncError> {
     let Some(waiting) = try_lock(&dir.send_lock())? else {
         return Ok(());
     };
+    // Nobody can be asked here.
+    if !is_allowed(dir)? {
+        return Ok(());
+    }
     let pause = match Config::read(&dir.config())?.sync.seconds {
         Some(seconds) => Duration::from_secs(seconds.into()),
         None => usual_pause(&Repo::new(dir.repo()).remote()?.unwrap_or_default()),
@@ -202,7 +223,7 @@ pub fn send_later(dir: &TropsDir) -> Result<(), SyncError> {
     // starts the next one.
     drop(waiting);
     stop_later(dir.clone());
-    sync(dir, false)?;
+    sync(dir, false, Answer::None)?;
     Ok(())
 }
 
@@ -287,10 +308,20 @@ fn stop_later(dir: TropsDir) {
     });
 }
 
-fn exchange(dir: &TropsDir, repo: &Repo, received: impl Fn()) -> Result<Exchanged, SyncError> {
+fn exchange(
+    dir: &TropsDir,
+    repo: &Repo,
+    answer: Answer,
+    received: impl Fn(),
+) -> Result<Exchanged, SyncError> {
+    // The caller holds the lock of the sync, so this does not change meanwhile.
+    let target = Target::of(repo)?.ok_or(SyncError::NoRemote)?;
     let before = repo.upstream()?;
     let here = repo.head()?;
     let mut roots = own_roots(dir)?;
+    permission::take_over(dir, repo, &roots)?;
+    let is_allowed = permission::is_allowed(dir, repo, &target, &roots)?;
+    let mut unsent = None;
     let mut left_out = Vec::new();
     copy_logs(dir, repo, &roots)?;
 
@@ -323,6 +354,16 @@ fn exchange(dir: &TropsDir, repo: &Repo, received: impl Fn()) -> Result<Exchange
             repo.rebase(upstream.as_deref(), &roots)?
         };
         received();
+        if !is_allowed || matches!(answer, Answer::OnlyShow) {
+            // Looked at again each time, because more can be recorded between
+            // the question and this moment.
+            let upstream = upstream.as_deref();
+            let now = Unsent::between(repo, &target, !is_allowed, upstream, &head, &roots)?;
+            if !matches!(answer, Answer::Yes(seen) if seen.covers(&now)) {
+                unsent = Some(now);
+                break head;
+            }
+        }
         if upstream.as_ref() == Some(&head) {
             break head;
         }
@@ -345,15 +386,20 @@ fn exchange(dir: &TropsDir, repo: &Repo, received: impl Fn()) -> Result<Exchange
         std::thread::sleep(Duration::from_millis(wait));
     };
 
+    if !is_allowed && unsent.is_none() {
+        permission::allow(dir, &target)?;
+    }
+    let is_sent = unsent.is_none();
     let _lock = lock(dir)?;
     repo.pack(LOOSE_OBJECTS)?;
     let mut exchanged = Exchanged {
         left_out,
+        unsent,
         ..Exchanged::default()
     };
     let is_own = |root: &str| roots.iter().any(|own| own.folder() == root);
     for (root, records) in repo.new_lines(before.as_deref(), &head, "logs")? {
-        if is_own(&root) {
+        if is_sent && is_own(&root) {
             exchanged.sent += records;
         }
     }
@@ -400,6 +446,43 @@ pub fn change_branch(
     Repo::new(dir.repo()).change_branch(url, branch, commit, &own_roots(dir)?)?;
     // It says how the last sync of the old branch ended.
     State::default().save(dir)
+}
+
+/// Whether records may be sent to the shared repository without a question.
+pub fn is_allowed(dir: &TropsDir) -> Result<bool, SyncError> {
+    let repo = Repo::new(dir.repo());
+    let Some(target) = Target::of(&repo)? else {
+        return Ok(false);
+    };
+    Ok(permission::is_allowed(
+        dir,
+        &repo,
+        &target,
+        &own_roots(dir)?,
+    )?)
+}
+
+/// See `permission::take_over`.
+pub(crate) fn take_over_permission(dir: &TropsDir) -> Result<(), SyncError> {
+    let repo = Repo::new(dir.repo());
+    Ok(permission::take_over(dir, &repo, &own_roots(dir)?)?)
+}
+
+/// Allows to send the records to the shared repository, and returns what the
+/// next sync sends. Nothing if it was allowed before. The caller holds the lock
+/// of the sync, but not that of the repository.
+pub(crate) fn allow(dir: &TropsDir) -> Result<Option<Unsent>, SyncError> {
+    let repo = Repo::new(dir.repo());
+    let target = Target::of(&repo)?.ok_or(SyncError::NoRemote)?;
+    let roots = own_roots(dir)?;
+    if permission::is_allowed(dir, &repo, &target, &roots)? {
+        return Ok(None);
+    }
+    copy_logs(dir, &repo, &roots)?;
+    let (upstream, head) = (repo.upstream()?, repo.head()?);
+    let unsent = Unsent::between(&repo, &target, true, upstream.as_deref(), &head, &roots)?;
+    permission::allow(dir, &target)?;
+    Ok(Some(unsent))
 }
 
 /// How many records of each other host are here, such as 4 of `host2`.

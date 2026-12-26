@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::git::{self, GitError, Repo};
 use crate::network_disk;
+use crate::permission::Unsent;
 use crate::root::{InvalidName, Name, Root};
 use crate::sync::{self, SyncError};
 use crate::users;
@@ -51,6 +52,10 @@ pub enum SetupError {
         "there is no shared repository yet, so a branch cannot be chosen. Give both: trops setup --remote <url> --branch <name>"
     )]
     BranchWithoutRemote,
+    #[error(
+        "there is no shared repository yet that records could be sent to. Give both: trops setup --remote <url> --yes"
+    )]
+    YesWithoutRemote,
     #[error("cannot understand {}: {source}", path.display())]
     BrokenRoot {
         path: PathBuf,
@@ -75,15 +80,19 @@ pub struct Setup {
     pub unchecked: Option<String>,
     /// The branch that was shared before, if this changed it.
     pub old_branch: Option<String>,
+    /// What `yes` has allowed to be sent, if it was not allowed before.
+    pub allowed: Option<Unsent>,
 }
 
 /// Can be run again at any time. It completes what is missing, and it adds a
-/// root when another workspace is given.
+/// root when another workspace is given. With `yes`, the records may be sent to
+/// the shared repository without a question.
 pub fn setup(
     dir: &TropsDir,
     workspace: Option<Name>,
     remote: Option<&str>,
     branch: Option<&str>,
+    yes: bool,
 ) -> Result<Setup, SetupError> {
     // Everything that can be refused is checked before anything is written.
     let config = existing_config(dir)?;
@@ -111,6 +120,10 @@ pub fn setup(
         }
     }
 
+    if yes && remote.is_none() && !repo.is_shared() {
+        return Err(SetupError::YesWithoutRemote);
+    }
+
     create_directory(dir.path())?;
     if is_new_directory {
         // First, because it marks the directory as ours if setup is stopped.
@@ -120,13 +133,19 @@ pub fn setup(
         create_directory(&path)?;
     }
 
-    // A sync that is running would send the records of one branch to another.
-    let _sync = match branch {
-        Some(_) => Some(sync::wait_for_others(dir).map_err(SetupError::Sync)?),
-        None => None,
+    // A sync that is running would send the records to a branch or a repository
+    // that this was not allowed for.
+    let is_about_sharing = remote.is_some() || branch.is_some() || yes;
+    let _sync = if is_about_sharing {
+        Some(sync::wait_for_others(dir).map_err(SetupError::Sync)?)
+    } else {
+        None
     };
-    let _lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
+    let lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
     repo.init(&root.user, root.host.as_ref())?;
+    if is_about_sharing {
+        sync::take_over_permission(dir).map_err(SetupError::Sync)?;
+    }
     let before = repo.remote()?;
     let old_branch = repo.branch()?;
     let address = remote.map(full_address).transpose()?;
@@ -172,12 +191,19 @@ pub fn setup(
         repo.include(&root)?;
     }
     repo.commit(&[&root_file], &format!("Set up {}", root.folder()))?;
+    drop(lock);
+    let allowed = if yes {
+        sync::allow(dir).map_err(SetupError::Sync)?
+    } else {
+        None
+    };
 
     Ok(Setup {
         root,
         is_new: is_new_directory || is_new_root,
         unchecked,
         old_branch: new_branch.and(before).map(|_| old_branch),
+        allowed,
     })
 }
 

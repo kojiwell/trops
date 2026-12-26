@@ -102,6 +102,7 @@ $TROPS_DIR/
 ├── state/removed.json # files that are not recorded any more
 ├── state/no-content.json # directories whose changes are recorded without the content
 ├── state/sync.json  # how the last sync ended
+├── state/allowed.json # where the records may be sent
 ├── state/suspended/ # files of commands that were stopped with Ctrl-Z
 └── index.db         # search index; can be rebuilt at any time
 ```
@@ -143,6 +144,7 @@ Remembering only a time would miss records: work from another host can arrive af
 | System passwords | `/etc/shadow`, `/etc/gshadow`, their backups ending in `-`, `/etc/master.passwd`, `/etc/security/opasswd` |
 | SSH | `/etc/ssh/ssh_host_*_key`, and everything in `~/.ssh/` except `config`, `known_hosts`, `authorized_keys` and `*.pub` |
 | Keys and key stores | `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `*.keytab`, `/etc/ssl/private/`, `/etc/pki/tls/private/`, `~/.gnupg/` |
+| Archives | `*.tgz`, `*.tar.gz`, `*.zip`, because trops does not look for secrets in them |
 | Saved logins | `~/.netrc`, `~/.pgpass`, `~/.my.cnf`, `~/.git-credentials`, `.env`, `.env.*`, and the login files of cloud and container tools |
 | History and trops itself | shell history files, `$TROPS_DIR` |
 | By content | any file that contains a private key header, whatever its name |

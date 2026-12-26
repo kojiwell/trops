@@ -55,6 +55,13 @@ trops note --by ai 'The service fails because port 8080 is taken by host1:some-t
 
 To keep the output of a command of your own because others will need it, run it as `trops capture -- <command>`.
 
+## Sending records to other hosts
+
+`trops sync` sends nothing before a person has allowed it once for the shared repository. It then ends with an error, and prints what it would send.
+
+- **Use `--yes`, with `trops sync` or `trops setup`, only when the user asked for it.** What was sent is hard to take back. Do not answer the question of `trops sync` yourself either.
+- Otherwise, show the user the list from `trops sync --dry-run`, and ask them to run `trops sync` in their terminal.
+
 ## If information is missing
 
 If you cannot find something out yourself, ask the user to run the command and keep its output:

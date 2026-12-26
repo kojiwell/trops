@@ -487,7 +487,7 @@ fn setup_refuses_the_name_of_another_machine() {
     }
     two.setup(&["--workspace", "lab"]);
     two.shell("bash", "trops on lab\necho 2 > f");
-    sync(&two);
+    assert!(trops(&two, &["sync", "--yes"]).status.success());
     shared.assert_complete(&one, "host1");
     shared.assert_complete(&two, "host1+lab");
 
@@ -569,7 +569,7 @@ fn setup_works_without_the_network() {
     assert_contains(&text(&output.stderr), "The first trops sync will");
     one.shell("bash", "trops on\necho 1 > f");
     let shared = Shared::new();
-    one.setup(&["--remote", shared.path().to_str().unwrap()]);
+    one.setup(&["--remote", shared.path().to_str().unwrap(), "--yes"]);
     sync(&one);
     shared.assert_complete(&one, "host1");
 }
@@ -764,7 +764,9 @@ fn a_silent_server_does_not_hold_up_the_prompt() {
     let shared = Shared::new();
     let one = Host::named("host1", &shared.path());
     let address = format!("git://{}/r.git", server.local_addr().unwrap());
-    repo(&one, &["config", "remote.origin.url", &address]);
+    // Git goes there for the address that records may be sent to.
+    let name = format!("url.{address}.insteadOf");
+    repo(&one, &["config", &name, shared.path().to_str().unwrap()]);
     sync_by_itself(&one, 0);
 
     let start = Instant::now();

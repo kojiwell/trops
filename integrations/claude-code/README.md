@@ -11,6 +11,8 @@ claude plugin marketplace add kojiwell/trops
 claude plugin install trops@trops
 ```
 
+If you share records between hosts, Claude does not allow the first send by itself. It uses `trops sync --yes` only when you ask for it.
+
 With `--scope local` after `install`, the plugin only works when Claude Code is started in that directory.
 
 To update the plugin, follow [Updating](../../README.md#updating). A new version of trops does not update it.
