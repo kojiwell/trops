@@ -130,7 +130,10 @@ pub fn record(
                 add("Output", Some(size));
             }
         }
-        Details::File(file) => add("Command", file.of.as_ref().map(ToString::to_string)),
+        Details::File(file) => {
+            add("Directory", file.cwd.clone());
+            add("Command", file.of.as_ref().map(ToString::to_string));
+        }
         Details::Output(output) => {
             add("Output of", Some(output.of.to_string()));
             add("Size", Some(format!("{} bytes", output.bytes)));

@@ -149,7 +149,7 @@ trops record-file --by ai --tool some-agent /etc/hosts
 - The diff shows only this edit, because it compares the file before and after it. New and deleted files are recorded as well.
 - Several edits and commands can go on at the same time.
 - If there was no call with `--before`, trops compares the file with the version that was last recorded, like `trops add`.
-- The record belongs to no command, so it has no `of` field.
+- The record belongs to no command, so it has no `of` field. Instead, it has [the directory](log-format.md#one-log-line) in which the hook was called, and `trops show` shows it.
 
 ### Files that an editor saves
 
@@ -167,7 +167,7 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 
 - It compares the file with the version that was last recorded in the same workspace, and records the change. The diff can therefore show changes that others made in between.
 - A file that has not changed is not recorded again. A file that is gone is recorded as deleted.
-- Several files can be given. The record belongs to no command, so it has no `of` field.
+- Several files can be given. The record belongs to no command, so it has no `of` field. Instead, it has [the directory](log-format.md#one-log-line) that you are in.
 - It needs a session, so trops has to be on.
 - For a secret file, trops says that only the owner and mode were recorded.
 

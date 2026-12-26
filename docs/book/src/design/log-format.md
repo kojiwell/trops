@@ -23,12 +23,22 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 |---|---|
 | `session` | host, workspace, user, and the parent session if there is one; always the first line |
 | `command` | directory, command line, exit code, and the duration if it is known |
-| `file` | path, change, and the content ID, owner, group and mode before and after |
+| `file` | path, change, and the content ID, owner, group and mode before and after; without a command, also the directory (`cwd`) if it is known |
 | `output` | content ID, size, bytes left out, number of masked values |
 | `note` | text |
 | `tag` | tags added to an earlier record or session (`add`) or taken off (`remove`), and for a session the last record that this is about (`through`) |
 
 The `change` of a `file` record is `created`, `modified` or `deleted`, or `added` for a file that was recorded with `trops add` for the first time.
+
+The `cwd` of a `file` record is the directory that someone worked in when the file changed, as in a `command` record. It shows for which project an AI edited a file elsewhere:
+
+```json
+{"v":1,"id":"p3w8d5nh-4","time":"2026-12-24T01:09:00Z","kind":"file","actor":{"type":"ai","tool":"some-agent"},"tags":["app#12"],"cwd":"/home/user1/app","path":"/etc/hosts","change":"modified","before":{"blob":"b70d51e8","owner":"root","group":"root","mode":"0644"},"after":{"blob":"c2e94f03","owner":"root","group":"root","mode":"0644"}}
+```
+
+- **Only without `of`:** a file that a command changed has no `cwd`, because the command has one.
+- **Where it comes from:** for `trops add` and `trops record-file`, it is the current directory. The hook of Claude Code uses the directory that the tool passes. If there was a call before the edit, the directory of that call counts.
+- **It is optional:** if the directory is not known, the field is missing. This is also the case in records of versions up to 1.0.0-alpha.7. These versions can read records with the field, but do not show it.
 
 A `file` record has a `skipped` field when a content ID is missing:
 
