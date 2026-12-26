@@ -61,9 +61,13 @@ pub struct History<'a> {
 
 /// If the root is the one that recorded the log.
 pub fn is_of(log: &Log, root: &Root) -> bool {
-    log.session.workspace.as_deref() == root.workspace.as_ref().map(AsRef::as_ref)
-        && log.session.host == root.host.as_ref()
-        && log.session.user == root.user
+    is_session_of(&log.session, root)
+}
+
+pub fn is_session_of(session: &Session, root: &Root) -> bool {
+    session.workspace.as_deref() == root.workspace.as_ref().map(AsRef::as_ref)
+        && session.host == root.host.as_ref()
+        && session.user == root.user
 }
 
 impl<'a> History<'a> {

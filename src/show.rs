@@ -12,6 +12,7 @@ use crate::diff;
 use crate::files::{self, Found};
 use crate::git::{GitError, Repo};
 use crate::record::{Actor, Change, Details, FileChange, FileState, Output, RecordId, Skipped};
+use crate::root::{Name, Root};
 use crate::session_log::LogError;
 use crate::table::File;
 use crate::versions::History;
@@ -31,6 +32,14 @@ pub enum ShowError {
     NotAFile(PathBuf),
     #[error("{} was recorded without its content, because it {reason}", path.display())]
     NoCopy { path: PathBuf, reason: Skipped },
+    #[error("{} was never recorded on {host}. To record it, run trops add and trops sync there", path.display())]
+    NeverRecordedThere { path: PathBuf, host: String },
+    #[error("{} was recorded on {host} without its content, because it {reason}", path.display())]
+    NoCopyThere {
+        path: PathBuf,
+        host: String,
+        reason: Skipped,
+    },
     #[error("the content of {} cannot be compared, because it {reason}", path.display())]
     NoContent { path: PathBuf, reason: Skipped },
     #[error("{}: {source}", path.display())]
@@ -328,6 +337,90 @@ pub fn compare(
     };
 
     let name = style.text(&path.to_string_lossy());
+    let mut text = differences(&name, &from, &to, style);
+    if text.is_empty() {
+        text = format!(
+            "{name} is the same in both versions: {} and {}.\n",
+            from.label, to.label
+        );
+        notes.push(format!("To see its history: trops log --diff {name}"));
+    }
+    Ok(Comparison { text, notes })
+}
+
+/// Compares what another host recorded last with the file on this one. Each
+/// history belongs to one root of that host.
+pub fn compare_with_host(
+    dir: &TropsDir,
+    host: &Name,
+    histories: &[(Root, History)],
+    home: Option<&Path>,
+    path: &Path,
+    style: &Style,
+) -> Result<Comparison, ShowError> {
+    let mut found: Vec<_> = histories
+        .iter()
+        .filter_map(|(root, history)| Some((root, history.entries.last()?)))
+        .collect();
+    found.sort_by_key(|(_, last)| last.record.time);
+    let Some((root, last)) = found.pop() else {
+        return Err(ShowError::NeverRecordedThere {
+            path: path.to_owned(),
+            host: host.to_string(),
+        });
+    };
+    let folder = root.folder();
+    let time = style.time(last.record.time);
+    let content = match &last.file.after {
+        None => Vec::new(),
+        Some(FileState { blob: Some(id), .. }) => Repo::new(dir.repo()).content(id)?,
+        Some(FileState { blob: None, .. }) => {
+            return Err(ShowError::NoCopyThere {
+                path: path.to_owned(),
+                host: folder,
+                reason: last.file.skipped.clone().unwrap_or(Skipped::Unreadable),
+            });
+        }
+    };
+    let what = match &last.file.after {
+        Some(_) => "recorded",
+        None => "deleted",
+    };
+    let from = Side {
+        label: format!("{folder}, {what} {time}"),
+        state: last.file.after.clone(),
+        content,
+    };
+    let mut to = now(dir, home, path)?;
+    to.label = match &to.state {
+        Some(_) => "here, now",
+        None => "not here",
+    }
+    .to_owned();
+
+    let name = style.text(&path.to_string_lossy());
+    let mut text = differences(&name, &from, &to, style);
+    if text.is_empty() {
+        text = match &to.state {
+            Some(_) => format!("{name} is the same here as on {folder}, recorded {time}.\n"),
+            None => format!("{name} is not here, and was deleted on {folder} on {time}.\n"),
+        };
+    }
+    let mut notes = vec![format!(
+        "The version of {folder} is from {time}. The file can be different there by now."
+    )];
+    if !found.is_empty() {
+        let others: Vec<String> = found.iter().map(|(root, _)| root.folder()).collect();
+        notes.push(format!(
+            "It was also recorded by {}, but not as recently. To see it: trops log --diff {name} --host {host}",
+            others.join(", ")
+        ));
+    }
+    Ok(Comparison { text, notes })
+}
+
+/// Empty if there are none.
+fn differences(name: &str, from: &Side, to: &Side, style: &Style) -> String {
     let mut text = String::new();
     if let (Some(from), Some(to)) = (&from.state, &to.state) {
         for (what, old, new) in [
@@ -346,14 +439,7 @@ pub fn compare(
         let names = format!("--- {name} ({})\n+++ {name} ({})\n", from.label, to.label);
         text += &style.diff(&(names + &diff));
     }
-    if text.is_empty() {
-        text = format!(
-            "{name} is the same in both versions: {} and {}.\n",
-            from.label, to.label
-        );
-        notes.push(format!("To see its history: trops log --diff {name}"));
-    }
-    Ok(Comparison { text, notes })
+    text
 }
 
 /// The file as it is now.

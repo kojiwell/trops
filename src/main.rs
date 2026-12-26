@@ -21,6 +21,7 @@ use trops::history::Log;
 use trops::hook::{ClaudeCode, Work};
 use trops::mask::mask;
 use trops::no_content::{self, NoContent};
+use trops::other_host;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::removed::{self, Removed};
 use trops::root::{Name, Root};
@@ -93,8 +94,9 @@ enum Command {
     ///
     /// These are the files that changed while trops was on, from all sessions.
     /// trops does not watch them, so later changes from outside are not counted.
+    /// For those below the directory that you are in: trops files .
     Files {
-        /// Only this file, or the files below this directory
+        /// Only this file, or the files below this directory, such as . or /etc
         path: Option<PathBuf>,
         /// Only changes with this tag
         #[arg(long)]
@@ -108,6 +110,10 @@ enum Command {
         /// Only changes since then, such as 2h, 3d, 10:00 or 2026-12-24
         #[arg(long, value_name = "TIME")]
         since: Option<Since>,
+        /// Those that this host has recorded and shared, from all of its
+        /// workspaces
+        #[arg(long, value_name = "NAME")]
+        host: Option<Name>,
         /// Print one JSON object on each line
         #[arg(long)]
         json: bool,
@@ -124,6 +130,10 @@ enum Command {
         /// Compare with this version, and not with the file as it is now
         #[arg(value_name = "OTHER VERSION")]
         to: Option<String>,
+        /// Compare the version that this host recorded last with the file as it
+        /// is here now
+        #[arg(long, value_name = "NAME", conflicts_with = "from")]
+        host: Option<Name>,
     },
     /// Run a command as usual, and keep its output
     ///
@@ -327,7 +337,7 @@ struct Who {
 struct LogOptions {
     /// Show the history of this file instead, from all sessions of the
     /// workspace. Compare its versions with trops diff
-    #[arg(conflicts_with_all = ["host", "unread", "markdown"])]
+    #[arg(conflicts_with_all = ["unread", "markdown"])]
     file: Option<PathBuf>,
     /// Show what each change of the file was
     #[arg(long, requires = "file")]
@@ -341,7 +351,7 @@ struct LogOptions {
     /// Only the session of this shell, also when it has a tag
     #[arg(long, conflicts_with_all = ["session", "unread"])]
     this_session: bool,
-    /// Only work on this host
+    /// Only work on this host. With a file, its history there
     #[arg(long, value_name = "NAME")]
     host: Option<Name>,
     /// Only the work of people, or only that of AI tools
@@ -547,12 +557,12 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             session,
             by,
             since,
+            host,
             json,
         } => {
             let dir = trops_dir()?;
-            let root = current_root(&dir)?;
-            let mut logs = history::logs(&dir)?;
-            logs.retain(|log| versions::is_of(log, &root));
+            let logs = logs_with(&dir, host.as_ref())?;
+            let roots = roots(&dir, &logs, host.as_ref())?;
             let (zone, now) = (TimeZone::system(), session::now());
             let since = since.map(|since| since.timestamp(now, &zone));
             let filter = Filter {
@@ -563,25 +573,77 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 all: true,
                 ..Filter::default()
             };
+            let path = path.map(|path| path_on(&path, host.as_ref())).transpose()?;
+            // The list of removed files is about this host.
+            let removed = match host {
+                Some(_) => Removed::default(),
+                None => Removed::load(&dir)?,
+            };
             let rows = view::select(&logs, &filter).rows;
-            let path = path.map(|path| full_path(&path)).transpose()?;
-            let files = file_list::list(&rows, path.as_deref(), &Removed::load(&dir)?);
-            if files.is_empty() {
-                eprintln!("Nothing to show.");
-            } else if json {
-                print(&file_list::json(&files)?)?;
-            } else {
+            let mut parts = Vec::new();
+            for root in &roots {
+                let of_root = |row: &&Row| versions::is_session_of(row.session, root);
+                let rows: Vec<Row> = rows.iter().filter(of_root).cloned().collect();
+                let mut files = file_list::list(&rows, path.as_deref(), &removed);
+                if files.is_empty() {
+                    continue;
+                }
+                if json {
+                    if host.is_some() {
+                        for file in &mut files {
+                            file.host = Some(root.host.to_string());
+                            file.workspace = root.workspace.as_ref().map(ToString::to_string);
+                        }
+                    }
+                    parts.push(file_list::json(&files)?);
+                    continue;
+                }
                 let style = Style {
                     width: None,
-                    zone,
+                    zone: zone.clone(),
                     now,
                     near: None,
                 };
-                print(&file_list::table(&files, &style))?;
+                parts
+                    .push(heading(host.as_ref(), &roots, root) + &file_list::table(&files, &style));
             }
-            warn_of_unreadable(&logs);
+            if parts.is_empty() {
+                eprintln!("Nothing to show.");
+            } else {
+                print(&parts.join(if json { "" } else { "\n" }))?;
+            }
+            let is_shown = |log: &&Log| roots.iter().any(|root| versions::is_of(log, root));
+            warn_of_unreadable(logs.iter().filter(is_shown));
         }
-        Command::Diff { file, from, to } => {
+        Command::Diff {
+            file,
+            host: Some(host),
+            ..
+        } => {
+            let dir = trops_dir()?;
+            let logs = logs_with(&dir, Some(&host))?;
+            let path = path_on(&file, Some(&host))?;
+            let histories: Vec<_> = roots(&dir, &logs, Some(&host))?
+                .into_iter()
+                .map(|root| {
+                    let history = History::new(&logs, &root, &path);
+                    (root, history)
+                })
+                .collect();
+            let (home, style) = (home(), show_style());
+            let result =
+                show::compare_with_host(&dir, &host, &histories, home.as_deref(), &path, &style)?;
+            print(&result.text)?;
+            for note in result.notes {
+                eprintln!("{note}");
+            }
+        }
+        Command::Diff {
+            file,
+            from,
+            to,
+            host: None,
+        } => {
             let dir = trops_dir()?;
             let root = current_root(&dir)?;
             let logs = history::logs(&dir)?;
@@ -1066,15 +1128,61 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The logs of all hosts. For another host, the newest ones are fetched first,
+/// as `trops log` does.
+fn logs_with(dir: &TropsDir, host: Option<&Name>) -> Result<Vec<Log>, Box<dyn Error>> {
+    if host.is_some()
+        && let Err(error) = sync::start(dir)
+    {
+        eprintln!("trops: cannot sync: {error}");
+    }
+    Ok(history::logs(dir)?)
+}
+
+/// Those of the given host, or the current one.
+fn roots(dir: &TropsDir, logs: &[Log], host: Option<&Name>) -> Result<Vec<Root>, Box<dyn Error>> {
+    Ok(match host {
+        Some(host) => other_host::roots(logs, host)?,
+        None => vec![current_root(dir)?],
+    })
+}
+
+fn path_on(path: &Path, host: Option<&Name>) -> std::io::Result<PathBuf> {
+    match host {
+        Some(_) => other_host::full_path(path),
+        None => full_path(path),
+    }
+}
+
+/// Says whose records follow, if a host has several workspaces.
+fn heading(host: Option<&Name>, roots: &[Root], root: &Root) -> String {
+    if host.is_some() && other_host::has_workspaces(roots) {
+        format!("Records of {}:\n", root.folder())
+    } else {
+        String::new()
+    }
+}
+
 /// The history of one file.
 fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
-    let root = current_root(&dir)?;
+    let host = options.host.as_ref();
     let logs = history::logs(&dir)?;
-    let path = full_path(file)?;
-    let history = History::new(&logs, &root, &path);
-    if history.entries.is_empty() {
-        return Err(ShowError::NeverRecorded(path).into());
+    let roots = roots(&dir, &logs, host)?;
+    let path = path_on(file, host)?;
+    let histories: Vec<History> = roots
+        .iter()
+        .map(|root| History::new(&logs, root, &path))
+        .collect();
+    if histories.iter().all(|history| history.entries.is_empty()) {
+        return Err(match host {
+            Some(host) => ShowError::NeverRecordedThere {
+                path,
+                host: host.to_string(),
+            },
+            None => ShowError::NeverRecorded(path),
+        }
+        .into());
     }
     let (zone, now) = (TimeZone::system(), session::now());
     let since = options
@@ -1096,7 +1204,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
             tags.insert(&record.id, row.tags.clone());
         }
     }
-    let entries = history.entries.iter();
+    let entries = histories.iter().flat_map(|history| &history.entries);
     let mut rows: Vec<Row> = entries
         .filter_map(|entry| {
             Some(Row {
@@ -1109,6 +1217,9 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
             })
         })
         .collect();
+    if roots.len() > 1 {
+        rows.sort_by_key(|row| row.record.time);
+    }
     let limit = options.limit.map_or(rows.len(), NonZeroUsize::get);
     let earlier = rows.len().saturating_sub(limit);
     rows.drain(..earlier);
@@ -1131,9 +1242,18 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
         };
         let (repo, show) = (&repo, &show_style());
         let diffs = options.diff.then_some(Diffs { repo, style: show });
-        print(&versions::table(&history, &rows, &style, diffs.as_ref())?)?;
+        let mut tables = Vec::new();
+        for (root, history) in roots.iter().zip(&histories) {
+            let of_root = |row: &&Row| versions::is_session_of(row.session, root);
+            let rows: Vec<Row> = rows.iter().filter(of_root).cloned().collect();
+            if !rows.is_empty() {
+                let table = versions::table(history, &rows, &style, diffs.as_ref())?;
+                tables.push(heading(host, &roots, root) + &table);
+            }
+        }
+        print(&tables.join("\n"))?;
     }
-    if Removed::load(&dir)?.contains(&path) {
+    if host.is_none() && Removed::load(&dir)?.contains(&path) {
         eprintln!("This file is not recorded any more. To record it again: trops add");
     }
     warn_of_earlier(earlier);
@@ -1243,8 +1363,8 @@ fn print_rows(
     Ok(())
 }
 
-fn warn_of_unreadable(logs: &[Log]) {
-    let unreadable: usize = logs.iter().map(|log| log.unreadable.len()).sum();
+fn warn_of_unreadable<'a>(logs: impl IntoIterator<Item = &'a Log>) {
+    let unreadable: usize = logs.into_iter().map(|log| log.unreadable.len()).sum();
     if unreadable > 0 {
         eprintln!("trops: {unreadable} lines in the logs could not be read.");
     }
