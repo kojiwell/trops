@@ -11,6 +11,10 @@ claude plugin marketplace add kojiwell/trops
 claude plugin install trops@trops
 ```
 
+With `--scope local` after `install`, the plugin only works when Claude Code is started in that directory.
+
+To update the plugin, follow [Updating](../../README.md#updating). A new version of trops does not update it.
+
 To stop recording, run `claude plugin disable trops@trops`.
 
 How it works, and how to do the same for another AI tool, is described in `docs/book/src/ai-tools.md`.
