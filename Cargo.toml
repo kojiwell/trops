@@ -1,6 +1,6 @@
 [package]
 name = "trops"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 edition = "2024"
 description = "Record the commands you run and the files you change"
 license = "MIT"
