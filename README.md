@@ -64,6 +64,21 @@ If you use the older trops, first read [Moving from the older trops](#moving-fro
 
 If the shell cannot find `trops`, `~/.cargo/bin` is missing in your `PATH`.
 
+## Updating
+
+1. Run `cargo install` from step 1 of [Install](#install) again, with the newest version from [crates.io](https://crates.io/crates/trops). It replaces the program. If you have [copied it to another place](docs/book/src/sharing-records.md#what-to-watch-out-for), such as `/usr/local/bin`, copy it again.
+
+2. Open new terminals. A shell that is already open keeps the functions of the old version, although `trops --version` shows the new one.
+
+3. If you use the [plugin for Claude Code](integrations/claude-code/README.md), update it too. Both lines are needed: the first one gets the list of what is new, and the second one updates the plugin.
+
+   ```sh
+   claude plugin marketplace update trops
+   claude plugin update trops@trops
+   ```
+
+4. Start Claude Code again, from a new terminal, also if you do not use the plugin. Until then, it keeps the old plugin, and a copy of the shell functions from when it started.
+
 ## A first session
 
 Type these lines one by one. They work in an empty directory of their own.
