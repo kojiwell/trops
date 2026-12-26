@@ -161,6 +161,8 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 
 `trops add` is for changes that trops cannot find by itself, for example those made by a script. Run it before and after the script to get a diff.
 
+Run it without `sudo`, also for files of root. `sudo` removes the variable with the session of the shell, so trops cannot tell where to record, and says so. Everything that you can read is recorded with its content, such as `/etc/hosts`. For a file that only root can read, only the owner and the mode are recorded. To record its content, edit it with a command such as `sudo vim <file>` while trops is on.
+
 `trops remove` is for a file that should not be recorded any more, for example because it changes all the time.
 
 - From then on, no change of the file is recorded, whoever makes it: a command, an editor or an AI. The commands themselves are still recorded.
