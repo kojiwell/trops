@@ -28,6 +28,8 @@ pub enum GitError {
     Attributes(io::Error),
     #[error("cannot choose the folders to check out: {0}")]
     Folders(io::Error),
+    #[error("not a valid content ID in the records: {0:?}")]
+    NotAnId(String),
     #[error("git {command} failed: {message}")]
     Failed { command: String, message: String },
 }
@@ -106,8 +108,12 @@ impl Repo {
             .map_err(GitError::Attributes)
     }
 
-    /// The content that belongs to an ID.
+    /// The content that belongs to an ID. It can come from the log of another
+    /// host, so it must not be an option of Git, or the name of something else.
     pub fn content(&self, blob: &str) -> Result<Vec<u8>, GitError> {
+        if blob.is_empty() || !blob.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(GitError::NotAnId(blob.to_owned()));
+        }
         self.run(["cat-file", "blob", blob])
     }
 

@@ -150,6 +150,15 @@ trops show r9t4c2vb-2             # with the diffs, also from another host
 trops tag --id r9t4c2vb-2 'app#12'  # tag work of another host; needs trops on
 ```
 
+To set up this host like another one, look at the files that were recorded there:
+
+```sh
+trops files --host host2 /etc        # which files were changed on host2
+trops diff /etc/hosts --host host2   # what is different here
+```
+
+This shows what was recorded, and not the files as they are on `host2` now. [More about it](design/commands.md#the-files-of-another-host).
+
 - `Received: 0 records` often means that a sync in the background was faster. The lines below it say how many records of each host are already here.
 - All hosts should use the same version of trops.
 - It is safe to stop a sync and run it again, and to work in other shells meanwhile.

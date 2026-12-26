@@ -12,6 +12,7 @@ use common::{Host, TROPS, assert_contains};
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
+use trops::git::Repo;
 use trops::record::{Details, Record};
 
 struct Shared {
@@ -941,4 +942,152 @@ fn unread_work_of_another_host() {
         assert_contains(&unread(), &format!("echo {number} > f"));
     }
     assert_eq!(unread(), "");
+}
+
+/// To set up one host like another one.
+#[test]
+fn files_of_another_host() {
+    let shared = Shared::new();
+    // The same paths on both, such as below /etc.
+    let place = TempDir::new().unwrap();
+    let etc = place.path().canonicalize().unwrap();
+    let path = |name: &str| etc.join(name).to_str().unwrap().to_owned();
+    let [conf, gone, only, key] = ["conf", "gone", "sub/only", ".netrc"].map(path);
+    let [one, two] = ["host1", "host2"].map(|name| Host::named(name, &shared.path()));
+
+    fs::create_dir(etc.join("sub")).unwrap();
+    fs::write(&conf, "a\n").unwrap();
+    two.shell(
+        "bash",
+        &format!("trops on\necho two >> {conf}\necho x > {gone}\nrm {gone}\necho y > {only}\necho z > {key}"),
+    );
+    // This is how it is on the first host.
+    fs::remove_dir_all(etc.join("sub")).unwrap();
+    fs::write(&conf, "a\n").unwrap();
+    one.shell("bash", &format!("trops on\necho one >> {conf}"));
+    sync(&two);
+    sync(&one);
+
+    let run = |args: &[&str]| {
+        let output = trops(&one, args);
+        assert!(output.status.success(), "{args:?} {}", text(&output.stderr));
+        (text(&output.stdout), text(&output.stderr))
+    };
+    let fails = |args: &[&str]| {
+        let output = trops(&one, args);
+        assert!(!output.status.success(), "{args:?}");
+        text(&output.stderr)
+    };
+
+    // The list, all of it and for a directory that is not here.
+    let (files, _) = run(&["files", "--host", "host2"]);
+    assert_eq!(files.lines().count(), 5, "{files}");
+    assert_contains(&files, &format!("{gone} (deleted)"));
+    assert_contains(&files, &format!("{key} (secret)"));
+    assert!(!files.contains("Records of"), "{files}");
+    let (files, _) = run(&["files", "--host", "host2", &path("sub")]);
+    assert_eq!(files.lines().count(), 2, "{files}");
+    assert_contains(&files, &only);
+    let here = one
+        .command(TROPS)
+        .args(["files", "--host", "host2", "."])
+        .current_dir(&etc)
+        .output();
+    assert_eq!(text(&here.unwrap().stdout).lines().count(), 5);
+    let (json, _) = run(&["files", "--host", "host2", "--json", &conf]);
+    assert_contains(&json, r#""host":"host2""#);
+    // Without the option, there is only this host.
+    let (own, _) = run(&["files", "--json"]);
+    assert_eq!(own.lines().count(), 1, "{own}");
+    assert!(!own.contains("host"), "{own}");
+
+    let (history, _) = run(&["log", &conf, "--host", "host2", "--diff"]);
+    assert_contains(&history, "echo two");
+    assert_contains(&history, "+two\n");
+    assert!(!history.contains("echo one"), "{history}");
+
+    let (diff, notes) = run(&["diff", &conf, "--host", "host2"]);
+    assert_contains(&diff, " a\n-two\n+one\n");
+    assert_contains(&diff, &format!("--- {conf} (host2, recorded 20"));
+    assert_contains(&diff, &format!("+++ {conf} (here, now)"));
+    assert_contains(&notes, "The file can be different there by now.");
+    fs::write(&conf, "a\ntwo\n").unwrap();
+    let (diff, _) = run(&["diff", &conf, "--host", "host2"]);
+    assert_contains(&diff, "is the same here as on host2, recorded 20");
+    let (diff, _) = run(&["diff", &only, "--host", "host2"]);
+    assert_contains(&diff, "(not here)");
+    assert_contains(&diff, "-y\n");
+    let (diff, _) = run(&["diff", &gone, "--host", "host2"]);
+    assert_contains(&diff, "is not here, and was deleted on host2");
+    fs::write(&gone, "back\n").unwrap();
+    let (diff, _) = run(&["diff", &gone, "--host", "host2"]);
+    assert_contains(&diff, "(host2, deleted 20");
+    assert_contains(&diff, "+back\n");
+
+    let error = fails(&["diff", &key, "--host", "host2"]);
+    assert_contains(&error, "recorded on host2 without its content, because it");
+    for args in [["diff", "/never"], ["log", "/never"]] {
+        let error = fails(&[args[0], args[1], "--host", "host2"]);
+        assert_contains(&error, "/never was never recorded on host2");
+    }
+    for args in [&["files"] as &[&str], &["log", &conf], &["diff", &conf]] {
+        let error = fails(&[args, &["--host", "host3"]].concat());
+        assert_contains(&error, "no records of host3. Known here: host1, host2");
+    }
+    fails(&["diff", &conf, "f719efd", "--host", "host2"]);
+
+    // What is known here is enough.
+    fs::rename(shared.path(), place.path().join("moved")).unwrap();
+    run(&["files", "--host", "host2"]);
+    run(&["diff", &conf, "--host", "host2"]);
+}
+
+#[test]
+fn files_of_another_host_with_workspaces() {
+    let shared = Shared::new();
+    let place = TempDir::new().unwrap();
+    let conf = place.path().canonicalize().unwrap().join("conf");
+    let conf = conf.to_str().unwrap();
+    let [one, two] = ["host1", "host2"].map(|name| Host::named(name, &shared.path()));
+    two.setup(&["--workspace", "lab"]);
+    two.shell("bash", &format!("trops on\necho plain > {conf}"));
+    std::thread::sleep(Duration::from_millis(1100));
+    two.shell("bash", &format!("trops on lab\necho lab > {conf}"));
+    sync(&two);
+    sync(&one);
+    fs::write(conf, "here\n").unwrap();
+
+    let run = |args: &[&str]| {
+        let output = trops(&one, args);
+        assert!(output.status.success(), "{args:?} {}", text(&output.stderr));
+        text(&output.stdout) + &text(&output.stderr)
+    };
+    for args in [&["files"] as &[&str], &["log", conf]] {
+        let out = run(&[args, &["--host", "host2"]].concat());
+        assert_contains(&out, "Records of host2:\n");
+        assert_contains(&out, "\n\nRecords of host2+lab:\n");
+    }
+    let newest = run(&["log", conf, "--host", "host2", "--limit", "1"]);
+    assert_contains(&newest, "echo lab");
+    assert!(!newest.contains("echo plain"), "{newest}");
+    let json = run(&["files", "--host", "host2", "--json"]);
+    assert_contains(&json, r#""workspace":"lab""#);
+
+    // The newest one is compared, and the other one is named.
+    let out = run(&["diff", conf, "--host", "host2"]);
+    assert_contains(&out, "(host2+lab, recorded 20");
+    assert_contains(&out, "-lab\n+here\n");
+    assert_contains(&out, "It was also recorded by host2, but not as recently.");
+}
+
+/// The log of another host is not under the control of this one.
+#[test]
+fn a_content_id_must_be_one() {
+    let shared = Shared::new();
+    let one = Host::named("host1", &shared.path());
+    let repo = Repo::new(one.dir().join("repo"));
+    for id in ["", "--batch", "HEAD", "HEAD:host1/root.json"] {
+        let error = repo.content(id).unwrap_err().to_string();
+        assert_contains(&error, "not a valid content ID");
+    }
 }

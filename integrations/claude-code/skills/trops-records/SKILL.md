@@ -20,6 +20,7 @@ It prints one record on each line, the oldest first: what others did for your ta
 - **When the user goes on to another task,** also in a session that was resumed, run `trops tag <new tag>`. It replaces the tags for what you do next, and earlier work keeps its own. If you do not know the new tag, ask.
 - **If `trops status` does not say `By: AI`,** your commands are not in a session of your own. Do not tag or write anything then, because it would go to the session of the user. Ask the user to check that the plugin of trops is enabled.
 - **To look at something again,** or to search: `trops log --tag <tag> --limit 20 --json`, with `--since 2h`, `--by human` or `--host <name>` if that helps. This shows the newest rows, and changes nothing about what is unread.
+- **To compare with another host:** `trops files --host <name>` lists the files that were recorded there, and `trops diff <file> --host <name>` shows what is different here. This is what was recorded, and not the file as it is there now.
 - Small commands such as `ls` are left out. `--all` shows them.
 
 Useful fields: `id`, `time`, `host`, `actor` (a person or an AI tool), `command`, `exit`, `cwd`, `path`. A line with `"kind":"output"` means that output was kept for the command in `of`. A line with `"kind":"note"` is something that a person or an AI wrote down.

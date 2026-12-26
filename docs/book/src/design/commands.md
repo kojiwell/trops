@@ -57,10 +57,10 @@ trops looks at the files that a command line names, before the command starts an
 | `trops off` | Stop recording (alias: `offtrops`) |
 | `trops tag '<tag>'` | Tag the work from now on; `--remove '<tag>'` and `--clear` take tags off, `--id <id>` is for an earlier record or session |
 | `trops log` | Show this session as a table |
-| `trops files` | List the files that were recorded |
+| `trops files` | List the files that were recorded; `trops files .` those below this directory, `--host <host>` those of another host |
 | `trops log <file>` | Show the history of one file |
 | `trops show <record>` | Show the details and the diff of one record; `--output` adds the captured output |
-| `trops diff <file>` | Show what the last change did to a file; `trops diff <file> <version>` compares with a version from its history |
+| `trops diff <file>` | Show what the last change did to a file; `trops diff <file> <version>` compares with a version from its history, `--host <host>` with that of another host |
 | `trops capture -- <command>` | Run a command and keep its output |
 | `trops capture --last` | Keep the output of the last command |
 | `trops note '<text>'` | Add a note; `--by ai` when an AI writes it |
@@ -161,6 +161,12 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 
 `trops add` is for changes that trops cannot find by itself, for example those made by a script. Run it before and after the script to get a diff.
 
+- It compares the file with the version that was last recorded in the same workspace, and records the change. The diff can therefore show changes that others made in between.
+- A file that has not changed is not recorded again. A file that is gone is recorded as deleted.
+- Several files can be given. The record belongs to no command, so it has no `of` field.
+- It needs a session, so trops has to be on.
+- For a secret file, trops says that only the owner and mode were recorded.
+
 Run it without `sudo`, also for files of root. `sudo` removes the variable with the session of the shell, so trops cannot tell where to record, and says so. Everything that you can read is recorded with its content, such as `/etc/hosts`. For a file that only root can read, only the owner and the mode are recorded. To record its content, edit it with a command such as `sudo vim <file>` while trops is on.
 
 `trops remove` is for a file that should not be recorded any more, for example because it changes all the time.
@@ -190,12 +196,6 @@ trops no-content list                 # show the directories
 - **What was recorded earlier stays,** also in the shared repository. The next change of such a file has no content, neither from before nor from after it.
 - **The path, the command line and captured output are still recorded.** Content that is typed on a command line, such as `echo 'color = red' > settings`, stays in it.
 - The list counts for this host and user, in every workspace. It does not need `trops on`.
-
-- It compares the file with the version that was last recorded in the same workspace, and records the change. The diff can therefore show changes that others made in between.
-- A file that has not changed is not recorded again. A file that is gone is recorded as deleted.
-- Several files can be given. The record belongs to no command, so it has no `of` field.
-- It needs a session, so trops has to be on.
-- For a secret file, trops says that only the owner and mode were recorded.
 
 ## Tags
 
@@ -300,7 +300,7 @@ LAST CHANGE  CHANGES  FILE
 
 - These are the files that changed while trops was on, or were added with `trops add`. trops does not watch them, so later changes from outside are not counted.
 - Deleted files, and those without recorded content, are marked.
-- `trops files /etc` shows only the files below `/etc`.
+- `trops files .` shows only the files below the directory that you are in, and `trops files /etc` those below `/etc`.
 - `--session`, `--tag`, `--by` and `--since` choose changes, and only those are counted. `--json` prints one file on each line.
 
 ### The history of a file
@@ -320,6 +320,24 @@ TIME      ID          VERSION  CHANGE    COMMAND
 - `--diff` adds the difference of each change.
 - `--session`, `--tag`, `--by`, `--since` and `--limit` choose changes. `--json` prints the file records, and with `--diff` also their differences.
 - `BY` is shown if an AI changed the file. An edit that it made without a command is shown as `(file)`.
+
+### The files of another host
+
+If hosts [share their records](../sharing-records.md), one of them can be set up like another one:
+
+```sh
+trops files --host host2 /etc          # which files were changed there
+trops log /etc/hosts --host host2      # the history of one of them
+trops diff /etc/hosts --host host2     # from the version of host2 to the file on this host
+```
+
+- **It is what was recorded,** and not the file as it is on that host now. `trops diff` says when the version was recorded. A file that was never recorded is not listed. To get one, run `trops add <file>` there.
+- **A path** stands for the same full path on that host, also `.`, and also if there is no such directory here.
+- **Without content,** as for a secret file, there is no difference, and trops says why.
+- **Workspaces:** if that host uses them, `trops files` and `trops log` show the records of each one below its name, such as `Records of host2+lab`. `trops diff` takes the version that was recorded last, and names the others.
+- **New records** are fetched first, as with `trops log`. If this is not possible, the ones that are already here are shown.
+- `trops files --json` adds `host` and `workspace`.
+- An unknown name is an error, which lists the hosts that are known.
 
 ## What `trops status` shows
 

@@ -23,6 +23,11 @@ pub struct Entry<'a> {
     pub change: Change,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<Skipped>,
+    /// Of the records, if they were asked for by host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     /// Its changes are not recorded any more.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
@@ -49,6 +54,8 @@ pub fn list<'a>(rows: &[Row<'a>], below: Option<&Path>, removed: &Removed) -> Ve
             changes: earlier + 1,
             change: file.change,
             skipped: file.skipped.clone(),
+            host: None,
+            workspace: None,
             removed: removed.contains(Path::new(&file.path)),
         };
         files.insert(&file.path, (place, entry));

@@ -41,7 +41,7 @@ impl By {
 }
 
 /// A command with the files that it changed, or another record of its own.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Row<'a> {
     pub record: &'a Record,
     pub session: &'a Session,
