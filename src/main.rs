@@ -11,13 +11,13 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use trops::add::add;
-use trops::changes::{Changes, Key, answer_look};
+use trops::changes::{Changes, ChangesError, Key, answer_look};
 use trops::config::{Config, TropsDir};
 use trops::files::full_path;
 use trops::git::Repo;
@@ -31,6 +31,7 @@ use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, T
 use trops::removed::{self, Removed};
 use trops::root::{Name, Root};
 use trops::running;
+use trops::session::SessionError;
 use trops::shell::Shell;
 use trops::show::{self, ShowError, Versions};
 use trops::since::Since;
@@ -41,8 +42,8 @@ use trops::unread::State;
 use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
 use trops::{
-    capture, diff, export, file_list, history, output, session, session_log, setup, shell, sync,
-    tmux,
+    capture, command_line, diff, export, file_list, history, hooked, output, session, session_log,
+    setup, shell, sync, tmux,
 };
 
 /// Like `println!`, but it is fine if the reader stops early, such as `head`. The
@@ -347,6 +348,9 @@ enum Command {
         session: SessionId,
         #[arg(long)]
         cwd: PathBuf,
+        /// The process of the shell. Shells from before an update leave it out
+        #[arg(long)]
+        shell: Option<i32>,
     },
     /// Used by trops itself, through sudo: read the files listed in the input
     #[command(hide = true)]
@@ -735,6 +739,8 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 ms: Some(ms),
             };
             let dir = trops_dir()?;
+            // Without it, only `trops capture` could record something twice.
+            let _ = hooked::mark_shell_once(&dir, &session);
             let actor = session::actor(&dir, &session)?;
             let id = session::record_command(&dir, session.clone(), actor.clone(), command)?;
             // One of them must not stop the other.
@@ -769,16 +775,28 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             };
             let (work, key) = (work(&dir, &session), Key::command(&line, &cwd));
             let Some(exit) = exit.filter(|_| !before) else {
-                work.before_command(key, &line, &cwd)?;
+                work.before_command(key.clone(), &line, &cwd)?;
+                work.start_call(key, &cwd)?;
                 return Ok(ExitCode::SUCCESS);
             };
+            // Without a call before the command, `trops capture` could not
+            // know about this hook.
+            if !work.is_in_call(key.clone())? {
+                let shell = shell_session()?.filter(|id| *id != session);
+                let mut sessions = [Some(session.clone()), shell].into_iter().flatten();
+                if sessions.any(|id| hooked::take_captured(&dir, &id, &line)) {
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
             let command = record::Command {
                 cwd: cwd.to_string_lossy().into_owned(),
                 command: line.clone(),
                 exit,
                 ms,
             };
-            work.after_command(key, command)?;
+            let result = work.after_command(key.clone(), command);
+            work.end_call(key)?;
+            result?;
         }
         Command::RecordFile { who, before, file } => {
             let dir = trops_dir()?;
@@ -797,8 +815,13 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::Hook {
             tool: HookTool::ClaudeCode,
         } => claude_code_hook(),
-        Command::BeforeShell { session, cwd } => {
+        Command::BeforeShell {
+            session,
+            cwd,
+            shell,
+        } => {
             let dir = trops_dir()?;
+            hooked::mark_shell(&dir, &session, shell)?;
             output::forget(&dir, &session)?;
             changes(&dir, &session).before(&read_line()?, &cwd)?;
         }
@@ -1658,6 +1681,15 @@ fn print_ai_sessions(dir: &TropsDir, current: Option<&SessionId>) -> Result<(), 
 fn run_capture(command: &[OsString]) -> Result<ExitCode, Box<dyn Error>> {
     let (dir, session) = (trops_dir()?, required_session()?);
     let limit = Config::read(&dir.config())?.output.max_bytes;
+    // Asked now, because the shell can be gone when the command ends.
+    let own = match hooked::is_hooked(&dir, &session) {
+        Ok(true) => None,
+        Ok(false) => Some(OwnRecord::start(&dir, &session, command)),
+        Err(error) => {
+            errln!("trops: cannot tell whether this command is recorded: {error}");
+            None
+        }
+    };
     let mut copy = output::copy(limit);
     let code = match capture::run(command, &mut copy) {
         Ok(code) => code,
@@ -1665,16 +1697,108 @@ fn run_capture(command: &[OsString]) -> Result<ExitCode, Box<dyn Error>> {
             let name = command[0].to_string_lossy();
             errln!("trops: cannot run {name}: {error}");
             // As in a shell.
-            return Ok(ExitCode::from(match error.kind() {
+            let code = match error.kind() {
                 std::io::ErrorKind::NotFound => 127,
                 _ => 126,
-            }));
+            };
+            if let Some(own) = own {
+                own.end(code, None);
+            }
+            return Ok(ExitCode::from(code));
         }
     };
-    if let Err(error) = output::wait(&dir, &session, output::Text::new(copy, limit)) {
+    let code = u8::try_from(code).unwrap_or(1);
+    let text = output::Text::new(copy, limit);
+    if let Some(own) = own {
+        own.end(code, Some(text));
+    } else if let Err(error) = output::wait(&dir, &session, text) {
         errln!("trops: the output was not kept: {error}");
     }
-    Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+    Ok(ExitCode::from(code))
+}
+
+/// The record that `trops capture` writes when no hook does. A problem with it
+/// is only a warning, because the command itself has to go on.
+struct OwnRecord<'a> {
+    dir: &'a TropsDir,
+    session: &'a SessionId,
+    command: Vec<String>,
+    line: String,
+    cwd: PathBuf,
+    /// Why the files were not looked at.
+    before: Result<(), ChangesError>,
+    start: Instant,
+}
+
+impl<'a> OwnRecord<'a> {
+    fn start(dir: &'a TropsDir, session: &'a SessionId, command: &[OsString]) -> Self {
+        let words = command.iter().map(|word| word.to_string_lossy().into());
+        let command: Vec<String> = words.collect();
+        let line = format!("trops capture -- {}", command_line::quoted(&command));
+        let cwd = env::current_dir().or_else(|_| env::var_os("PWD").map(PathBuf::from).ok_or(()));
+        let cwd = cwd.unwrap_or_default();
+        Self {
+            before: Self::changes(dir, session).before(&line, &cwd),
+            dir,
+            session,
+            command,
+            line,
+            cwd,
+            start: Instant::now(),
+        }
+    }
+
+    fn changes(dir: &'a TropsDir, session: &'a SessionId) -> Changes<'a> {
+        Changes {
+            key: Key::capture(),
+            ..changes(dir, session)
+        }
+    }
+
+    fn end(self, code: u8, output: Option<output::Text>) {
+        let ms = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let changes = Self::changes(self.dir, self.session);
+        let recorded = || -> Result<_, SessionError> {
+            let actor = session::actor(self.dir, self.session)?;
+            let command = record::Command {
+                cwd: self.cwd.to_string_lossy().into_owned(),
+                command: self.line.clone(),
+                exit: code.into(),
+                ms: Some(ms),
+            };
+            let session = self.session.clone();
+            let id = session::record_command(self.dir, session, actor.clone(), command)?;
+            Ok((actor, id))
+        };
+        let (actor, id) = match recorded() {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                errln!("trops: this command was not recorded: {error}");
+                let _ = changes.clean_up();
+                return;
+            }
+        };
+        if let Err(error) = hooked::note_captured(self.dir, self.session, &self.command) {
+            errln!("trops: a hook may record this command again: {error}");
+        }
+        // One of them must not stop the other.
+        let files = self
+            .before
+            .and_then(|()| changes.after(&self.line, &self.cwd, code.into(), &actor, &id));
+        match files {
+            Ok(None) => {}
+            Ok(Some(reason)) => errln!("trops: {reason}"),
+            Err(error) => errln!("trops: the changed files were not recorded: {error}"),
+        }
+        let _ = changes.clean_up();
+        if let Some(output) = output
+            && let Err(error) = output::record(self.dir, &actor, &id, output)
+        {
+            errln!("trops: the output was not kept: {error}");
+        }
+        // As after any other record, without a message.
+        let _ = sync::start_sending(self.dir);
+    }
 }
 
 fn show_style() -> show::Style {

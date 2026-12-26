@@ -82,6 +82,9 @@ Options for `trops log`: `--tag`, `--session`, `--this-session`, `--host`, `--by
 `trops capture -- <command>` runs the command and keeps what it prints. The screen, the colours, the exit code and the keyboard work as without trops. `trops show <record> --output` shows the result.
 
 - **One record:** the shell records the line as always, and an `output` record refers to it. If a line has several captures, each of them has its own output. Changed files are found as well: `trops capture -- sudo vim /etc/hosts`.
+- **Without a hook:** where no hook records the command, `trops capture` writes the same records itself, with the exit code, the time, the changed files and the output. This is the case over SSH, such as `ssh host1 'TROPS_SESSION=k7m2q9x4 trops capture -- uptime'`, in a scheduled job, and in a new window of tmux before `trops on`. The record shows the command as trops got it, so a pipe or a `cd` around it is missing, and each `trops capture` has a record of its own.
+- **How trops knows:** `TROPS_SESSION` does not tell, because every program below a shell has it. So the shell setup notes the process of its shell when it runs. What is below that process, or in the same terminal, belongs to a line that the shell records. This includes scripts and `sh -c`. The hooks of AI tools are found as [described below](#recording-the-commands-of-an-ai).
+- **If the record cannot be written,** trops prints a warning, and the exit code is still that of the command.
 - **What is kept:** the text as it is read on the screen. Colours and other instructions for the terminal are removed, and only the last state of a progress bar stays. Then secrets are masked.
 - **Limit:** 1 MB. A longer output loses its middle, and a line in the text says how many bytes are missing. To change the limit, set `max_bytes` below `[output]` in `config.toml`.
 - **What can be run:** a program with its arguments. Aliases and shell functions do not work, because trops is not a shell. For several commands, use `trops capture -- sh -c '...'`.
@@ -131,7 +134,7 @@ trops record-command --by ai --tool some-agent --exit 0 -- 'make test'
 
 - **Which session:** the one in `TROPS_SESSION` if it belongs to this tool. If it belongs to a person, the AI gets one session of its own below it. With `--tool-session`, that ID decides.
 - **Secrets:** the command is masked like any other. Without a command, `record-command` reads it from the input. This is better for hooks, because the arguments of a program can be seen by other users of the host.
-- **Captured output:** `trops capture` writes no command record, so there is one record here too. The output is attached to it. If `--ms` is missing, trops takes the newest output for each `trops capture` in the line. An output from inside a script is then not attached.
+- **Captured output:** after a call with `--before`, `trops capture` leaves the record to the hook, and the output is attached to it. Without that call, trops cannot know about the hook, so `trops capture` writes the record itself. `record-command` then adds no second one if the line is nothing but this `trops capture`. A longer line, such as `cd app && trops capture -- make`, gets a record next to it. So use `--before` if you can. If `--ms` is missing, trops takes the newest output for each `trops capture` in the line. An output from inside a script is then not attached.
 - **Changed files** are found if the hook also calls the command with `--before` just before it runs, in the same directory and with the same command line: `trops record-command --before --by ai --tool some-agent -- 'make test'`. Without this call, only the command is recorded.
 
 ### Edits without a command
