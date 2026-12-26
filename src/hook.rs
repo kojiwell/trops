@@ -127,6 +127,9 @@ pub struct ClaudeCode {
     cwd: PathBuf,
     #[serde(rename = "hook_event_name")]
     event: String,
+    /// How a session started.
+    #[serde(default)]
+    source: String,
     #[serde(default)]
     tool_name: String,
     #[serde(default)]
@@ -176,6 +179,11 @@ impl ClaudeCode {
 
     pub fn is_start(&self) -> bool {
         self.event == "SessionStart"
+    }
+
+    /// `false` if the same conversation goes on, for example after `/compact`.
+    pub fn is_new_start(&self) -> bool {
+        self.is_start() && !matches!(&*self.source, "compact" | "clear")
     }
 
     /// After it, nothing else will tell the user about a problem.
