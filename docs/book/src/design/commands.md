@@ -277,6 +277,22 @@ This is the work with app#12 from all sessions.
 | `--since <time>` | work since then: `30m`, `2h`, `3d`, `1w`, `10:00` (today), `2026-12-24` or `'2026-12-24 10:00'` |
 | `--limit 20` | the newest 20 rows; a command and its files are one row |
 
+### Work of an AI without a tag
+
+If an AI works on the task without its tag, `--tag` does not find that work. trops says so on the error output, for `--tag` and for `trops log` in a session with tags:
+
+```text
+12 rows without a tag, of an AI session that was started from a shell with app#12, are not shown. To tag that session: trops tag --id p3w8d5nh 'app#12'
+```
+
+- **Which sessions:** only those that were started directly from a session that has work with this tag, so that unrelated work is not mentioned. Small commands of that session, such as `trops tag` itself, are not enough. If an AI started another one, its session counts in the same way as a shell.
+- **Which rows:** those without any tag. Work with another tag is not mentioned, because that tag was chosen for it.
+- **The other options count too.** What `--by`, `--host`, `--since`, `--session`, a file or `--limit` leaves out is not mentioned, nor are small commands without `--all`.
+- **Several sessions** are one message. It names the three with the newest work.
+- **If such a session also has work with another tag,** the advice is to tag single records. `trops log --session <id>` shows their numbers.
+- **To tag work of another host,** trops must be on. The message says so if it is not.
+- Rows that are counted as rows of this session are not counted again. `trops log --unread` does not have this message.
+
 ### Using the result elsewhere
 
 - `--markdown` prints a table for an issue or a document. Times have a date and the offset from UTC. Commands are shown as code, so they cannot change the page or mention a person.
