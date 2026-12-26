@@ -1,7 +1,11 @@
+// These stop trops if the reader has gone. Use `outln!`, `errln!` or `print`.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
@@ -38,6 +42,17 @@ use trops::{
     capture, diff, export, file_list, history, output, session, session_log, setup, shell, sync,
     tmux,
 };
+
+/// Like `println!`, but it is fine if the reader stops early, such as `head`. The
+/// command goes on, so that its work is complete.
+macro_rules! outln {
+    ($($text:tt)*) => { print_line("stdout", io::stdout(), format_args!($($text)*)) };
+}
+
+/// Like `eprintln!`, in the same way as `outln!`.
+macro_rules! errln {
+    ($($text:tt)*) => { print_line("stderr", io::stderr(), format_args!($($text)*)) };
+}
 
 /// Record the commands you run and the files you change.
 #[derive(Parser)]
@@ -423,7 +438,7 @@ fn main() -> ExitCode {
     match result {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("trops: {error}");
+            errln!("trops: {error}");
             ExitCode::FAILURE
         }
     }
@@ -449,7 +464,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 (By::Human, None, _) => session::start(&dir, workspace, Actor::Human, None)?,
                 _ => return Err("--tool is only for --by ai".into()),
             };
-            println!("{id}");
+            outln!("{id}");
         }
         // A program cannot change the shell that started it, so these two are
         // handled by the shell setup.
@@ -489,9 +504,9 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 }
             };
             if is_removal {
-                println!("Removed {names} from {of}.");
+                outln!("Removed {names} from {of}.");
             } else {
-                println!("Tagged {of} with {names}.");
+                outln!("Tagged {of} with {names}.");
             }
         }
         Command::Tag {
@@ -517,12 +532,12 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                     [] => "no tags".to_owned(),
                     tags => tags.join(", "),
                 };
-                println!("New records of session {session} ({tool}) get: {tags}");
+                outln!("New records of session {session} ({tool}) get: {tags}");
                 return Ok(ExitCode::SUCCESS);
             }
             match tags.as_slice() {
-                [] => println!("No tags are set."),
-                tags => println!("Tags: {}", tags.join(", ")),
+                [] => outln!("No tags are set."),
+                tags => outln!("Tags: {}", tags.join(", ")),
             }
         }
         Command::Note { text, by } => {
@@ -536,8 +551,8 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             };
             let (id, masked) = session::note(&dir, session, actor, &text)?;
             match masked {
-                0 => println!("Noted in record {id}."),
-                _ => println!("Noted in record {id}. A secret in it was masked."),
+                0 => outln!("Noted in record {id}."),
+                _ => outln!("Noted in record {id}. A secret in it was masked."),
             }
         }
         Command::Add { files } => run_add(&files)?,
@@ -608,7 +623,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                     .push(heading(host.as_ref(), &roots, root) + &file_list::table(&files, &style));
             }
             if parts.is_empty() {
-                eprintln!("Nothing to show.");
+                errln!("Nothing to show.");
             } else {
                 print(&parts.join(if json { "" } else { "\n" }))?;
             }
@@ -635,7 +650,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 show::compare_with_host(&dir, &host, &histories, home.as_deref(), &path, &style)?;
             print(&result.text)?;
             for note in result.notes {
-                eprintln!("{note}");
+                errln!("{note}");
             }
         }
         Command::Diff {
@@ -659,7 +674,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let result = show::compare(&dir, &history, home.as_deref(), &path, versions, &style)?;
             print(&result.text)?;
             for note in result.notes {
-                eprintln!("{note}");
+                errln!("{note}");
             }
         }
         Command::Status { on } => run_status(on)?,
@@ -748,7 +763,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let dir = TropsDir::from_env(Some(trops_dir), None)?;
             answer_look(&dir, home.as_deref(), std::io::stdin(), std::io::stdout())?;
         }
-        Command::ShellInit { shell } => print!("{}", shell::init(shell, &env::current_exe()?)),
+        Command::ShellInit { shell } => print(&shell::init(shell, &env::current_exe()?))?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -836,7 +851,7 @@ fn claude_code_hook() {
     };
     if let Err((true, error)) = run() {
         let message = format!("trops could not record this: {error}");
-        println!("{}", serde_json::json!({ "systemMessage": message }));
+        outln!("{}", serde_json::json!({ "systemMessage": message }));
     }
 }
 
@@ -909,7 +924,7 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
         let added = match add(&dir, &session, home().as_deref(), file) {
             Ok(added) => added,
             Err(error) => {
-                eprintln!("trops: {error}");
+                errln!("trops: {error}");
                 failed += 1;
                 continue;
             }
@@ -923,12 +938,12 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
                 format!("was recorded without its content, because it {skipped}.")
             }
         };
-        println!("{} {result}", added.path.display());
+        outln!("{} {result}", added.path.display());
         if is_content_kept && NoContent::load(&dir)?.covers(&added.path)? {
-            println!("Its later changes are recorded without the content, as for its directory.");
+            outln!("Its later changes are recorded without the content, as for its directory.");
         }
         if removed::set(&dir, &added.path, false)? {
-            println!("From now on, its changes are recorded again.");
+            outln!("From now on, its changes are recorded again.");
         }
     }
     match failed {
@@ -947,13 +962,13 @@ fn run_no_content(action: NoContentAction) -> Result<(), Box<dyn Error>> {
         NoContentAction::Add { directories } => {
             for directory in directories {
                 match no_content::add(&dir, &directory) {
-                    Ok((path, true)) => println!(
+                    Ok((path, true)) => outln!(
                         "Changes below {} are recorded without the content from now on. Earlier records stay.",
                         path.display()
                     ),
-                    Ok((path, false)) => println!("{} was already on the list.", path.display()),
+                    Ok((path, false)) => outln!("{} was already on the list.", path.display()),
                     Err(error) => {
-                        eprintln!("trops: {error}");
+                        errln!("trops: {error}");
                         failed = true;
                     }
                 }
@@ -964,16 +979,14 @@ fn run_no_content(action: NoContentAction) -> Result<(), Box<dyn Error>> {
                 let (path, was_there) = no_content::remove(&dir, &directory)?;
                 let shown = path.display();
                 if !was_there {
-                    eprintln!(
-                        "trops: {shown} is not on the list. To see it: trops no-content list"
-                    );
+                    errln!("trops: {shown} is not on the list. To see it: trops no-content list");
                     failed = true;
                 } else if NoContent::load(&dir)?.covers(&path)? {
-                    println!(
+                    outln!(
                         "{shown} was taken off the list, but it is still below another directory on it. To see it: trops no-content list"
                     );
                 } else {
-                    println!(
+                    outln!(
                         "Changes below {shown} are recorded with the content again from now on."
                     );
                 }
@@ -982,10 +995,10 @@ fn run_no_content(action: NoContentAction) -> Result<(), Box<dyn Error>> {
         NoContentAction::List => {
             let list = NoContent::load(&dir)?;
             for path in list.listed() {
-                println!("{path}");
+                outln!("{path}");
             }
             if list.listed().next().is_none() {
-                eprintln!(
+                errln!(
                     "No directory is on the list, so all changes are recorded with the content."
                 );
             }
@@ -1009,24 +1022,24 @@ fn run_remove(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
             matches!(&record.details, Details::File(file) if Path::new(&file.path) == path)
         });
         if path.is_dir() && !was_recorded {
-            eprintln!(
+            errln!(
                 "trops: {} is a directory. Name the files in it",
                 path.display()
             );
             failed = true;
         } else if !path.exists() && !was_recorded {
-            eprintln!(
+            errln!(
                 "trops: {} does not exist, and was never recorded",
                 path.display()
             );
             failed = true;
         } else if removed::set(&dir, &path, true)? {
-            println!(
+            outln!(
                 "{} is not recorded from now on. Earlier records stay. To record it again: trops add",
                 path.display()
             );
         } else {
-            println!("{} was already removed.", path.display());
+            outln!("{} was already removed.", path.display());
         }
     }
     match failed {
@@ -1043,7 +1056,7 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     // The log on this host can be shown in any case. `trops status` says why
     // a sync did not work.
     if let Err(error) = sync::start(&trops_dir()?) {
-        eprintln!("trops: cannot sync: {error}");
+        errln!("trops: cannot sync: {error}");
     }
     if options.this_session {
         options.session = Some(required_session()?);
@@ -1105,7 +1118,7 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     print_rows(&logs, &view.rows, zone, options.json, options.markdown)?;
     if is_by_current_tags {
         let names = filter.tags.join(" or ");
-        eprintln!("This is the work with {names} from all sessions.");
+        errln!("This is the work with {names} from all sessions.");
         warn_of_other_rows(&logs, current, &filter);
     }
     match view.earlier {
@@ -1115,14 +1128,14 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
                 1 => "One earlier row is".to_owned(),
                 earlier => format!("{earlier} earlier rows are"),
             };
-            eprintln!("{rows} not shown. Use --limit <NUMBER> to see more.");
+            errln!("{rows} not shown. Use --limit <NUMBER> to see more.");
         }
         earlier => warn_of_earlier(earlier),
     }
     match view.hidden {
         0 => {}
-        1 => eprintln!("One small command is not shown. Use --all to see it."),
-        hidden => eprintln!("{hidden} small commands are not shown. Use --all to see them."),
+        1 => errln!("One small command is not shown. Use --all to see it."),
+        hidden => errln!("{hidden} small commands are not shown. Use --all to see them."),
     }
     warn_of_unreadable(&logs);
     Ok(())
@@ -1134,7 +1147,7 @@ fn logs_with(dir: &TropsDir, host: Option<&Name>) -> Result<Vec<Log>, Box<dyn Er
     if host.is_some()
         && let Err(error) = sync::start(dir)
     {
-        eprintln!("trops: cannot sync: {error}");
+        errln!("trops: cannot sync: {error}");
     }
     Ok(history::logs(dir)?)
 }
@@ -1226,7 +1239,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
 
     let repo = Repo::new(dir.repo());
     if rows.is_empty() {
-        eprintln!("Nothing to show.");
+        errln!("Nothing to show.");
     } else if options.json {
         let diff = |file: &_| {
             let diff = options.diff.then(|| show::file_diff(file, &repo));
@@ -1254,7 +1267,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
         print(&tables.join("\n"))?;
     }
     if host.is_none() && Removed::load(&dir)?.contains(&path) {
-        eprintln!("This file is not recorded any more. To record it again: trops add");
+        errln!("This file is not recorded any more. To record it again: trops add");
     }
     warn_of_earlier(earlier);
     warn_of_unreadable(&logs);
@@ -1276,14 +1289,14 @@ fn warn_of_other_rows(logs: &[Log], session: Option<SessionId>, filter: &Filter)
         1 => format!("One row of this session without {names} is"),
         others => format!("{others} rows of this session without {names} are"),
     };
-    eprintln!("{rows} not shown. Use --this-session to see this session.");
+    errln!("{rows} not shown. Use --this-session to see this session.");
 }
 
 fn warn_of_earlier(earlier: usize) {
     match earlier {
         0 => {}
-        1 => eprintln!("One earlier row is not shown, because of --limit."),
-        earlier => eprintln!("{earlier} earlier rows are not shown, because of --limit."),
+        1 => errln!("One earlier row is not shown, because of --limit."),
+        earlier => errln!("{earlier} earlier rows are not shown, because of --limit."),
     }
 }
 
@@ -1328,10 +1341,10 @@ fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
     state.save(&dir, &session)?;
     match left {
         0 => {}
-        1 => eprintln!("One more row is unread, because of --limit. Run this again to see it."),
-        left => eprintln!(
-            "{left} more rows are unread, because of --limit. Run this again to see them."
-        ),
+        1 => errln!("One more row is unread, because of --limit. Run this again to see it."),
+        left => {
+            errln!("{left} more rows are unread, because of --limit. Run this again to see them.")
+        }
     }
     warn_of_unreadable(&logs);
     Ok(())
@@ -1345,7 +1358,7 @@ fn print_rows(
     is_markdown: bool,
 ) -> Result<(), Box<dyn Error>> {
     if rows.is_empty() {
-        eprintln!("Nothing to show.");
+        errln!("Nothing to show.");
     } else if is_json {
         let no_diff = |_: &_| Ok::<_, serde_json::Error>(None);
         print(&export::json(rows, no_diff, |_| Ok(None))?)?;
@@ -1366,7 +1379,7 @@ fn print_rows(
 fn warn_of_unreadable<'a>(logs: impl IntoIterator<Item = &'a Log>) {
     let unreadable: usize = logs.into_iter().map(|log| log.unreadable.len()).sum();
     if unreadable > 0 {
-        eprintln!("trops: {unreadable} lines in the logs could not be read.");
+        errln!("trops: {unreadable} lines in the logs could not be read.");
     }
 }
 
@@ -1435,20 +1448,20 @@ fn run_capture_last() -> Result<(), Box<dyn Error>> {
     let mut copy = output::copy(limit);
     copy.add(text.as_bytes());
     let text = output::Text::new(copy, limit);
-    println!("Output of: {shown}\n");
-    println!("{}", beginning_and_end(&text.text));
+    outln!("Output of: {shown}\n");
+    outln!("{}", beginning_and_end(&text.text));
     if !std::io::stdin().is_terminal() {
         return Err("the output was not kept, because there is no terminal to ask in".into());
     }
-    eprint!("Keep this output? [y/N] ");
+    print_to(io::stderr(), "Keep this output? [y/N] ")?;
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
     if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
-        println!("Not kept.");
+        outln!("Not kept.");
         return Ok(());
     }
     output::record(&dir, &session::actor(&dir, &session)?, id, text)?;
-    println!("Kept. To see it: trops show {id} --output");
+    outln!("Kept. To see it: trops show {id} --output");
     Ok(())
 }
 
@@ -1520,7 +1533,7 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     fields.push(("Directory", dir.path().display().to_string()));
     fields.extend(sync_state(&dir)?);
     for (name, value) in fields {
-        println!("{:<11}{value}", format!("{name}:"));
+        outln!("{:<11}{value}", format!("{name}:"));
     }
     warn_of_other_host(&dir)?;
     print_ai_sessions(&dir, current.as_ref())
@@ -1535,7 +1548,7 @@ fn warn_of_lasting_tags(
 ) -> Result<(), Box<dyn Error>> {
     let tags = tags::of_session(dir, &history::logs(dir)?, session)?;
     for tag in tags.new.iter().filter(|tag| !set.contains(tag)) {
-        eprintln!(
+        errln!(
             "New records also get {tag}, because it was given to the whole session. To remove it: trops tag --id {session} --remove '{tag}'"
         );
     }
@@ -1575,20 +1588,20 @@ fn print_ai_sessions(dir: &TropsDir, current: Option<&SessionId>) -> Result<(), 
         let widths = rows.iter().map(|row| row[column].chars().count());
         widths.max().unwrap_or(0)
     });
-    println!("\nAI sessions on this host in the last 12 hours:");
+    outln!("\nAI sessions on this host in the last 12 hours:");
     for row in &rows {
         let cells = row.iter().zip(widths);
         let line: String = cells
             .map(|(cell, width)| format!("{cell:<width$}  "))
             .collect();
-        println!("  {}", line.trim_end());
+        outln!("  {}", line.trim_end());
     }
     match older {
         0 => {}
-        1 => println!("  One older session is not shown."),
-        older => println!("  {older} older sessions are not shown."),
+        1 => outln!("  One older session is not shown."),
+        older => outln!("  {older} older sessions are not shown."),
     }
-    println!("To tag one: trops tag --id <ID> '<tag>'");
+    outln!("To tag one: trops tag --id <ID> '<tag>'");
     Ok(())
 }
 
@@ -1602,7 +1615,7 @@ fn run_capture(command: &[OsString]) -> Result<ExitCode, Box<dyn Error>> {
         Ok(code) => code,
         Err(error) => {
             let name = command[0].to_string_lossy();
-            eprintln!("trops: cannot run {name}: {error}");
+            errln!("trops: cannot run {name}: {error}");
             // As in a shell.
             return Ok(ExitCode::from(match error.kind() {
                 std::io::ErrorKind::NotFound => 127,
@@ -1611,7 +1624,7 @@ fn run_capture(command: &[OsString]) -> Result<ExitCode, Box<dyn Error>> {
         }
     };
     if let Err(error) = output::wait(&dir, &session, output::Text::new(copy, limit)) {
-        eprintln!("trops: the output was not kept: {error}");
+        errln!("trops: the output was not kept: {error}");
     }
     Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
 }
@@ -1626,10 +1639,22 @@ fn show_style() -> show::Style {
 }
 
 /// Like `print!`, but it is fine if the reader stops early, such as `head`.
-fn print(text: &str) -> std::io::Result<()> {
-    match std::io::stdout().write_all(text.as_bytes()) {
-        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error),
+fn print(text: &str) -> io::Result<()> {
+    print_to(io::stdout(), text)
+}
+
+fn print_to(mut to: impl Write, text: &str) -> io::Result<()> {
+    match to.write_all(text.as_bytes()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error),
         _ => Ok(()),
+    }
+}
+
+/// For `outln!` and `errln!`. Other problems, such as a full disk, still stop
+/// trops, as with `println!`.
+fn print_line(name: &str, to: impl Write, text: fmt::Arguments) {
+    if let Err(error) = print_to(to, &format!("{text}\n")) {
+        panic!("failed printing to {name}: {error}");
     }
 }
 
@@ -1645,21 +1670,21 @@ fn run_sync(background: bool) -> Result<(), Box<dyn Error>> {
         1 => "1 record".to_owned(),
         count => format!("{count} records"),
     };
-    println!("Sent:     {}", records(done.sent));
+    outln!("Sent:     {}", records(done.sent));
     let from = match done.from.as_slice() {
         [] => String::new(),
         from => format!(" from {}", from.join(", ")),
     };
-    println!("Received: {}{from}", records(done.received));
+    outln!("Received: {}{from}", records(done.received));
     // Otherwise it looks as if the others had sent nothing, although a sync in
     // the background was only faster.
     if done.received == 0 {
         for (root, count) in sync::received_until_now(&dir)? {
-            println!("          {} from {root} already here", records(count));
+            outln!("          {} from {root} already here", records(count));
         }
     }
     for root in done.left_out {
-        eprintln!(
+        errln!(
             "trops: {root} was not sent, because another machine uses this name in the shared repository. Its records stay on this host. Start new sessions in your own workspace: trops on <workspace>"
         );
     }
@@ -1696,7 +1721,7 @@ fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Err
 
 fn warn_of_other_host(dir: &TropsDir) -> Result<(), Box<dyn Error>> {
     if let Some(other) = setup::other_host(dir)? {
-        eprintln!("trops: warning: {other}.");
+        errln!("trops: warning: {other}.");
     }
     Ok(())
 }
@@ -1705,18 +1730,18 @@ fn run_setup(workspace: Option<Name>, remote: Option<&str>) -> Result<(), Box<dy
     let dir = trops_dir()?;
     let done = setup::setup(&dir, workspace, remote)?;
     if done.is_new {
-        println!("trops is set up.");
+        outln!("trops is set up.");
     } else {
-        println!("trops was already set up.");
+        outln!("trops was already set up.");
     }
-    println!("  Directory: {}", dir.path().display());
-    println!("  Records:   {}", done.root.folder());
+    outln!("  Directory: {}", dir.path().display());
+    outln!("  Records:   {}", done.root.folder());
     if let Some(remote) = Repo::new(dir.repo()).remote()? {
-        println!("  Shared:    {}", mask(&remote).text);
+        outln!("  Shared:    {}", mask(&remote).text);
     }
     warn_of_other_host(&dir)?;
     if let Some(reason) = done.unchecked {
-        eprintln!(
+        errln!(
             "trops: could not find out whether another machine already uses {}. The first trops sync will. The reason: {reason}",
             done.root.folder()
         );
