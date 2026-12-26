@@ -31,6 +31,7 @@ eval "$(trops shell-init bash)"   # in ~/.bashrc
 - The session ID is in `TROPS_SESSION`, so programs started from the shell can find the session.
 - A shell started from another shell does not record until `trops on` is run in it, and then it gets its own session.
 - Bash 4.4 or later is needed. The `/bin/bash` of macOS is older.
+- **Several lines pasted at once:** Bash runs them one after another without a prompt in between. Each command gets a record of its own, with its exit code, files and output. If Bash refuses a line because of a syntax error, the exit code of the command before it is lost. trops then says so, and records 2, the code of the error. zsh runs all of the lines as one command, so there is one record with all of them, and the exit code is that of the last one.
 - A line that the shell keeps out of its history is not recorded either. This is the case for a line that starts with a space, if the shell is set up that way.
 - Recording adds about 15 ms to a command, and about 25 ms if it names files. Another 130 ms are added when a file did change. This was measured on a laptop from 2022 with a local disk.
 - If trops cannot record a command, it says so once, and the shell goes on as usual.

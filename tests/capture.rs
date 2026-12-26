@@ -2,17 +2,9 @@
 
 mod common;
 
-use std::fs::File;
-use std::io::{Read, Write};
-use std::os::fd::OwnedFd;
-use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use common::{Host, SHELLS, TROPS, assert_contains, lines};
-use nix::libc;
-use nix::pty::{Winsize, openpty};
+use common::{Host, SHELLS, TROPS, assert_contains, lines, terminal};
 use trops::record::{Details, Output, RecordId};
 
 fn trops(host: &Host, args: &[&str]) -> String {
@@ -148,96 +140,10 @@ fn without_a_session_nothing_is_run() {
     assert!(!host.home.path().join("f").exists());
 }
 
-/// A terminal of 100 columns with a program in it.
-struct Screen {
-    keyboard: File,
-    output: mpsc::Receiver<Vec<u8>>,
-    seen: String,
-    child: std::process::Child,
-}
-
-impl Screen {
-    fn new(mut command: Command) -> Self {
-        let size = Winsize {
-            ws_row: 30,
-            ws_col: 100,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        let pair = openpty(&size, None).unwrap();
-        let inner = || Stdio::from(pair.slave.try_clone().unwrap());
-        command.stdin(inner()).stdout(inner()).stderr(inner());
-        // SAFETY: both calls are allowed between fork and exec.
-        unsafe {
-            command.pre_exec(|| {
-                nix::unistd::setsid()?;
-                libc::ioctl(0, libc::TIOCSCTTY as _, 0);
-                Ok(())
-            });
-        }
-        let child = command.spawn().unwrap();
-        drop(command);
-        let master: OwnedFd = pair.master;
-        let mut reader = File::from(master.try_clone().unwrap());
-        let (sender, output) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut buffer = [0; 4096];
-            while let Ok(length @ 1..) = reader.read(&mut buffer) {
-                if sender.send(buffer[..length].to_vec()).is_err() {
-                    break;
-                }
-            }
-        });
-        // Kept open, because the last output can get lost otherwise.
-        std::mem::forget(pair.slave);
-        Self {
-            keyboard: File::from(master),
-            output,
-            seen: String::new(),
-            child,
-        }
-    }
-
-    fn type_keys(&mut self, keys: &str) {
-        self.keyboard.write_all(keys.as_bytes()).unwrap();
-    }
-
-    /// Waits until the text appears after what was waited for before.
-    #[track_caller]
-    fn wait_for(&mut self, text: &str) {
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Some(place) = self.seen.find(text) {
-                self.seen.drain(..place + text.len());
-                return;
-            }
-            let left = end.saturating_duration_since(Instant::now());
-            match self.output.recv_timeout(left) {
-                Ok(part) => self.seen += &String::from_utf8_lossy(&part),
-                Err(_) => panic!("{text:?} did not appear in {:?}", self.seen),
-            }
-        }
-    }
-}
-
-/// A recording shell in a terminal.
-fn terminal(host: &Host) -> Screen {
-    let mut command = host.command("zsh");
-    command.args(["-f", "-i"]).env("TERM", "xterm");
-    command.env("PS1", "ready> ");
-    let mut screen = Screen::new(command);
-    screen.wait_for("ready> ");
-    // One line, because the editor of the shell shows what is typed.
-    screen.type_keys(&format!("eval \"$('{TROPS}' shell-init zsh)\"; trops on\n"));
-    screen.wait_for("trops is on.");
-    screen.wait_for("ready> ");
-    screen
-}
-
 #[test]
 fn in_a_terminal_everything_works_as_usual() {
     let host = Host::new();
-    let mut screen = terminal(&host);
+    let mut screen = terminal(&host, "zsh");
     let script = host.home.path().join("ask");
     std::fs::write(
         &script,
@@ -279,7 +185,7 @@ echo waiting; while :; do sleep 0.1; done
 #[test]
 fn it_does_not_wait_for_the_background() {
     let host = Host::new();
-    let mut screen = terminal(&host);
+    let mut screen = terminal(&host, "zsh");
     let start = Instant::now();
     screen.type_keys("trops capture -- sh -c 'sleep 30 & echo done'\n");
     screen.wait_for("done\r\n");
@@ -291,7 +197,7 @@ fn it_does_not_wait_for_the_background() {
 #[test]
 fn colours_stay_when_only_the_screen_is_a_terminal() {
     let host = Host::new();
-    let mut screen = terminal(&host);
+    let mut screen = terminal(&host, "zsh");
     screen.type_keys(
         "echo in | trops capture -- sh -c 'test -t 0 || test -t 1 && cat && echo yes'\n",
     );

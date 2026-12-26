@@ -3,11 +3,17 @@
 // Each test file uses only a part of this.
 #![allow(dead_code)]
 
-use std::fs;
-use std::io::Write;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
+use nix::libc;
+use nix::pty::{Winsize, openpty};
 use tempfile::TempDir;
 use trops::config::Config;
 use trops::record::{Details, Record};
@@ -74,13 +80,9 @@ impl Host {
     }
 
     pub fn shell_with(&self, shell: &str, env: &[(&str, &str)], lines: &str) -> Run {
-        let args: &[&str] = match shell {
-            "zsh" => &["-f", "-i"],
-            _ => &["--norc", "--noprofile", "-i"],
-        };
         let mut child = self
             .command(shell)
-            .args(args)
+            .args(shell_args(shell))
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -112,6 +114,13 @@ impl Host {
     }
 }
 
+fn shell_args(shell: &str) -> &'static [&'static str] {
+    match shell {
+        "zsh" => &["-f", "-i"],
+        _ => &["--norc", "--noprofile", "-i"],
+    }
+}
+
 /// The commands in the only log: line, directory, exit code and duration.
 pub fn commands(host: &Host) -> Vec<trops::record::Command> {
     let mut logs = host.logs();
@@ -135,3 +144,104 @@ pub fn assert_contains(text: &str, part: &str) {
 }
 
 pub const SHELLS: [&str; 2] = ["zsh", "bash"];
+
+/// A terminal of 100 columns with a program in it.
+pub struct Screen {
+    keyboard: File,
+    output: mpsc::Receiver<Vec<u8>>,
+    seen: String,
+    pub child: std::process::Child,
+}
+
+impl Screen {
+    pub fn new(mut command: Command) -> Self {
+        let size = Winsize {
+            ws_row: 30,
+            ws_col: 100,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let pair = openpty(&size, None).unwrap();
+        let inner = || Stdio::from(pair.slave.try_clone().unwrap());
+        command.stdin(inner()).stdout(inner()).stderr(inner());
+        // SAFETY: these calls are allowed between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                nix::unistd::setsid()?;
+                libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+                // A script that starts the tests with `&` turns Ctrl-C off.
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        let child = command.spawn().unwrap();
+        drop(command);
+        let master: OwnedFd = pair.master;
+        let mut reader = File::from(master.try_clone().unwrap());
+        let (sender, output) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(length @ 1..) = reader.read(&mut buffer) {
+                if sender.send(buffer[..length].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        // Kept open, because the last output can get lost otherwise.
+        std::mem::forget(pair.slave);
+        Self {
+            keyboard: File::from(master),
+            output,
+            seen: String::new(),
+            child,
+        }
+    }
+
+    pub fn type_keys(&mut self, keys: &str) {
+        self.keyboard.write_all(keys.as_bytes()).unwrap();
+    }
+
+    /// Pastes several lines at once and presses Enter. Waits for the next prompt,
+    /// and returns what appeared before it.
+    #[track_caller]
+    pub fn paste(&mut self, lines: &str) -> String {
+        self.type_keys(&format!("\x1b[200~{lines}\x1b[201~\r"));
+        // The shell can draw the prompt again while it shows the lines. It
+        // prints this when it stops reading keys.
+        self.wait_for("\x1b[?2004l");
+        self.wait_for("ready> ")
+    }
+
+    /// Waits until the text appears after what was waited for before.
+    #[track_caller]
+    pub fn wait_for(&mut self, text: &str) -> String {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(place) = self.seen.find(text) {
+                let rest = self.seen.split_off(place + text.len());
+                return std::mem::replace(&mut self.seen, rest);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            match self.output.recv_timeout(left) {
+                Ok(part) => self.seen += &String::from_utf8_lossy(&part),
+                Err(_) => panic!("{text:?} did not appear in {:?}", self.seen),
+            }
+        }
+    }
+}
+
+/// A recording shell in a terminal.
+pub fn terminal(host: &Host, shell: &str) -> Screen {
+    let mut command = host.command(shell);
+    command.args(shell_args(shell)).env("TERM", "xterm");
+    command.env("PS1", "ready> ");
+    let mut screen = Screen::new(command);
+    screen.wait_for("ready> ");
+    // One line, because the editor of the shell shows what is typed.
+    screen.type_keys(&format!(
+        "eval \"$('{TROPS}' shell-init {shell})\"; trops on\n"
+    ));
+    screen.wait_for("trops is on.");
+    screen.wait_for("ready> ");
+    screen
+}
