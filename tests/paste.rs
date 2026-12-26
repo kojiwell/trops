@@ -165,7 +165,8 @@ fn a_syntax_error_after_a_command() {
 fn ctrl_c_stops_one_command() {
     let host = Host::new();
     let mut screen = terminal(&host, "bash");
-    screen.type_keys("\x1b[200~echo a\nsh -c 'echo wait''ing; sleep 20'\necho b\x1b[201~\r");
+    // With `exec`, because `sh` can miss Ctrl-C while it starts a program.
+    screen.type_keys("\x1b[200~echo a\nsh -c 'echo wait''ing; exec sleep 20'\necho b\x1b[201~\r");
     screen.wait_for("waiting");
     screen.type_keys("\x03");
     screen.wait_for("ready> ");
