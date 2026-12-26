@@ -63,7 +63,7 @@ impl Work<'_> {
         output::attach(self.dir, &actor, &id, &line, ran_for)?;
         match files {
             // Not every hook can be called before a command.
-            Ok(()) | Err(ChangesError::NoBefore) => Ok(()),
+            Ok(_) | Err(ChangesError::NoBefore) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }

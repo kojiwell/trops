@@ -226,15 +226,27 @@ fn an_editor_goes_on_after_ctrl_z() {
     assert_eq!(short(&host), [r#"fg | f: "outside" -> "edited""#]);
 }
 
-/// Stands in for `sudo`: root is a user who can make the files readable.
-fn fake_sudo(host: &Host, works: bool) -> String {
+/// Stands in for `sudo`: root is a user who can make the files readable. If the
+/// trops directory is on NFS, root usually cannot read it.
+fn fake_sudo(host: &Host, works: bool, knows_trops_dir: bool) -> String {
+    let trops_dir = host.dir().display().to_string();
     let bin = host.home.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let closed = host.home.path().join("closed");
     let script = if works {
         format!(
-            "#!/bin/sh\n[ \"$1\" = -n ] && shift 2\nchmod 700 {0}; chmod 600 {0}/f\n\"$@\"; code=$?\nchmod 000 {0}/f {0}; exit $code\n",
-            closed.display()
+            "#!/bin/sh\n[ \"$1\" = -n ] && shift 2\nchmod 700 {0}; chmod 600 {0}/*\n{1}\"$@\"; code=$?\n{2}chmod 000 {0}/* {0}; exit $code\n",
+            closed.display(),
+            if knows_trops_dir {
+                String::new()
+            } else {
+                format!("chmod 000 {trops_dir}\n")
+            },
+            if knows_trops_dir {
+                String::new()
+            } else {
+                format!("chmod 700 {trops_dir}\n")
+            },
         )
     } else {
         "#!/bin/sh\nexit 1\n".to_owned()
@@ -247,7 +259,7 @@ fn fake_sudo(host: &Host, works: bool) -> String {
 #[test]
 fn files_of_root_are_read_through_sudo() {
     let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
-    for works in [true, false] {
+    for (works, knows_trops_dir) in [(true, true), (true, false), (false, true)] {
         let host = Host::new();
         let closed = host.home.path().join("closed");
         fs::create_dir(&closed).unwrap();
@@ -256,7 +268,7 @@ fn files_of_root_are_read_through_sudo() {
         set(&closed.join("f"), 0o000).unwrap();
         set(&closed, 0o000).unwrap();
         set(&host.home.path().join("open"), 0o000).unwrap();
-        let path = fake_sudo(&host, works);
+        let path = fake_sudo(&host, works, knows_trops_dir);
 
         let run = host.shell_with(
             "zsh",
@@ -279,6 +291,57 @@ chmod 200 open; echo x >open; chmod 000 open",
             assert_eq!(content(&host, file.after.as_ref()).unwrap(), "new");
         } else {
             assert_eq!(changes.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn root_leaves_out_the_same_files() {
+    let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    for knows_trops_dir in [true, false] {
+        let host = Host::new();
+        let config = host.dir().join("config.toml");
+        let text = fs::read_to_string(&config).unwrap();
+        fs::write(&config, text.replace("\nadd = []", "\nadd = [\"*.mine\"]")).unwrap();
+        let closed = host.home.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        let names = ["f", "id.key", "x.mine"];
+        for name in names {
+            fs::write(closed.join(name), "old").unwrap();
+            set(&closed.join(name), 0o000).unwrap();
+        }
+        set(&closed, 0o000).unwrap();
+        let path = fake_sudo(&host, true, knows_trops_dir);
+        let line = "sudo sh -c 'for f; do printf \"$0\" >$f; done' TEXT closed/f closed/id.key closed/x.mine";
+        let run = host.shell_with(
+            "zsh",
+            &[("PATH", &path)],
+            &format!(
+                "trops on\n{}\ntrops no-content add $PWD\n{}",
+                line.replace("TEXT", "newer"),
+                line.replace("TEXT", "newest"),
+            ),
+        );
+        set(&closed, 0o700).unwrap();
+
+        let changes = changes(&host);
+        let skipped: Vec<_> = changes
+            .iter()
+            .map(|(_, file)| file.skipped.clone())
+            .collect();
+        let secret = Some(Skipped::Secret);
+        let expected = [
+            None,
+            secret.clone(),
+            secret.clone(),
+            Some(Skipped::NoContent),
+            secret.clone(),
+            secret,
+        ];
+        assert_eq!(skipped, expected, "{}", run.err);
+        for (_, file) in &changes {
+            let has_content = file.after.as_ref().unwrap().blob.is_some();
+            assert_eq!(has_content, file.skipped.is_none());
         }
     }
 }

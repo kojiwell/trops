@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::bytes::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// `~/` stands for the home directory of any user, because `sudo` can change
 /// the files of others. A name without `/` is found in every directory, and a
@@ -61,7 +61,7 @@ const SSH_PUBLIC: &[&str] = &[
 ];
 
 /// The user's changes to the default list.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// More files to leave out.

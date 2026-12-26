@@ -79,12 +79,23 @@ A repository on a server, such as `git@host9:records.git`, works too. Then leave
 - **Do not rely on the warning.** `trops setup` and `trops status` warn if the directory was set up on another host, but trops goes on recording.
 - **Two hosts with the same short name,** such as `host1.lab1` and `host1.lab2`, get the same directory, without a warning. Set `TROPS_DIR` to a different place on each of them, and give them [a workspace](#set-it-up).
 - **If NFS does not answer,** a shell can wait at a command until NFS is back, because trops writes its records there. Nothing is lost. The other hosts get the records soon after NFS is back.
-- **Files that only root can read lose their difference if `TROPS_DIR` is on NFS.** This is about files with a mode such as `0600`, also when you edit them with `sudo vim <file>`. `trops log` marks them as `unreadable`.
-  - **Still recorded:** the command, the time, the path, the owner and the mode.
-  - **Not recorded:** the content, and so no difference.
-  - **Not affected:** files that everyone can read, such as `/etc/hosts`.
-  - **Why:** trops reads such a file as root, and first needs its settings in `TROPS_DIR`. An NFS server usually gives root no access to them (`root_squash`).
-  - **What to do:** if you need these differences, put `TROPS_DIR` [on the disk of the host](#or-keep-it-on-the-disk-of-each-host). The shared repository can stay on NFS.
+- **Install trops on the disk of each host,** such as in `/usr/local/bin`, if you change files that only root can read. This is about files with a mode such as `0600`, also when you edit them with `sudo vim <file>`. trops reads them as root, but an NFS server usually gives root only the rights that everyone has (`root_squash`). So it depends on where the `trops` program is:
+
+  | Place of the `trops` program | Difference of such a file |
+  |---|---|
+  | The disk of the host, such as `/usr/local/bin` | recorded |
+  | A home directory on NFS that everyone can pass through, such as mode `755` | recorded |
+  | A home directory on NFS that is closed to others, such as mode `700` or `750` | **not recorded** |
+
+  - In the last case, each shell says once that root cannot run trops, and `trops log` marks the file as `unreadable`. The command, the time, the path, the owner and the mode are still recorded. In a directory that only root can enter, only the command is.
+  - To move the program out of the home directory, run this on every host, then `cargo uninstall trops` once, and open new shells:
+
+    ```sh
+    cat ~/.cargo/bin/trops | sudo install -m 755 /dev/stdin /usr/local/bin/trops
+    ```
+
+  - Files that everyone can read, such as `/etc/hosts`, are not affected.
+  - Up to version 1.0.0-alpha.4, the difference is never recorded if `TROPS_DIR` is on NFS.
 - **An older `config.toml`** can have the line `seconds = 300`. If the shared repository is a folder, remove the line to send after 5 seconds.
 
 ### Or keep it on the disk of each host

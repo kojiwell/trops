@@ -8,6 +8,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::TropsDir;
 use crate::files;
 use crate::git;
@@ -28,7 +30,8 @@ pub enum NoContentError {
     NotUtf8(PathBuf),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NoContent {
     /// Full paths, as the user knows them.
     listed: BTreeSet<String>,
@@ -45,12 +48,21 @@ impl NoContent {
             Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
             Err(source) => return Err(NoContentError::Io { path, source }),
         };
-        let mut places = Vec::new();
-        for given in listed.iter().map(PathBuf::from) {
-            places.extend(resolve(&given).ok().filter(|real| *real != given));
-            places.push(given);
+        let places = listed.iter().map(PathBuf::from).collect();
+        Ok(Self { listed, places }.with_real_places())
+    }
+
+    /// Adds where the places really are, as far as this user can tell. The
+    /// ones that another user found out stay.
+    pub fn with_real_places(mut self) -> Self {
+        for place in self.places.clone() {
+            if let Ok(real) = resolve(&place)
+                && !self.places.contains(&real)
+            {
+                self.places.push(real);
+            }
         }
-        Ok(Self { listed, places })
+        self
     }
 
     pub fn listed(&self) -> impl Iterator<Item = &str> {

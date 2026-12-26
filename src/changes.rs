@@ -8,7 +8,7 @@ use std::fs::{self, DirBuilder, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,10 +20,11 @@ use crate::config::{Config, ConfigError, TropsDir};
 use crate::files::{self, FileError, Found, FoundFile, Rules, Stat, Store};
 use crate::git;
 use crate::mask::mask;
+use crate::network_disk;
 use crate::no_content::{NoContent, NoContentError};
 use crate::record::{Actor, Change, Details, FileChange, RecordId, SessionId, Skipped};
 use crate::removed::{Removed, RemovedError};
-use crate::secret_files::{InvalidPattern, SecretFiles};
+use crate::secret_files::{self, InvalidPattern, SecretFiles};
 use crate::session::{self, SessionError};
 
 /// How much is copied before one command. The files after that are compared
@@ -85,6 +86,17 @@ pub struct Changes<'a> {
     pub session: &'a SessionId,
     pub home: Option<PathBuf>,
     pub key: Key,
+}
+
+/// Why something is missing in the records, although the command ran as root.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "root cannot run {}, so the content of files that only root can read is not recorded. \
+     Install trops on the disk of this host, for example in /usr/local/bin",
+    program.display()
+)]
+pub struct RootCannotRun {
+    program: PathBuf,
 }
 
 /// Tells apart what is going on at the same time in one session. A person does
@@ -192,7 +204,9 @@ impl Changes<'_> {
     }
 
     /// Records what changed since `before`. `command` is the record of the
-    /// command. Fails with `NoBefore` if `before` was not called.
+    /// command. Fails with `NoBefore` if `before` was not called. Returns why
+    /// content is missing that `sudo` should have given, if the user can do
+    /// something about it.
     pub fn after(
         &self,
         line: &str,
@@ -200,9 +214,9 @@ impl Changes<'_> {
         exit: i32,
         actor: &Actor,
         command: &RecordId,
-    ) -> Result<(), ChangesError> {
+    ) -> Result<Option<RootCannotRun>, ChangesError> {
         if !may_name_files(line) {
-            return Ok(());
+            return Ok(None);
         }
         // The line is read again, because the command may have made more of its
         // words into files, such as `f*`.
@@ -214,7 +228,8 @@ impl Changes<'_> {
     /// Records what an AI changed in the file since `before_edit`. The record
     /// belongs to no command.
     pub fn after_edit(&self, path: &Path, actor: &Actor) -> Result<(), ChangesError> {
-        self.record_changes(vec![one_file(path)], false, actor, None)
+        self.record_changes(vec![one_file(path)], false, actor, None)?;
+        Ok(())
     }
 
     fn record_changes(
@@ -223,12 +238,12 @@ impl Changes<'_> {
         is_stopped: bool,
         actor: &Actor,
         command: Option<&RecordId>,
-    ) -> Result<(), ChangesError> {
+    ) -> Result<Option<RootCannotRun>, ChangesError> {
         let place = self.place();
         let path = place.join("found.json");
         let Some(before) = read_json::<Before>(&path)? else {
             return if named.is_empty() {
-                Ok(())
+                Ok(None)
             } else {
                 Err(ChangesError::NoBefore)
             };
@@ -263,7 +278,8 @@ impl Changes<'_> {
         });
 
         let mut changes = Vec::new();
-        for (Named { path, .. }, new) in self.look_at(candidates)? {
+        let mut is_closed_to_root = false;
+        for (Named { path, sudo }, new) in self.look_at(candidates)? {
             let old = match known.remove(&path) {
                 Some((index, Found::File(mut old))) => {
                     if old.skipped.is_none() {
@@ -278,12 +294,21 @@ impl Changes<'_> {
                 None if is_changed_since(&new, before.start, |stat| stat.changed) => Found::Missing,
                 None => continue,
             };
-            if let Some(change) = compare(path, old, new, before.start) {
+            let is_unknown = new == Found::Unknown;
+            let is_unreadable = matches!(
+                &new,
+                Found::File(file) if file.skipped == Some(Skipped::Unreadable)
+            );
+            let change = compare(path, old, new, before.start);
+            // Nobody can tell whether an unknown file changed.
+            is_closed_to_root |= sudo && (is_unknown || (is_unreadable && change.is_some()));
+            if let Some(change) = change {
                 changes.push(change);
             }
         }
         self.record(&changes, actor, command)?;
-        self.clean_up()
+        self.clean_up()?;
+        Ok(is_closed_to_root.then(root_cannot_run_trops).flatten())
     }
 
     fn record(
@@ -348,7 +373,7 @@ impl Changes<'_> {
     /// Reads the files as this user. With `sudo` on the line, the files that
     /// this user cannot read are then read as root.
     fn look_at(&self, named: Vec<Named>) -> Result<Vec<(Named, Found)>, ChangesError> {
-        let mut rules = None;
+        let mut known = None;
         let mut result = Vec::new();
         for file in named {
             // Most words are not files, and then the settings are not needed.
@@ -359,10 +384,12 @@ impl Changes<'_> {
             let found = if is_missing {
                 Found::Missing
             } else {
-                if rules.is_none() {
-                    rules = Some(rules_of(self.dir, self.home.as_deref())?);
+                if known.is_none() {
+                    let settings = RuleSettings::read(self.dir)?;
+                    let rules = settings.rules(self.dir, self.home.as_deref())?;
+                    known = Some((settings, rules));
                 }
-                let rules = rules.as_ref().expect("it was just set");
+                let (_, rules) = known.as_ref().expect("it was just set");
                 // A word can be anything, such as a text that is too long for
                 // a file name.
                 files::look(&file.path, rules).unwrap_or(Found::Unknown)
@@ -379,13 +406,18 @@ impl Changes<'_> {
             file.sudo && is_closed
         };
         let mut closed: Vec<_> = result.iter_mut().filter(only_root).collect();
-        if !closed.is_empty() {
+        if let Some((settings, _)) = &known
+            && !closed.is_empty()
+        {
             let paths: Vec<&Path> = closed.iter().map(|(file, _)| file.path.as_path()).collect();
             // It fails when `sudo` would ask for a password. Then the files
             // are recorded without their content.
-            if let Ok(found) = look_as_root(self.dir, self.home.as_deref(), &paths) {
+            if let Ok(found) = look_as_root(self.dir, self.home.as_deref(), settings, &paths) {
                 for (entry, found) in closed.iter_mut().zip(found) {
-                    entry.1 = found;
+                    // On NFS, root can know less than this user.
+                    if found != Found::Unknown {
+                        entry.1 = found;
+                    }
                 }
             }
         }
@@ -547,25 +579,60 @@ fn stopped_by_ctrl_z() -> i32 {
     128 + signal
 }
 
+/// What the user has set about content that is not recorded. This user reads it
+/// and passes it on to root, who may not be able to read the trops directory.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleSettings {
+    secret_files: secret_files::Settings,
+    no_content: NoContent,
+}
+
+impl RuleSettings {
+    fn read(dir: &TropsDir) -> Result<Self, ChangesError> {
+        Ok(Self {
+            secret_files: Config::read(&dir.config())?.secret_files,
+            no_content: NoContent::load(dir)?,
+        })
+    }
+
+    /// Does not read anything in the trops directory.
+    fn rules(&self, dir: &TropsDir, home: Option<&Path>) -> Result<Rules, ChangesError> {
+        let home = home.unwrap_or(Path::new("/"));
+        Ok(Rules {
+            secret_files: SecretFiles::new(home, dir.path(), &self.secret_files)?,
+            no_content: self.no_content.clone(),
+        })
+    }
+}
+
 pub fn rules_of(dir: &TropsDir, home: Option<&Path>) -> Result<Rules, ChangesError> {
-    Ok(Rules {
-        no_content: NoContent::load(dir)?,
-        ..rules_for_one(dir, home)?
-    })
+    RuleSettings::read(dir)?.rules(dir, home)
 }
 
 /// For a file that the user asks for. Only secrets are left out then.
 pub fn rules_for_one(dir: &TropsDir, home: Option<&Path>) -> Result<Rules, ChangesError> {
-    let config = Config::read(&dir.config())?;
-    let home = home.unwrap_or(Path::new("/"));
-    Ok(Rules {
-        secret_files: SecretFiles::new(home, dir.path(), &config.secret_files)?,
+    let settings = RuleSettings {
+        secret_files: Config::read(&dir.config())?.secret_files,
         no_content: NoContent::default(),
-    })
+    };
+    settings.rules(dir, home)
 }
 
 /// Starts trops again as root, to read these files. Never asks for a password.
-fn look_as_root(dir: &TropsDir, home: Option<&Path>, paths: &[&Path]) -> io::Result<Vec<Found>> {
+/// The input is a line with the settings, and then the paths.
+fn look_as_root(
+    dir: &TropsDir,
+    home: Option<&Path>,
+    settings: &RuleSettings,
+    paths: &[&Path],
+) -> io::Result<Vec<Found>> {
+    let mut input = serde_json::to_vec(settings)?;
+    input.push(b'\n');
+    for path in paths {
+        input.extend_from_slice(path.as_os_str().as_bytes());
+        input.push(0);
+    }
     let mut command = Command::new("sudo");
     command.args(["-n", "--"]).arg(env::current_exe()?);
     command.arg("look").arg("--trops-dir").arg(dir.path());
@@ -577,12 +644,7 @@ fn look_as_root(dir: &TropsDir, home: Option<&Path>, paths: &[&Path]) -> io::Res
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    let mut list = Vec::new();
-    for path in paths {
-        list.extend_from_slice(path.as_os_str().as_bytes());
-        list.push(0);
-    }
-    let _ = child.stdin.take().expect("it is a pipe").write_all(&list);
+    let _ = child.stdin.take().expect("it is a pipe").write_all(&input);
     let output = child.wait_with_output()?;
     if !output.status.success() {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -609,19 +671,28 @@ fn look_as_root(dir: &TropsDir, home: Option<&Path>, paths: &[&Path]) -> io::Res
 }
 
 /// The other side of `look_as_root`: a line for each path, followed by the
-/// content.
+/// content. Without settings that it understands, it reads no file.
 pub fn answer_look(
     dir: &TropsDir,
     home: Option<&Path>,
-    mut paths: impl Read,
+    mut from: impl Read,
     mut to: impl Write,
 ) -> Result<(), ChangesError> {
-    let rules = rules_of(dir, home)?;
-    let mut list = Vec::new();
-    paths
-        .read_to_end(&mut list)
+    let mut input = Vec::new();
+    from.read_to_end(&mut input)
         .map_err(io_error(Path::new("input")))?;
-    for path in list
+    let end = input.iter().position(|byte| *byte == b'\n');
+    let (settings, paths) = input.split_at(end.unwrap_or(input.len()));
+    let mut settings: RuleSettings =
+        serde_json::from_slice(settings).map_err(|source| ChangesError::Broken {
+            path: "input".into(),
+            source,
+        })?;
+    settings.no_content = settings.no_content.with_real_places();
+    let rules = settings.rules(dir, home)?;
+    for path in paths
+        .strip_prefix(b"\n")
+        .unwrap_or_default()
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
     {
@@ -637,6 +708,28 @@ pub fn answer_look(
             .map_err(io_error(Path::new("output")))?;
     }
     Ok(())
+}
+
+/// Asks `sudo` for something else, because it may only have wanted a password.
+fn root_cannot_run_trops() -> Option<RootCannotRun> {
+    let program = env::current_exe().ok()?;
+    if !is_closed_to_root(&program, network_disk::has) {
+        return None;
+    }
+    let mut command = Command::new("sudo");
+    command.args(["-n", "--", "true"]);
+    command.stdin(Stdio::null()).stdout(Stdio::null());
+    let status = command.stderr(Stdio::null()).status().ok()?;
+    status.success().then_some(RootCannotRun { program })
+}
+
+/// On a disk of another host, root usually has only the rights that everyone
+/// has. All directories above the program must let everyone through, too.
+fn is_closed_to_root(program: &Path, is_on_network: impl Fn(&Path) -> bool) -> bool {
+    program.ancestors().any(|path| {
+        let is_open = fs::metadata(path).is_ok_and(|found| found.mode() & 0o001 != 0);
+        !is_open && is_on_network(path)
+    })
 }
 
 fn now() -> Duration {
@@ -687,4 +780,86 @@ fn write(path: &Path, content: &[u8]) -> Result<(), ChangesError> {
 fn io_error(path: &Path) -> impl FnOnce(io::Error) -> ChangesError {
     let path = path.to_owned();
     |source| ChangesError::Io { path, source }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn trops_dir(path: &Path) -> TropsDir {
+        TropsDir::from_env(Some(path.into()), None).unwrap()
+    }
+
+    #[test]
+    fn root_needs_the_settings_but_not_the_trops_directory() {
+        let place = tempfile::tempdir().unwrap();
+        let place = place.path().canonicalize().unwrap();
+        let dir = trops_dir(&place.join("closed/to/root"));
+        fs::create_dir_all(place.join("real/quiet")).unwrap();
+        std::os::unix::fs::symlink(place.join("real"), place.join("link")).unwrap();
+        let names = ["plain", "my.secret", "id.key", "real/quiet/f", "real/f"];
+        for name in names {
+            fs::write(place.join(name), name).unwrap();
+        }
+        let paths = names.map(|name| place.join(name).to_str().unwrap().to_owned() + "\0");
+        let ask = |settings: &str| {
+            let input = settings.to_owned() + &paths.concat();
+            let mut output = Vec::new();
+            let result = answer_look(&dir, None, input.as_bytes(), &mut output);
+            (result.is_ok(), String::from_utf8(output).unwrap())
+        };
+
+        let settings = serde_json::json!({
+            "secret_files": {"add": ["*.secret"], "allow": []},
+            "no_content": {"listed": [], "places": [place.join("link/quiet")]},
+        });
+        let (is_ok, output) = ask(&format!("{settings}\n"));
+        assert!(is_ok);
+        assert_eq!(output.matches(r#""skipped":"secret""#).count(), 2);
+        assert_eq!(output.matches(r#""skipped":"no-content""#).count(), 1);
+        assert_eq!(output.matches(r#""skipped":null"#).count(), 2);
+        assert!(output.contains("\nplain[") && output.ends_with("\nreal/f"));
+
+        // Nothing is read without all of the settings.
+        for broken in [
+            "",
+            "\n",
+            "{}\n",
+            "{\"secret_files\":{}}\n",
+            &settings.to_string(),
+        ] {
+            assert_eq!(ask(broken), (false, String::new()), "{broken:?}");
+        }
+    }
+
+    #[test]
+    fn root_needs_the_rights_of_everyone_on_the_network() {
+        let place = tempfile::tempdir().unwrap();
+        let place = place.path().canonicalize().unwrap();
+        let set = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let home = place.join("home");
+        let program = home.join("bin/trops");
+        fs::create_dir_all(home.join("bin")).unwrap();
+        fs::write(&program, "").unwrap();
+        set(&home.join("bin"), 0o755);
+        let is_on_network = |path: &Path| path.starts_with(&home);
+        for (home_mode, program_mode, is_closed) in [
+            (0o755, 0o755, false),
+            (0o711, 0o755, false),
+            (0o700, 0o755, true),
+            (0o750, 0o755, true),
+            (0o755, 0o700, true),
+        ] {
+            set(&home, home_mode);
+            set(&program, program_mode);
+            let result = is_closed_to_root(&program, is_on_network);
+            assert_eq!(result, is_closed, "{home_mode:o} {program_mode:o}");
+            // On a disk of this host, root can do everything.
+            assert!(!is_closed_to_root(&program, |_| false));
+        }
+    }
 }
