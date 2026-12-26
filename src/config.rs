@@ -124,6 +124,16 @@ impl TropsDir {
         self.0.join(format!("state/output/{session}"))
     }
 
+    /// The process of the shell that records the lines of this session.
+    pub fn recording_shell(&self, session: &SessionId) -> PathBuf {
+        self.0.join(format!("state/shells/{session}"))
+    }
+
+    /// Commands that `trops capture` has recorded itself.
+    pub fn captured(&self, session: &SessionId) -> PathBuf {
+        self.0.join(format!("state/captured/{session}"))
+    }
+
     /// Which session belongs to a session of an AI tool.
     pub fn tool_session(&self, key: &str) -> PathBuf {
         self.0.join(format!("state/tools/{key}"))

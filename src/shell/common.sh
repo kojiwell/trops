@@ -72,7 +72,7 @@ function __trops_off {
     fi
     __trops_hooks_off
     printf '%s\n' "trops is off. Session: $__trops_session"
-    unset __trops_session __trops_warned TROPS_SESSION
+    unset __trops_session __trops_warned __trops_is_known TROPS_SESSION
 }
 
 # Keeps the files that a line names, as they are before it runs. A failure is
@@ -81,10 +81,12 @@ function __trops_before {
     # The same rule is in src/command_line.rs.
     case "$1" in
         *[[:space:]\>]*|fg|%*) ;;
-        *) return ;;
+        # The first call also tells trops that this shell records its lines.
+        # `trops capture` asks for that, and it may be in a script.
+        *) [ -z "${__trops_is_known-}" ] || return ;;
     esac
     printf '%s' "$1" | "$__trops_program" before-shell \
-        --session "$__trops_session" --cwd "$2" >/dev/null 2>&1
+        --session "$__trops_session" --cwd "$2" --shell "$$" >/dev/null 2>&1
 }
 
 # Records one command: line, directory, exit code and milliseconds.

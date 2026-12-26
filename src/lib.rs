@@ -12,6 +12,7 @@ pub mod files;
 pub mod git;
 pub mod history;
 pub mod hook;
+pub mod hooked;
 pub mod mask;
 pub mod network_disk;
 pub mod no_content;

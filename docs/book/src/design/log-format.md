@@ -97,6 +97,8 @@ $TROPS_DIR/
 ├── state/tags/      # the tags that are set in each session
 ├── state/before/    # files as they were before the command that is running
 ├── state/output/ # captured output of the command that is running
+├── state/shells/ # the process of the shell that records each session
+├── state/captured/ # which commands trops capture has recorded itself
 ├── state/removed.json # files that are not recorded any more
 ├── state/no-content.json # directories whose changes are recorded without the content
 ├── state/sync.json  # how the last sync ended

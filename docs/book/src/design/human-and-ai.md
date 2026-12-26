@@ -24,6 +24,8 @@ These limits apply:
 - **Secrets:** passwords, tokens, private keys and similar values are masked by default, before anything is written. A mark shows where something was masked. Masking cannot find every secret, so do not capture the output of a command that is known to print one.
 - **Capturing afterwards:** takes only the output of the last command, and shows it for confirmation before saving. At first only tmux is supported. Elsewhere, trops says so and suggests running the command again with capture on.
 
+If no hook records the command, for example over SSH, `trops capture` writes its record itself.
+
 The commands are `trops capture -- <command>` and `trops capture --last`.
 
 ## Recording AI work (Decided)
