@@ -15,8 +15,13 @@ use crate::config::TropsDir;
 use crate::mask::mask;
 use crate::root::Root;
 
-/// The shared branch, as this host saw it last.
+/// The shared branch, as this host saw it last. It has this name whatever the
+/// branch is called in the shared repository.
 const UPSTREAM: &str = "refs/remotes/origin/main";
+/// A branch that is looked at before this host changes to it.
+const NEXT: &str = "refs/trops/next";
+/// The branch that is shared if no other one was chosen.
+const USUAL_BRANCH: &str = "main";
 /// An empty folder has the same ID everywhere.
 const NOTHING: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -26,6 +31,8 @@ pub enum GitError {
     Start(io::Error),
     #[error("cannot write the attributes of the repository: {0}")]
     Attributes(io::Error),
+    #[error("cannot write the settings of the repository: {0}")]
+    Settings(io::Error),
     #[error("cannot choose the folders to check out: {0}")]
     Folders(io::Error),
     #[error("not a valid content ID in the records: {0:?}")]
@@ -54,6 +61,24 @@ pub fn blob_id(content: &[u8]) -> String {
     hash.update(content);
     let bytes = hash.finalize();
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Whether Git accepts this as the name of a branch.
+pub fn is_branch_name(name: &str) -> Result<bool, GitError> {
+    // These would be mixed up with an option, or with other names of Git.
+    if name.starts_with('-') || name.starts_with("refs/") || name == "HEAD" {
+        return Ok(false);
+    }
+    let mut command = Command::new("git");
+    command.args(["check-ref-format", &format!("refs/heads/{name}")]);
+    let output = command.output().map_err(GitError::Start)?;
+    Ok(output.status.success())
+}
+
+/// Where the commits are kept that this host had when it changed to another
+/// branch, for each root.
+fn left(root: &Root) -> String {
+    format!("refs/trops/left/{}", root.folder())
 }
 
 #[derive(Debug, Clone)]
@@ -153,11 +178,21 @@ impl Repo {
 
     /// The address of the shared repository, if there is one.
     pub fn remote(&self) -> Result<Option<String>, GitError> {
+        self.setting("remote.origin.url")
+    }
+
+    /// The branch of the shared repository that has the records.
+    pub fn branch(&self) -> Result<String, GitError> {
+        let chosen = self.setting("trops.branch")?;
+        Ok(chosen.unwrap_or_else(|| USUAL_BRANCH.to_owned()))
+    }
+
+    fn setting(&self, name: &str) -> Result<Option<String>, GitError> {
         // Without a match, Git fails when it is asked for one key.
         let all = self.text(["config", "--local", "--list", "-z"])?;
         let mut all = all.split('\0').filter_map(|entry| entry.split_once('\n'));
-        let url = all.find(|(key, _)| *key == "remote.origin.url");
-        Ok(url.map(|(_, url)| url.to_owned()))
+        let found = all.find(|(key, _)| *key == name);
+        Ok(found.map(|(_, value)| value.to_owned()))
     }
 
     /// Like `remote`, but without starting Git, because this is asked after
@@ -172,14 +207,82 @@ impl Repo {
             // What the other repository had says nothing about this one.
             self.run(["update-ref", "-d", UPSTREAM])?;
         }
+        self.share(url, &self.branch()?)
+    }
+
+    /// Changes to another branch, which can be in another repository. `commit`
+    /// is the newest one there, if it is known. The caller holds the lock, and
+    /// makes sure that no sync is running.
+    ///
+    /// If this is stopped in between, the old branch is still in use, and the
+    /// next sync works as usual.
+    pub fn change_branch(
+        &self,
+        url: &str,
+        branch: &str,
+        commit: Option<&str>,
+        own: &[Root],
+    ) -> Result<(), GitError> {
+        if self.remote()?.is_some() {
+            self.leave_others(own)?;
+        }
+        self.run(["update-ref", "-d", UPSTREAM])?;
+        self.share(url, branch)?;
+        if let Some(commit) = commit {
+            self.run(["update-ref", UPSTREAM, commit])?;
+        }
+        Ok(())
+    }
+
+    /// Changes all of these settings in one step. Otherwise, records could go
+    /// to the new branch of the old repository.
+    fn share(&self, url: &str, branch: &str) -> Result<(), GitError> {
+        let config = self.path.join(".git/config");
+        let new = self.path.join(".git/config.new");
+        fs::copy(&config, &new).map_err(GitError::Settings)?;
+        let fetch = format!("+refs/heads/{branch}:{UPSTREAM}");
         for (key, value) in [
             ("remote.origin.url", url),
-            ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+            ("remote.origin.fetch", &fetch),
+            ("trops.branch", branch),
             // The user's own settings must not get in the way.
             ("push.gpgSign", "false"),
             ("push.followTags", "false"),
         ] {
-            self.run(["config", "--local", key, value])?;
+            let args = ["config", "--file", ".git/config.new", key, value];
+            self.run(args)?;
+        }
+        fs::rename(&new, &config).map_err(GitError::Settings)
+    }
+
+    /// Makes a history that has only the folders of this host, with all of its
+    /// commits. What other hosts sent to one branch must not get into another.
+    fn leave_others(&self, own: &[Root]) -> Result<(), GitError> {
+        let Some(head) = self.id_of("refs/heads/main")? else {
+            return Ok(());
+        };
+        // Tells later that the folders in the old branch are from this host.
+        for root in own {
+            let name = format!("{}/{head}", left(root));
+            self.run(["update-ref", &name, &head])?;
+        }
+        let new = if own.is_empty() {
+            None
+        } else {
+            self.replay(None, &head, own)?
+        };
+        // First the branch and then the files, unlike in `rebase`. Otherwise,
+        // the next commit could take away the folders of the other hosts.
+        match new {
+            Some(new) => {
+                self.check_out_only(own)?;
+                self.run(["update-ref", "refs/heads/main", &new, &head])?;
+                self.run(["read-tree", "--reset", "-u", &new])?;
+            }
+            None => {
+                self.run(["update-ref", "-d", "refs/heads/main", &head])?;
+                self.run(["read-tree", "--empty"])?;
+            }
         }
         Ok(())
     }
@@ -191,20 +294,69 @@ impl Repo {
 
     /// The newest commit of the shared branch that is known here.
     pub fn upstream(&self) -> Result<Option<String>, GitError> {
-        let id = self.text(["for-each-ref", "--format=%(objectname)", UPSTREAM])?;
+        self.id_of(UPSTREAM)
+    }
+
+    fn id_of(&self, name: &str) -> Result<Option<String>, GitError> {
+        let id = self.text(["for-each-ref", "--format=%(objectname)", name])?;
         Ok(Some(id.trim().to_owned()).filter(|id| !id.is_empty()))
     }
 
     /// Changes nothing that recording uses, so no lock is needed.
     pub fn fetch(&self) -> Result<(), GitError> {
-        let options = ["--quiet", "--prune", "--no-tags", "--no-recurse-submodules"];
-        self.run(["fetch"].into_iter().chain(options).chain(["origin"]))?;
+        self.fetch_branch("origin", &self.branch()?, UPSTREAM)
+    }
+
+    /// Fetches a branch that this host does not use yet, and returns its newest
+    /// commit, if there is such a branch.
+    pub fn fetch_other(&self, url: &str, branch: &str) -> Result<Option<String>, GitError> {
+        self.fetch_branch(url, branch, NEXT)?;
+        let commit = self.id_of(NEXT)?;
+        self.run(["update-ref", "-d", NEXT])?;
+        Ok(commit)
+    }
+
+    /// Afterwards, `to` is the newest commit, or missing if the branch is.
+    fn fetch_branch(&self, from: &str, branch: &str, to: &str) -> Result<(), GitError> {
+        let name = format!("refs/heads/{branch}");
+        let what = format!("+{name}:{to}");
+        let options = [
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            // The settings may ask for more.
+            "--refmap=",
+        ];
+        let args = ["fetch"].into_iter().chain(options);
+        let args: Vec<&str> = args.chain(["--", from, &what]).collect();
+        let Err(error) = self.run(&args) else {
+            return Ok(());
+        };
+        // It also fails if there is no such branch, which is fine. In every
+        // language, the message has the name then. Otherwise, asking again could
+        // ask for a password again.
+        if !matches!(&error, GitError::Failed { message, .. } if message.contains(&name)) {
+            return Err(error);
+        }
+        let Ok(found) = self.text(["ls-remote", "--", from, &name]) else {
+            return Err(error);
+        };
+        let has_name = |line: &str| {
+            line.split_once('\t')
+                .is_some_and(|(_, found)| found == name)
+        };
+        if found.lines().any(has_name) {
+            // Another host may have created it just now.
+            self.run(&args)?;
+        } else {
+            self.run(["update-ref", "-d", to])?;
+        }
         Ok(())
     }
 
     /// Fails if another host has pushed since the last fetch.
     pub fn push(&self, commit: &str) -> Result<(), GitError> {
-        let branch = format!("{commit}:refs/heads/main");
+        let branch = format!("{commit}:refs/heads/{}", self.branch()?);
         let options = ["--quiet", "--no-recurse-submodules"];
         self.run(
             ["push"]
@@ -230,7 +382,8 @@ impl Repo {
         if missing.is_empty() {
             return Ok(head);
         }
-        let new = self.replay(upstream, &head, own)?;
+        let new = self.replay(Some(upstream), &head, own)?;
+        let new = new.unwrap_or_else(|| upstream.to_owned());
         self.check_out_only(own)?;
         // First the files and then the branch. If this is stopped in between,
         // the next commit has files of other hosts too. That does no harm,
@@ -240,34 +393,66 @@ impl Repo {
         Ok(new)
     }
 
-    /// The roots in the shared branch that were not written from here, although
-    /// they have the same name. Another machine uses them.
+    /// The roots in this commit of a shared branch that were not written from
+    /// here, although they have the same name. Another machine uses them.
     ///
-    /// All that this host has sent is part of its own history too. So anything
-    /// else in such a folder came from somewhere else.
-    pub fn taken<'a>(&self, own: &'a [Root]) -> Result<Vec<&'a Root>, GitError> {
-        let Some(upstream) = self.upstream()? else {
+    /// All that this host has sent is part of its own history too, or of the
+    /// one that it had before it changed to another branch. So anything else in
+    /// such a folder came from somewhere else.
+    pub fn taken<'a>(
+        &self,
+        upstream: Option<&str>,
+        own: &'a [Root],
+    ) -> Result<Vec<&'a Root>, GitError> {
+        let Some(upstream) = upstream else {
             return Ok(Vec::new());
         };
-        let head = self.text(["for-each-ref", "--format=%(objectname)", "refs/heads/main"])?;
-        let base = match head.trim() {
-            "" => None,
-            head => match self.text(["merge-base", head, &upstream]) {
-                Ok(base) => Some(base.trim().to_owned()),
-                // Git says nothing if there is none.
-                Err(GitError::Failed { message, .. }) if message.is_empty() => None,
-                Err(error) => return Err(error),
-            },
-        };
         let folders = || own.iter().map(Root::folder);
-        let theirs = self.find(&upstream, folders())?;
+        let theirs = self.find(upstream, folders())?;
+        let base = match self.id_of("refs/heads/main")? {
+            Some(head) => self.base(&head, upstream)?,
+            None => None,
+        };
         let sent = match base {
             Some(base) => self.find(&base, folders())?,
             None => vec![None; own.len()],
         };
-        let roots = own.iter().zip(theirs.into_iter().zip(sent));
-        let taken = roots.filter(|(_, (theirs, sent))| theirs.is_some() && theirs != sent);
-        Ok(taken.map(|(root, _)| root).collect())
+        let mut taken = Vec::new();
+        for (root, (theirs, sent)) in own.iter().zip(theirs.into_iter().zip(sent)) {
+            if theirs.is_some() && theirs != sent && !self.was_sent(root, &theirs, upstream)? {
+                taken.push(root);
+            }
+        }
+        Ok(taken)
+    }
+
+    /// Whether the folder in the shared branch is as this host left it, when it
+    /// changed to another branch.
+    fn was_sent(
+        &self,
+        root: &Root,
+        theirs: &Option<String>,
+        upstream: &str,
+    ) -> Result<bool, GitError> {
+        let heads = self.text(["for-each-ref", "--format=%(objectname)", &left(root)])?;
+        for head in heads.lines() {
+            if let Some(base) = self.base(head, upstream)?
+                && self.find(&base, [root.folder()].into_iter())?.first() == Some(theirs)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The newest commit that both have in their history.
+    fn base(&self, one: &str, other: &str) -> Result<Option<String>, GitError> {
+        match self.text(["merge-base", one, other]) {
+            Ok(base) => Ok(Some(base.trim().to_owned())),
+            // Git says nothing if there is none.
+            Err(GitError::Failed { message, .. }) if message.is_empty() => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Keeps the commits up to now, also when they leave the branch.
@@ -279,9 +464,25 @@ impl Repo {
     }
 
     /// Copies every commit that is not in `upstream` yet, with its time and
-    /// message. None are joined, so each version of a file stays.
-    fn replay(&self, upstream: &str, head: &str, own: &[Root]) -> Result<String, GitError> {
-        let list = self.run([
+    /// message. None are joined, so each version of a file stays. Returns the
+    /// newest commit, or nothing if there is nothing to copy.
+    ///
+    /// Without `upstream`, it starts a new history with all commits of `own`.
+    fn replay(
+        &self,
+        upstream: Option<&str>,
+        head: &str,
+        own: &[Root],
+    ) -> Result<Option<String>, GitError> {
+        let folders: Vec<String> = own.iter().map(Root::folder).collect();
+        let range = match upstream {
+            Some(upstream) => vec![format!("{upstream}..{head}")],
+            None => {
+                let start = [head.to_owned(), "--".to_owned()];
+                start.into_iter().chain(folders.clone()).collect()
+            }
+        };
+        let options = [
             "log",
             "-z",
             "--reverse",
@@ -290,19 +491,26 @@ impl Repo {
             "--no-show-signature",
             "--date=raw",
             "--format=tformat:%H%x00%an <%ae> %ad%x00%cn <%ce> %cd%x00%B",
-            &format!("{upstream}..{head}"),
-        ])?;
+        ];
+        let list = self.run(options.map(str::to_owned).into_iter().chain(range))?;
         let fields: Vec<&[u8]> = list.split(|byte| *byte == 0).collect();
         let commits: Vec<&[&[u8]]> = fields.chunks_exact(4).collect();
         if commits.is_empty() {
-            return Ok(upstream.to_owned());
+            return Ok(None);
         }
-        let folders: Vec<String> = own.iter().map(Root::folder).collect();
         let places = commits.iter().flat_map(|commit| {
             let id = String::from_utf8_lossy(commit[0]);
             folders.iter().map(move |folder| format!("{id}:{folder}"))
         });
         let trees = self.ids(places)?;
+        let known = match upstream {
+            Some(upstream) => self.known(upstream, head, &folders, &trees)?,
+            None => 0,
+        };
+        let (commits, trees) = (&commits[known..], &trees[known * folders.len()..]);
+        if commits.is_empty() {
+            return Ok(None);
+        }
 
         const NEW: &str = "refs/trops/rebased";
         let mut script = Vec::new();
@@ -314,7 +522,9 @@ impl Repo {
             add(&[b"commit ", NEW.as_bytes(), b"\nauthor ", author]);
             add(&[b"\ncommitter ", committer]);
             add(&[format!("\ndata {}\n", message.len()).as_bytes(), message]);
-            if index == 0 {
+            if index == 0
+                && let Some(upstream) = upstream
+            {
                 add(&[b"\nfrom ", upstream.as_bytes()]);
             }
             for (folder, tree) in folders.iter().zip(&trees[index * folders.len()..]) {
@@ -327,7 +537,33 @@ impl Repo {
             add(&[b"\n\n"]);
         }
         self.run_with_input(["fast-import", "--quiet", "--force"], &script)?;
-        Ok(self.text(["rev-parse", NEW])?.trim().to_owned())
+        Ok(Some(self.text(["rev-parse", NEW])?.trim().to_owned()))
+    }
+
+    /// How many of the first commits the shared branch has already, with other
+    /// IDs. This happens if this host used it before, and then another branch.
+    /// `trees` has the `folders` of each commit.
+    fn known(
+        &self,
+        upstream: &str,
+        head: &str,
+        folders: &[String],
+        trees: &[Option<String>],
+    ) -> Result<usize, GitError> {
+        let there = self.find(upstream, folders.iter().cloned())?;
+        if there.iter().all(Option::is_none) {
+            return Ok(0);
+        }
+        // Usually, all that is there from this host is in both histories.
+        if let Some(base) = self.base(upstream, head)?
+            && self.find(&base, folders.iter().cloned())? == there
+        {
+            return Ok(0);
+        }
+        // The first one like this. A later one can be the same again, and what
+        // is between them may not have been sent.
+        let same = trees.chunks(folders.len()).position(|own| own == there);
+        Ok(same.map_or(0, |index| index + 1))
     }
 
     /// Leaves the folders of other hosts in Git only. Their file names may not

@@ -44,8 +44,24 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 - **Every commit is kept**, with its time and message. Only its ID changes.
 - **Folders of other hosts are not checked out.** They are in Git, but not in the working directory, because a file name from one system may not be possible on another. To read one by hand: `git -C ~/.local/share/trops/repo show HEAD:host2/files/etc/hosts`.
 - **If the shared repository was lost**, create an empty one at the same address. The next sync of each host fills it again.
-- **The shared branch is `main`.** trops refuses a repository whose `main` has folders of another kind, such as source code. Files at the top, such as a `README.md`, are fine.
+- **The shared branch is `main`, unless another one is chosen** with `trops setup --branch <name>`. Only this branch is fetched. trops refuses it if it has folders of another kind, such as source code. Files at the top, such as a `README.md`, are fine.
 - Many single objects are packed into one file after a sync. Nothing is removed from the repository.
+
+### Changing the branch (Decided)
+
+`trops setup --branch <name>` on a host that already shares its records:
+
+1. Wait until no sync is running on this host. It could send the records of one branch to the other.
+2. Fetch the new branch, and refuse it if it has other things or if another machine uses the name of this host there. The old branch then stays in use.
+3. Remember the newest commit of this host, for each of its roots.
+4. Make a new history with all commits of this host, but only with its own folders. So the records of the other hosts, and the history of the old branch, do not get into the new one.
+5. Change the address and the branch in one step.
+
+The next sync puts these commits after those of the new branch, as always.
+
+- **If it is stopped before step 5,** the old branch is still in use, and the next sync works as usual.
+- **Going back:** the commits of the new history have other IDs than those in the old branch. With the commit from step 3, trops still knows that the folder there is its own. It then only sends what is new since the change.
+- **The old branch is not changed.** trops does not know whether other hosts still need it.
 
 ### Hosts with the same home directory (Decided)
 
@@ -89,7 +105,7 @@ The prompt never waits for the network. If a sync fails, `trops status` says why
 
 ## When a root is already taken
 
-Everything that a host has sent is also part of its own Git history. If the shared branch has something else in the same root, it came from another machine. This also happens if the trops directory of a host was deleted and set up again, or went back to an older backup.
+Everything that a host has sent is also part of its own Git history, or of the one that it had before [it changed the branch](#changing-the-branch-decided). If the shared branch has something else in the same root, it came from another machine. This also happens if the trops directory of a host was deleted and set up again, or went back to an older backup.
 
 - **At setup:** `trops setup` asks the shared repository, and refuses the name before it creates anything. Without a network, setup works, and the first sync finds out.
 - **At a sync**, for example if two machines were set up at the same moment: the first one keeps the name. On the other one, nothing is sent, and trops advises a workspace.

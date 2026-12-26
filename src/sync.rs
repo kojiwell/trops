@@ -40,9 +40,9 @@ pub enum SyncError {
     #[error("there is no shared repository yet. Run: trops setup --remote <url>")]
     NoRemote,
     #[error(
-        "the branch main of the shared repository holds other things, such as {0}/. trops needs a repository of its own"
+        "the branch {branch} of the shared repository holds other things, such as {other}/. trops needs a repository or a branch of its own. To choose a branch: trops setup --branch <name>"
     )]
-    NotForRecords(String),
+    NotForRecords { branch: String, other: String },
     #[error(
         "{0} is already used in the shared repository, by another machine with the same name or by an earlier setup of this one. Nothing was sent. Choose a workspace of your own: trops setup --workspace <name>"
     )]
@@ -106,18 +106,15 @@ pub fn sync(dir: &TropsDir, background: bool) -> Result<Exchanged, SyncError> {
         return Err(SyncError::NoRemote);
     }
     // One at a time on this host. Commands are still recorded meanwhile.
-    let path = dir.sync_lock();
     let _lock = if background {
-        let Some(lock) = try_lock(&path)? else {
+        let Some(lock) = try_lock(&dir.sync_lock())? else {
             // The other one does the work.
             return Ok(Exchanged::default());
         };
         stop_later(dir.clone());
         lock
     } else {
-        let lock = open_lock(&path)?;
-        lock.lock().map_err(io_error(&path))?;
-        lock
+        wait_for_others(dir)?
     };
     mark_time(dir)?;
 
@@ -140,6 +137,15 @@ pub fn sync(dir: &TropsDir, background: bool) -> Result<Exchanged, SyncError> {
     };
     state.save(dir)?;
     result
+}
+
+/// Waits until no sync is running on this host, and keeps others out until the
+/// result is dropped.
+pub fn wait_for_others(dir: &TropsDir) -> Result<File, SyncError> {
+    let path = dir.sync_lock();
+    let lock = open_lock(&path)?;
+    lock.lock().map_err(io_error(&path))?;
+    Ok(lock)
 }
 
 /// Starts a sync that goes on by itself, and waits a moment for the records of
@@ -295,11 +301,15 @@ fn exchange(dir: &TropsDir, repo: &Repo, received: impl Fn()) -> Result<Exchange
         repo.fetch()?;
         let upstream = repo.upstream()?;
         if let Some(upstream) = &upstream {
-            check_purpose(repo, upstream)?;
+            check_purpose(repo, &repo.branch()?, upstream)?;
         }
         let head = {
             let _lock = lock(dir)?;
-            let taken: Vec<Root> = repo.taken(&roots)?.into_iter().cloned().collect();
+            let taken: Vec<Root> = repo
+                .taken(upstream.as_deref(), &roots)?
+                .into_iter()
+                .cloned()
+                .collect();
             if let Some(first) = taken.first()
                 && taken.len() == roots.len()
             {
@@ -357,18 +367,39 @@ fn exchange(dir: &TropsDir, repo: &Repo, received: impl Fn()) -> Result<Exchange
     Ok(exchanged)
 }
 
-/// Asks the shared repository whether another machine uses this root. `is_new`
-/// if it is not on this host yet.
-pub fn is_taken(repo: &Repo, root: &Root, is_new: bool) -> Result<bool, SyncError> {
-    repo.fetch()?;
-    if let Some(upstream) = repo.upstream()? {
-        check_purpose(repo, &upstream)?;
-        if is_new {
-            let found = repo.find(&upstream, [root.folder()].into_iter())?;
-            return Ok(found.iter().any(Option::is_some));
-        }
+/// Whether another machine uses this root in a branch with this newest commit.
+/// `is_new` if the root is not on this host yet.
+pub fn is_taken(
+    repo: &Repo,
+    branch: &str,
+    commit: Option<&str>,
+    root: &Root,
+    is_new: bool,
+) -> Result<bool, SyncError> {
+    let Some(commit) = commit else {
+        return Ok(false);
+    };
+    check_purpose(repo, branch, commit)?;
+    if is_new {
+        let found = repo.find(commit, [root.folder()].into_iter())?;
+        return Ok(found.iter().any(Option::is_some));
     }
-    Ok(!repo.taken(std::slice::from_ref(root))?.is_empty())
+    let taken = repo.taken(Some(commit), std::slice::from_ref(root))?;
+    Ok(!taken.is_empty())
+}
+
+/// Changes to another branch of the shared repository, or of another one. All
+/// records of this host are sent there with the next sync. The caller holds the
+/// lock of the repository, and that of the sync.
+pub fn change_branch(
+    dir: &TropsDir,
+    url: &str,
+    branch: &str,
+    commit: Option<&str>,
+) -> Result<(), SyncError> {
+    Repo::new(dir.repo()).change_branch(url, branch, commit, &own_roots(dir)?)?;
+    // It says how the last sync of the old branch ended.
+    State::default().save(dir)
 }
 
 /// How many records of each other host are here, such as 4 of `host2`.
@@ -491,12 +522,15 @@ fn copy_logs(dir: &TropsDir, repo: &Repo, roots: &[Root]) -> Result<(), SyncErro
 }
 
 /// The records must not end up in a repository with source code, for example.
-fn check_purpose(repo: &Repo, upstream: &str) -> Result<(), SyncError> {
+fn check_purpose(repo: &Repo, branch: &str, upstream: &str) -> Result<(), SyncError> {
     let folders = repo.folders(upstream)?;
     let files = folders.iter().map(|folder| format!("{folder}/root.json"));
     let found = repo.find(upstream, files)?;
     match folders.iter().zip(found).find(|(_, file)| file.is_none()) {
-        Some((other, _)) => Err(SyncError::NotForRecords(other.clone())),
+        Some((other, _)) => Err(SyncError::NotForRecords {
+            branch: branch.to_owned(),
+            other: other.clone(),
+        }),
         None => Ok(()),
     }
 }

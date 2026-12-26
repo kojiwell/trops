@@ -67,7 +67,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops add <file>` | Record a file now |
 | `trops remove <file>` | Stop recording a file |
 | `trops no-content add <directory>` | Record changes below a directory without the content; also `remove` and `list` |
-| `trops setup` | Set up this host; `--workspace <name>` and `--remote <url>` are optional |
+| `trops setup` | Set up this host; `--workspace <name>`, `--remote <url>` and `--branch <name>` are optional |
 | `trops shell-init zsh` | Print the shell setup, for zsh or bash |
 | `trops sync` | Exchange records with the other hosts |
 | `trops status` | Show the workspace, session, tags and sync state, and the AI sessions of this host |
@@ -350,12 +350,13 @@ Workspace: none
 Host:      host1
 Directory: /home/user1/.local/share/trops/host1
 Shared:    git@host9:records.git
+Branch:    main
 Sync:      last 2026-12-24 10:00, 4 records to send
 ```
 
 - `Tags` are those that new records get. `Old tags` is added if earlier records of the session have others.
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
-- Without a shared repository, `Shared` says so, and `Sync` is left out.
+- Without a shared repository, `Shared` says so, and `Branch` and `Sync` are left out.
 - A warning is added on the error output if the directory was set up on another host. See [Hosts with the same home directory](../sharing-records.md#hosts-with-the-same-home-directory).
 
 Below it are the AI sessions of this host that a person may want to tag:
