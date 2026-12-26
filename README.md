@@ -125,6 +125,7 @@ trops show 5
 | `trops log --markdown` | Print the table for an issue or a document |
 | `trops show <record>` | Show one record, with the diffs of its files |
 | `trops files` | List the files that were changed while trops was on, or added. `trops files .` lists only those below the directory that you are in |
+| `trops files --check` | List the recorded files that changed since then without trops, or are gone. Records nothing |
 | `trops files --host <host>` | List the files that another host has recorded and shared. `trops diff <file> --host <host>` compares one of them with the file here |
 | `trops log <file>` | Show the history of a file. With `--diff`, also what each change was |
 | `trops diff <file>` | Show what the last change did to a file. `trops diff <file> <version>` compares with an older version from its history |

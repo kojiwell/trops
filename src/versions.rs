@@ -70,6 +70,37 @@ pub fn is_session_of(session: &Session, root: &Root) -> bool {
         && session.user == root.user
 }
 
+/// The last change of every file that this root recorded, by path.
+pub fn last_of_each<'a>(logs: &'a [Log], root: &Root) -> HashMap<&'a str, Entry<'a>> {
+    let mut files: HashMap<&str, Vec<Entry>> = HashMap::new();
+    for log in logs.iter().filter(|log| is_of(log, root)) {
+        for record in &log.records {
+            if let Details::File(file) = &record.details {
+                files.entry(&file.path).or_default().push(Entry {
+                    record,
+                    file,
+                    session: &log.session,
+                    command: None,
+                    gap: None,
+                });
+            }
+        }
+    }
+    let last = files.into_iter().filter_map(|(path, mut entries)| {
+        put_in_order(&mut entries);
+        Some((path, entries.pop()?))
+    });
+    last.collect()
+}
+
+fn put_in_order(entries: &mut [Entry]) {
+    entries.sort_by_key(|entry| {
+        let id = &entry.record.id;
+        (entry.record.time, id.session.to_string(), id.number)
+    });
+    join_the_same_second(entries);
+}
+
 impl<'a> History<'a> {
     pub fn new(logs: &'a [Log], root: &Root, path: &Path) -> Self {
         let path = path.to_string_lossy();
@@ -92,11 +123,7 @@ impl<'a> History<'a> {
                 }
             }
         }
-        entries.sort_by_key(|entry| {
-            let id = &entry.record.id;
-            (entry.record.time, id.session.to_string(), id.number)
-        });
-        join_the_same_second(&mut entries);
+        put_in_order(&mut entries);
 
         let mut last: Option<&FileChange> = None;
         for entry in &mut entries {
@@ -330,7 +357,7 @@ fn change(file: &FileChange) -> String {
 }
 
 /// What is different apart from the content.
-fn metadata(from: Option<&FileState>, to: Option<&FileState>) -> String {
+pub(crate) fn metadata(from: Option<&FileState>, to: Option<&FileState>) -> String {
     let (Some(from), Some(to)) = (from, to) else {
         return String::new();
     };

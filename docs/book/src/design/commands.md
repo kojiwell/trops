@@ -59,6 +59,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops tag '<tag>'` | Tag the work from now on; `--remove '<tag>'` and `--clear` take tags off, `--id <id>` is for an earlier record or session |
 | `trops log` | Show this session as a table |
 | `trops files` | List the files that were recorded; `trops files .` those below this directory, `--host <host>` those of another host |
+| `trops files --check` | List the recorded files that are different now, or gone |
 | `trops log <file>` | Show the history of one file |
 | `trops show <record>` | Show the details and the diff of one record; `--output` adds the captured output |
 | `trops diff <file>` | Show what the last change did to a file; `trops diff <file> <version>` compares with a version from its history, `--host <host>` with that of another host |
@@ -302,10 +303,45 @@ LAST CHANGE  CHANGES  FILE
 12-24 11:30  2        /etc/hosts
 ```
 
-- These are the files that changed while trops was on, or were added with `trops add`. trops does not watch them, so later changes from outside are not counted.
+- These are the files that changed while trops was on, or were added with `trops add`. trops does not watch them, so later changes from outside are not counted. To find those: [`trops files --check`](#recorded-files-that-changed-outside-trops-decided).
 - Deleted files, and those without recorded content, are marked.
 - `trops files .` shows only the files below the directory that you are in, and `trops files /etc` those below `/etc`.
 - `--session`, `--tag`, `--by` and `--since` choose changes, and only those are counted. `--json` prints one file on each line.
+
+### Recorded files that changed outside trops (Decided)
+
+A recorded file can later be changed by a scheduled job, by a script, or by someone who does not use trops. `trops files --check` compares each recorded file with its last recorded version, and lists those that are different now.
+
+```text
+LAST RECORD  DIFFERENCE                       FILE
+12-23 09:12  deleted                          /etc/some-tool.conf
+12-24 10:02  changed (content, 0644 -> 0600)  /etc/hosts
+12-24 11:30  unreadable                       /etc/sudoers
+```
+
+| Difference | Meaning |
+|---|---|
+| `changed` | The content, the owner, the group or the mode is different. The brackets say which. |
+| `deleted` | The file is gone. This includes a link that leads nowhere. |
+| `created` | The file was recorded as deleted, and is there again. |
+| `replaced` | Something else is there, such as a directory. |
+| `unreadable` | This user may not read the file, or an error stopped it, so trops cannot tell whether it changed. |
+
+- **It only looks when it is asked,** and it only shows. Nothing is recorded, so the next check shows the same. `trops diff <file>` shows the new content together with the last recorded change, and `trops add <file>` records the file as it is now.
+- **Which files:** those that `trops files` lists for this host, user and workspace. A path, `--tag`, `--session`, `--by` and `--since` choose files, and each one is compared with its newest version, also if that one has another tag. Files that were taken out with `trops remove` are not checked. `--host` cannot be used with it, because the files of another host are not here.
+- **Files without recorded content,** such as secret or large ones, are compared by owner, group and mode. trops says on the error output how many there were. A change of only their content is not found. The same goes for a file that is on the list of secret files now, because trops does not open it.
+- **Files that only root can read:** `sudo` is not used, because it is only for commands that were started with it. If their content was recorded, they are `unreadable`. If not, their owner, group and mode are compared.
+- **Links are followed,** as when a file is recorded.
+- **Messages** are on the error output, also when nothing is different.
+- `--json` prints one of these files on each line: `path`, `time` of the last record, `difference`, and the recorded and current state as `before` and `after`. `content` is `same`, `different` or `not-compared`, and `skipped` or `error` says why something is missing.
+
+The exit code is for scripts:
+
+| Code | Meaning |
+|---|---|
+| 0 | Nothing is different, as far as trops could compare. Also if the options choose no file. |
+| 1 | Something is different. |
+| 2 | An error. Also if a file is `unreadable`, even if others are different, because the answer is not complete. The list is still printed. Also if nothing was recorded at or below the given path, or if it was all taken out with `trops remove`. |
 
 ### The history of a file
 

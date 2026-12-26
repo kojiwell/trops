@@ -289,7 +289,7 @@ pub fn full_path(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-fn read(path: &Path) -> io::Result<(fs::Metadata, Vec<u8>)> {
+pub(crate) fn read(path: &Path) -> io::Result<(fs::Metadata, Vec<u8>)> {
     let file = File::open(path)?;
     let metadata = file.metadata()?;
     let mut content = Vec::new();

@@ -3,6 +3,7 @@
 pub mod add;
 pub mod capture;
 pub mod changes;
+pub mod check;
 pub mod command_line;
 pub mod config;
 pub mod diff;
