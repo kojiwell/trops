@@ -47,17 +47,30 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 - **The shared branch is `main`, unless another one is chosen** with `trops setup --branch <name>`. Only this branch is fetched. trops refuses it if it has folders of another kind, such as source code. Files at the top, such as a `README.md`, are fine.
 - Many single objects are packed into one file after a sync. Nothing is removed from the repository.
 
+### Before the first send (Decided)
+
+What has been sent to a shared repository is hard to take back. So trops shows what it is and asks, before a host sends anything to a repository and branch for the first time.
+
+- **What is shown:** the number of records, and every file whose content is in the commits to be sent. This is read from these commits, and not from the records. So it has files that were deleted later, content from before a change of the settings, and files of other hosts that would be sent along to another repository.
+- **What the permission is for:** the address of the repository together with the branch. After a change of either, trops asks again. One that was allowed before stays allowed. A copy of the repository at another address is a new one, whatever it has.
+- **When nobody can answer,** which means that the input is not a terminal, nothing is sent and `trops sync` fails. `--yes` answers the question in advance, and does not override any other check. The list is still printed.
+- **In the background,** nothing is sent until it is allowed, without a message at the prompt. `trops status` shows it.
+- **Receiving does not need the permission,** because it shows nothing to others.
+- **While trops waits for the answer,** it holds no lock, so recording and other syncs go on. Directly before the push, it compares what is to be sent with what was shown. If there is the content of another file, or if the repository or the branch was changed, it asks again. More records, and new versions of a file that was shown, are fine.
+- **Where it is kept:** `state/allowed.json`, as hashes, because an address can contain a password. It is written after the first push that worked, or by `trops setup --yes`.
+- **Hosts that shared before trops asked** have no such file. If the shared branch, as it was known at the last sync, has a folder that this host has written, it counts as allowed. To have only fetched the records of others does not count. This is looked at once, and then written down.
+
 ### Changing the branch (Decided)
 
 `trops setup --branch <name>` on a host that already shares its records:
 
-1. Wait until no sync is running on this host. It could send the records of one branch to the other.
+1. Wait until no sync is running on this host. It could send the records of one branch to the other. A change of only the repository waits too.
 2. Fetch the new branch, and refuse it if it has other things or if another machine uses the name of this host there. The old branch then stays in use.
 3. Remember the newest commit of this host, for each of its roots.
 4. Make a new history with all commits of this host, but only with its own folders. So the records of the other hosts, and the history of the old branch, do not get into the new one.
 5. Change the address and the branch in one step.
 
-The next sync puts these commits after those of the new branch, as always.
+The next sync puts these commits after those of the new branch, as always. Before that, it [asks](#before-the-first-send-decided).
 
 - **If it is stopped before step 5,** the old branch is still in use, and the next sync works as usual.
 - **Going back:** the commits of the new history have other IDs than those in the old branch. With the commit from step 3, trops still knows that the folder there is its own. It then only sends what is new since the change.
@@ -100,6 +113,8 @@ These come from checking the layout against several workspaces and several users
 - **At `trops log`** (Decided): trops first fetches what the other hosts have sent, and then sends the records of this host. It waits at most 2 seconds for the first part. After that, it shows the log, and the sync goes on in the background.
 - **By hand:** `trops sync`, at any time.
 - **After commands** (Decided): new records are sent in the background, at most once in 5 minutes. If the shared repository is a folder, it is once in 5 seconds, because asking it costs little. If the last sync was less than that ago, a program in the background waits for the rest of that time. So the last commands before a break are sent too, and hosts where nobody runs `trops log` are covered.
+
+None of these sends anything before [the first send was allowed](#before-the-first-send-decided).
 
 The prompt never waits for the network. If a sync fails, `trops status` says why, and the next command or `trops log` tries again, without waiting for it. A sync in the background cannot ask for a password, and it is stopped after 2 minutes. To turn it off, set `automatic = false` below `[sync]` in `config.toml`. There, `seconds` changes the 5 minutes or 5 seconds.
 

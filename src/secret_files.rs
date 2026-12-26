@@ -27,6 +27,9 @@ const LISTED: &[&str] = &[
     "/etc/ssl/private/",
     "/etc/pki/tls/private/",
     "~/.gnupg/",
+    // Archives, because trops does not look for secrets in them
+    "*.{tgz,zip}",
+    "*.tar.gz",
     // Saved logins
     "~/.netrc",
     "~/.pgpass",

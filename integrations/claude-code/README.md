@@ -11,6 +11,8 @@ claude plugin marketplace add kojiwell/trops
 claude plugin install trops@trops
 ```
 
+If you share records between hosts, Claude does not allow the first send by itself. It uses `trops sync --yes` only when you ask for it.
+
 To stop recording, run `claude plugin disable trops@trops`.
 
 How it works, and how to do the same for another AI tool, is described in `docs/book/src/ai-tools.md`.

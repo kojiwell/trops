@@ -80,6 +80,11 @@ impl TropsDir {
         self.0.join("state/sync.json")
     }
 
+    /// The shared repositories that this host may send its records to.
+    pub fn allowed(&self) -> PathBuf {
+        self.0.join("state/allowed.json")
+    }
+
     /// Its time is that of the last sync, also of one that did not work.
     pub fn sync_time(&self) -> PathBuf {
         self.0.join("state/sync.time")

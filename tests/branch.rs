@@ -193,9 +193,9 @@ fn two_hosts_share_another_branch() {
         for round in 0..2 {
             work(&one, &format!("one{round}"));
             work(&two, &format!("two{round}"));
-            run(&one, &["sync"]);
-            run(&two, &["sync"]);
-            run(&one, &["sync"]);
+            run(&one, &["sync", "--yes"]);
+            run(&two, &["sync", "--yes"]);
+            run(&one, &["sync", "--yes"]);
         }
         shared.assert_complete(branch, &one, "host1");
         shared.assert_complete(branch, &two, "host2");
@@ -235,7 +235,7 @@ fn main_is_used_without_a_choice() {
     repo(&one, &["config", "remote.origin.fetch", all]);
     shared.add("other", "src/main.rs");
     work(&one, "a");
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     assert_contains(&run(&one, &["status"]), "\nBranch:    main\n");
     shared.assert_complete("main", &one, "host1");
     let known = repo(
@@ -252,7 +252,7 @@ fn hosts_on_other_branches_are_not_seen() {
     let two = on_branch("host2", &shared, "lab2");
     for (host, text) in [(&one, "one"), (&two, "two"), (&one, "one"), (&two, "two")] {
         work(host, text);
-        assert_contains(&run(host, &["sync"]), "Received: 0 records\n");
+        assert_contains(&run(host, &["sync", "--yes"]), "Received: 0 records\n");
     }
     assert!(!log(&one).contains("echo two"));
     assert!(!log(&two).contains("echo one"));
@@ -269,10 +269,10 @@ fn a_change_takes_all_own_records_along() {
     for round in 0..2 {
         for (host, text) in [(&one, "one"), (&two, "two")] {
             work(host, &format!("{text}{round}"));
-            run(host, &["sync"]);
+            run(host, &["sync", "--yes"]);
         }
     }
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     one.setup(&["--workspace", "lab"]);
     one.shell("bash", "trops on lab\necho lab > f");
     work(&one, "unsent");
@@ -285,7 +285,7 @@ fn a_change_takes_all_own_records_along() {
     let count = records(&one);
     let status = run(&one, &["status"]);
     assert_contains(&status, &format!("never, {count} records to send\n"));
-    let out = run(&one, &["sync"]);
+    let out = run(&one, &["sync", "--yes"]);
     assert_contains(&out, &format!("Sent:     {count} records\nReceived: 0"));
     shared.assert_complete("trops", &one, "host1");
     assert_eq!(shared.id("main"), main);
@@ -299,8 +299,11 @@ fn a_change_takes_all_own_records_along() {
 
     // The other host follows.
     run(&two, &["setup", "--branch", "trops"]);
-    assert_contains(&run(&two, &["sync"]), &format!("Received: {count} records"));
-    assert_contains(&run(&one, &["sync"]), "from host2\n");
+    assert_contains(
+        &run(&two, &["sync", "--yes"]),
+        &format!("Received: {count} records"),
+    );
+    assert_contains(&run(&one, &["sync", "--yes"]), "from host2\n");
     assert_contains(&log(&one), "echo two1 > f");
     shared.assert_complete("trops", &two, "host2");
     assert_eq!(shared.id("main"), main);
@@ -324,7 +327,7 @@ fn a_change_can_be_undone() {
         }
         for (host, text) in hosts {
             work(host, text);
-            run(host, &["sync"]);
+            run(host, &["sync", "--yes"]);
         }
         for round in 0..2 {
             for branch in ["trops", "main"] {
@@ -334,7 +337,7 @@ fn a_change_can_be_undone() {
                 if round != 1 {
                     work(&one, &format!("{branch}{round}"));
                 }
-                let output = trops(&one, &["sync"]);
+                let output = trops(&one, &["sync", "--yes"]);
                 assert!(output.status.success());
                 assert_eq!(err(&output), "");
                 shared.assert_complete(branch, &one, "host1");
@@ -363,9 +366,9 @@ fn another_machine_with_the_same_name_is_still_noticed() {
     let shared = Shared::new();
     let one = Host::named("host1", &shared.path());
     work(&one, "a");
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     run(&one, &["setup", "--branch", "trops"]);
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     let trops = shared.id("trops");
     shared.add("main", "host1/logs/other.jsonl");
     let main = shared.id("main");
@@ -375,7 +378,7 @@ fn another_machine_with_the_same_name_is_still_noticed() {
     // The branch that works stays in use.
     assert_contains(&run(&one, &["status"]), "\nBranch:    trops\n");
     work(&one, "b");
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     shared.assert_complete("trops", &one, "host1");
     assert_ne!(shared.id("trops"), trops);
     assert_eq!(shared.id("main"), main);
@@ -401,16 +404,19 @@ fn a_branch_with_other_things_is_refused() {
         &text,
         "the branch code of the shared repository holds other things, such as src/",
     );
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     assert_eq!(shared.id("code"), code);
 
     // Files at the top are fine.
     run(&one, &["setup", "--branch", "trops"]);
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     shared.assert_complete("trops", &one, "host1");
     shared.add("trops", "src/main.rs");
     work(&one, "b");
-    assert_contains(&refused(&one, &["sync"]), "the branch trops of the");
+    assert_contains(
+        &refused(&one, &["sync", "--yes"]),
+        "the branch trops of the",
+    );
 
     // A new host is not left on a branch that nobody chose.
     let two = unprepared("host2");
@@ -419,7 +425,7 @@ fn a_branch_with_other_things_is_refused() {
     refused(&two, &["setup", "--remote", remote, "--branch", "code"]);
     assert!(!repo(&two, &["config", "--list"]).contains("remote.origin"));
     run(&two, &["setup", "--remote", remote, "--branch", "main"]);
-    run(&two, &["sync"]);
+    run(&two, &["sync", "--yes"]);
 
     // The usual branch has source code, and then another one is chosen.
     let other = Shared::new();
@@ -430,7 +436,7 @@ fn a_branch_with_other_things_is_refused() {
     assert_contains(&text, "trops setup --branch <name>");
     run(&three, &["setup", "--branch", "trops"]);
     work(&three, "c");
-    run(&three, &["sync"]);
+    run(&three, &["sync", "--yes"]);
     other.assert_complete("trops", &three, "host3");
 }
 
@@ -441,7 +447,7 @@ fn a_change_that_was_stopped() {
     let two = Host::named("host2", &shared.path());
     for host in [&two, &one] {
         work(host, "a");
-        run(host, &["sync"]);
+        run(host, &["sync", "--yes"]);
     }
     let set = |name: &str, value: &str| repo(&one, &["config", name, value]);
 
@@ -450,7 +456,7 @@ fn a_change_that_was_stopped() {
     set("trops.branch", "main");
     repo(&one, &["update-ref", "-d", "refs/remotes/origin/main"]);
     work(&one, "b");
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     shared.assert_complete("main", &one, "host1");
     shared.assert_complete("main", &two, "host2");
     assert_eq!(shared.branches(), ["main"]);
@@ -461,7 +467,7 @@ fn a_change_that_was_stopped() {
     set("trops.branch", "main");
     repo(&one, &["read-tree", mixed.trim()]);
     work(&one, "c");
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     shared.assert_complete("main", &one, "host1");
     shared.assert_complete("main", &two, "host2");
     assert_eq!(repo(&one, &["status", "--porcelain"]), "");
@@ -479,14 +485,14 @@ fn a_change_that_was_stopped() {
             let _ = fs::remove_file(one.dir().join(format!("repo/.git/{name}.lock")));
         }
         work(&one, &format!("k{round}"));
-        run(&one, &["sync"]);
+        run(&one, &["sync", "--yes"]);
         let status = run(&one, &["status"]);
         let line = status.lines().find_map(|line| line.strip_prefix("Branch:"));
         shared.assert_complete(line.unwrap().trim(), &one, "host1");
         shared.assert_complete("main", &two, "host2");
     }
     run(&one, &["setup", "--branch", "trops"]);
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     shared.assert_complete("trops", &one, "host1");
     assert_eq!(shared.folders("trops"), ("host1".to_owned(), true));
 }
@@ -498,11 +504,11 @@ fn a_change_during_a_sync_and_while_recording() {
     let two = Host::named("host2", &shared.path());
     for host in [&two, &one, &two] {
         work(host, "a");
-        run(host, &["sync"]);
+        run(host, &["sync", "--yes"]);
     }
     std::thread::scope(|scope| {
         scope.spawn(|| (0..3).for_each(|round| work(&one, &format!("r{round}"))));
-        scope.spawn(|| (0..6).for_each(|_| drop(run(&one, &["sync"]))));
+        scope.spawn(|| (0..6).for_each(|_| drop(run(&one, &["sync", "--yes"]))));
         scope.spawn(|| {
             for branch in ["trops", "main", "trops"] {
                 std::thread::sleep(Duration::from_millis(150));
@@ -510,7 +516,7 @@ fn a_change_during_a_sync_and_while_recording() {
             }
         });
     });
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     shared.assert_complete("trops", &one, "host1");
     shared.assert_complete("main", &two, "host2");
     assert_eq!(shared.folders("trops"), ("host1".to_owned(), true));
@@ -522,14 +528,14 @@ fn a_change_without_the_network() {
     let shared = Shared::new();
     let one = Host::named("host1", &shared.path());
     work(&one, "a");
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     let away = shared.0.path().join("away.git");
     fs::rename(shared.path(), &away).unwrap();
     let output = trops(&one, &["setup", "--branch", "trops"]);
     assert!(output.status.success());
     assert_contains(&err(&output), "The first trops sync will");
     fs::rename(&away, shared.path()).unwrap();
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     shared.assert_complete("trops", &one, "host1");
 }
 
@@ -541,12 +547,12 @@ fn another_repository_and_another_branch() {
     let two = Host::named("host2", &old.path());
     for host in [&two, &one] {
         work(host, "a");
-        run(host, &["sync"]);
+        run(host, &["sync", "--yes"]);
     }
     let path = new.path();
     let remote = path.to_str().unwrap();
     run(&one, &["setup", "--remote", remote, "--branch", "trops"]);
-    run(&one, &["sync"]);
+    run(&one, &["sync", "--yes"]);
     new.assert_complete("trops", &one, "host1");
     assert_eq!(new.branches(), ["trops"]);
     assert_eq!(new.folders("trops"), ("host1".to_owned(), true));

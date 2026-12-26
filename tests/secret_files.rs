@@ -64,6 +64,10 @@ fn every_group_of_the_default_list_is_left_out() {
             ],
         ),
         (
+            "archives",
+            &["a.tgz", "~/b.tar.gz", "/srv/c.zip", "/srv/D.ZIP"],
+        ),
+        (
             "SSH",
             &[
                 "/etc/ssh/ssh_host_ed25519_key",

@@ -1,6 +1,6 @@
 //! Runs Git in the repository of trops.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -714,6 +714,36 @@ impl Repo {
             }
         }
         Ok(added)
+    }
+
+    /// The place of every file whose content was added between two commits, also
+    /// if a later one deletes it. Only the commits in between count.
+    pub fn added_files(
+        &self,
+        before: Option<&str>,
+        after: &str,
+    ) -> Result<BTreeSet<String>, GitError> {
+        let range = match before {
+            Some(before) => format!("{before}..{after}"),
+            None => after.to_owned(),
+        };
+        let list = self.text([
+            "log",
+            "-z",
+            "--format=",
+            "--name-only",
+            "--diff-filter=d",
+            "--root",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-show-signature",
+            "--no-color",
+            &range,
+            "--",
+        ])?;
+        let names = list.split('\0').filter(|name| !name.is_empty());
+        Ok(names.map(str::to_owned).collect())
     }
 
     /// Puts single objects into one file if there are more than `limit`. Keeps
