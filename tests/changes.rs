@@ -151,7 +151,11 @@ fn some_files_are_recorded_without_content() {
         .iter()
         .map(|(_, file)| {
             let has_blob = |state: &Option<FileState>| state.as_ref().unwrap().blob.is_some();
-            (file.skipped, has_blob(&file.before), has_blob(&file.after))
+            (
+                file.skipped.clone(),
+                has_blob(&file.before),
+                has_blob(&file.after),
+            )
         })
         .collect();
     assert_eq!(

@@ -17,9 +17,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::command_line::{Named, continues_a_job, may_name_files, named_files};
 use crate::config::{Config, ConfigError, TropsDir};
-use crate::files::{self, FileError, Found, FoundFile, Stat, Store};
+use crate::files::{self, FileError, Found, FoundFile, Rules, Stat, Store};
 use crate::git;
 use crate::mask::mask;
+use crate::no_content::{NoContent, NoContentError};
 use crate::record::{Actor, Change, Details, FileChange, RecordId, SessionId, Skipped};
 use crate::removed::{Removed, RemovedError};
 use crate::secret_files::{InvalidPattern, SecretFiles};
@@ -49,6 +50,8 @@ pub enum ChangesError {
     Config(#[from] ConfigError),
     #[error(transparent)]
     Removed(#[from] RemovedError),
+    #[error(transparent)]
+    NoContent(#[from] NoContentError),
     #[error(transparent)]
     Pattern(#[from] InvalidPattern),
     #[error(transparent)]
@@ -313,7 +316,7 @@ impl Changes<'_> {
                 of: command.cloned(),
                 path: change.path.to_string_lossy().into_owned(),
                 change: change.change,
-                skipped: change.skipped,
+                skipped: change.skipped.clone(),
                 before: state(&change.before),
                 after: state(&change.after),
             });
@@ -345,7 +348,7 @@ impl Changes<'_> {
     /// Reads the files as this user. With `sudo` on the line, the files that
     /// this user cannot read are then read as root.
     fn look_at(&self, named: Vec<Named>) -> Result<Vec<(Named, Found)>, ChangesError> {
-        let mut secret_files = None;
+        let mut rules = None;
         let mut result = Vec::new();
         for file in named {
             // Most words are not files, and then the settings are not needed.
@@ -356,13 +359,13 @@ impl Changes<'_> {
             let found = if is_missing {
                 Found::Missing
             } else {
-                if secret_files.is_none() {
-                    secret_files = Some(secret_files_of(self.dir, self.home.as_deref())?);
+                if rules.is_none() {
+                    rules = Some(rules_of(self.dir, self.home.as_deref())?);
                 }
-                let secret_files = secret_files.as_ref().expect("it was just set");
+                let rules = rules.as_ref().expect("it was just set");
                 // A word can be anything, such as a text that is too long for
                 // a file name.
-                files::look(&file.path, secret_files).unwrap_or(Found::Unknown)
+                files::look(&file.path, rules).unwrap_or(Found::Unknown)
             };
             result.push((file, found));
         }
@@ -469,32 +472,44 @@ struct Changed {
 }
 
 fn compare(path: PathBuf, before: Found, after: Found, start: Duration) -> Option<Changed> {
+    let hash = |file: &FoundFile| {
+        let content = file.content.as_deref();
+        file.hash.clone().or_else(|| content.map(git::blob_id))
+    };
     let is_new = is_changed_since(&after, start, |stat| stat.modified);
     let (change, before, after) = match (before, after) {
-        (Found::Missing, Found::File(after)) => (Change::Created, None, Some(after)),
-        (Found::File(before), Found::Missing) => (Change::Deleted, Some(before), None),
+        (Found::Missing, Found::File(after)) => (Change::Created, None, Some(*after)),
+        (Found::File(before), Found::Missing) => (Change::Deleted, Some(*before), None),
         (Found::File(before), Found::File(after)) => {
             let same_content = match (&before.content, &after.content) {
                 (Some(before), Some(after)) => before == after,
-                _ => {
-                    before.stat.size == after.stat.size
-                        && before.stat.modified == after.stat.modified
-                }
+                _ => match (hash(&before), hash(&after)) {
+                    (Some(before), Some(after)) => before == after,
+                    _ => {
+                        before.stat.size == after.stat.size
+                            && before.stat.modified == after.stat.modified
+                    }
+                },
             };
             if same_content && before.state == after.state {
                 return None;
             }
-            (Change::Modified, Some(before), Some(after))
+            (Change::Modified, Some(*before), Some(*after))
         }
         // It could not be read before, for example because `sudo` had not asked
         // for the password yet.
-        (Found::Unknown, Found::File(after)) if is_new => (Change::Modified, None, Some(after)),
+        (Found::Unknown, Found::File(after)) if is_new => (Change::Modified, None, Some(*after)),
         _ => return None,
     };
-    let skipped = [&before, &after]
-        .into_iter()
-        .flatten()
-        .find_map(|file| file.skipped);
+    let (mut before, mut after) = (before, after);
+    let files = || [&before, &after].into_iter().flatten();
+    let skipped = files().find_map(|file| file.skipped.clone());
+    // The list can change while the command runs.
+    if files().any(|file| file.skipped == Some(Skipped::NoContent)) {
+        for file in [&mut before, &mut after].into_iter().flatten() {
+            file.content = None;
+        }
+    }
     let is_unknown = change == Change::Modified && before.is_none();
     Some(Changed {
         path,
@@ -532,10 +547,21 @@ fn stopped_by_ctrl_z() -> i32 {
     128 + signal
 }
 
-pub fn secret_files_of(dir: &TropsDir, home: Option<&Path>) -> Result<SecretFiles, ChangesError> {
+pub fn rules_of(dir: &TropsDir, home: Option<&Path>) -> Result<Rules, ChangesError> {
+    Ok(Rules {
+        no_content: NoContent::load(dir)?,
+        ..rules_for_one(dir, home)?
+    })
+}
+
+/// For a file that the user asks for. Only secrets are left out then.
+pub fn rules_for_one(dir: &TropsDir, home: Option<&Path>) -> Result<Rules, ChangesError> {
     let config = Config::read(&dir.config())?;
     let home = home.unwrap_or(Path::new("/"));
-    Ok(SecretFiles::new(home, dir.path(), &config.secret_files)?)
+    Ok(Rules {
+        secret_files: SecretFiles::new(home, dir.path(), &config.secret_files)?,
+        no_content: NoContent::default(),
+    })
 }
 
 /// Starts trops again as root, to read these files. Never asks for a password.
@@ -590,7 +616,7 @@ pub fn answer_look(
     mut paths: impl Read,
     mut to: impl Write,
 ) -> Result<(), ChangesError> {
-    let secret_files = secret_files_of(dir, home)?;
+    let rules = rules_of(dir, home)?;
     let mut list = Vec::new();
     paths
         .read_to_end(&mut list)
@@ -600,7 +626,7 @@ pub fn answer_look(
         .filter(|path| !path.is_empty())
     {
         let path = PathBuf::from(OsString::from_vec(path.to_owned()));
-        let found = files::look(&path, &secret_files).unwrap_or(Found::Unknown);
+        let found = files::look(&path, &rules).unwrap_or(Found::Unknown);
         let content = match &found {
             Found::File(file) => file.content.as_deref().unwrap_or_default(),
             _ => &[],

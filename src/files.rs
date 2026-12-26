@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::TropsDir;
 use crate::git::{self, GitError, Repo};
+use crate::no_content::NoContent;
 use crate::record::{FileState, Skipped};
 use crate::root::Root;
 use crate::secret_files::SecretFiles;
@@ -37,7 +38,7 @@ pub enum Found {
     NotAFile,
     /// In a directory that this user cannot enter.
     Unknown,
-    File(FoundFile),
+    File(Box<FoundFile>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +50,17 @@ pub struct FoundFile {
     pub skipped: Option<Skipped>,
     #[serde(skip)]
     pub content: Option<Vec<u8>>,
+    /// Tells whether the content changed, if it is not kept. It is only needed
+    /// while a command runs, and does not go into the records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+}
+
+/// Which content is not recorded.
+#[derive(Debug, Clone)]
+pub struct Rules {
+    pub secret_files: SecretFiles,
+    pub no_content: NoContent,
 }
 
 /// If nothing in here changed, the file did not change.
@@ -80,7 +92,8 @@ impl Stat {
 }
 
 /// Reads a file, but not the content of a secret one. Nothing is stored.
-pub fn look(path: &Path, secret_files: &SecretFiles) -> io::Result<Found> {
+pub fn look(path: &Path, rules: &Rules) -> io::Result<Found> {
+    let secret_files = &rules.secret_files;
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) => {
@@ -96,12 +109,13 @@ pub fn look(path: &Path, secret_files: &SecretFiles) -> io::Result<Found> {
         return Ok(Found::NotAFile);
     }
     let skipped = |metadata: &fs::Metadata, reason| {
-        Ok(Found::File(FoundFile {
+        Ok(Found::File(Box::new(FoundFile {
             stat: Stat::new(metadata),
             state: state(metadata),
             skipped: Some(reason),
             content: None,
-        }))
+            hash: None,
+        })))
     };
     let is_denied = |error: &io::Error| error.kind() == io::ErrorKind::PermissionDenied;
 
@@ -122,15 +136,26 @@ pub fn look(path: &Path, secret_files: &SecretFiles) -> io::Result<Found> {
     if secret_files.is_secret(path, &content)? {
         return skipped(&metadata, Skipped::Secret);
     }
-    if content.len() as u64 > LIMIT {
+    let is_too_large = content.len() as u64 > LIMIT;
+    if rules.no_content.covers(path)? {
+        return Ok(Found::File(Box::new(FoundFile {
+            stat: Stat::new(&metadata),
+            state: state(&metadata),
+            skipped: Some(Skipped::NoContent),
+            content: None,
+            hash: (!is_too_large).then(|| git::blob_id(&content)),
+        })));
+    }
+    if is_too_large {
         return skipped(&metadata, Skipped::TooLarge);
     }
-    Ok(Found::File(FoundFile {
+    Ok(Found::File(Box::new(FoundFile {
         stat: Stat::new(&metadata),
         state: state(&metadata),
         skipped: None,
         content: Some(content),
-    }))
+        hash: None,
+    })))
 }
 
 /// A file as it was at one moment, with its content in the repository.
@@ -157,9 +182,9 @@ impl<'a> Store<'a> {
     ///
     /// Without its content, only the owner, group and mode are returned, and
     /// nothing is stored.
-    pub fn record(&self, path: &Path, secret_files: &SecretFiles) -> Result<Version, FileError> {
+    pub fn record(&self, path: &Path, rules: &Rules) -> Result<Version, FileError> {
         let path = full_path(path).map_err(io_error(path))?;
-        let file = match look(&path, secret_files).map_err(io_error(&path))? {
+        let file = match look(&path, rules).map_err(io_error(&path))? {
             Found::File(file) => file,
             Found::Missing => {
                 return Ok(Version {

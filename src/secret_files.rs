@@ -169,7 +169,7 @@ impl SecretFiles {
 }
 
 /// Follows all symbolic links. The last parts of the path may be missing.
-fn resolve(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
     match path.canonicalize() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         result => return result,

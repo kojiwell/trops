@@ -4,6 +4,14 @@ Each host keeps its own records. With `trops sync`, the hosts exchange them thro
 
 ## Set it up
 
+The records hold the content of the files that change. If you work on source code that not everyone with access to the records may see, first tell trops on every host where it is, before the records are shared:
+
+```sh
+trops no-content add ~/workspace
+```
+
+trops then only records which files change there, and when. Content that was recorded before is still sent. All hosts need a version later than 1.0.0-alpha.3 for this.
+
 1. Create an empty repository that is only for trops. **It must be private:** the records hold your command lines and the content of the files that you edit.
 2. On every host, run:
 

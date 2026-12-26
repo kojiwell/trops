@@ -9,8 +9,9 @@ use std::process::Command;
 
 use common::Host;
 use trops::config::TropsDir;
-use trops::files::{FileError, Store, Version};
+use trops::files::{FileError, Rules, Store, Version};
 use trops::git::Repo;
+use trops::no_content::NoContent;
 use trops::record::Skipped;
 use trops::root::Root;
 use trops::secret_files::{SecretFiles, Settings};
@@ -20,7 +21,7 @@ struct Setup {
     host: Host,
     dir: TropsDir,
     root: Root,
-    secret_files: SecretFiles,
+    rules: Rules,
 }
 
 impl Setup {
@@ -34,7 +35,10 @@ impl Setup {
             host,
             dir,
             root,
-            secret_files,
+            rules: Rules {
+                secret_files,
+                no_content: NoContent::default(),
+            },
         }
     }
 
@@ -50,7 +54,7 @@ impl Setup {
     }
 
     fn try_record(&self, path: &Path) -> Result<Version, FileError> {
-        Store::new(&self.dir, &self.root).record(path, &self.secret_files)
+        Store::new(&self.dir, &self.root).record(path, &self.rules)
     }
 
     fn record(&self, path: &Path) -> Version {

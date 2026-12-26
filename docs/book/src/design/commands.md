@@ -66,6 +66,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops note '<text>'` | Add a note; `--by ai` when an AI writes it |
 | `trops add <file>` | Record a file now |
 | `trops remove <file>` | Stop recording a file |
+| `trops no-content add <directory>` | Record changes below a directory without the content; also `remove` and `list` |
 | `trops setup` | Set up this host; `--workspace <name>` and `--remote <url>` are optional |
 | `trops shell-init zsh` | Print the shell setup, for zsh or bash |
 | `trops sync` | Exchange records with the other hosts |
@@ -167,6 +168,26 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 - `trops add <file>` records the file as it is now, and records its changes again from then on.
 - It counts for this host and user, in every workspace. It does not need `trops on`.
 - It takes files, not directories.
+
+## Recording changes without the content
+
+trops keeps the content of every file that changes. For source code in a repository of its own, this keeps each change twice, and sends the code to everyone who can read the shared records. For such directories, it is enough to know what changed:
+
+```sh
+trops no-content add ~/workspace      # record changes below it without the content
+trops no-content remove ~/workspace   # record them with the content again
+trops no-content list                 # show the directories
+```
+
+- **What is recorded:** the path, the kind of change, the time, the tags, who did it, the owner and the mode. `trops log` shows `(modified, no content, user1:user1 0644)`.
+- **What is not recorded:** the content, and so no difference. `trops show` and `trops diff` say why. This is the same for commands, editors and AI tools.
+- **How a change is found:** while a command runs, trops remembers a hash of the content. It is deleted after the command, and is not in the records.
+- **The user names the directories.** trops does not look for `.git` by itself, because `/etc` or a home directory can be in Git too, and their changes should be kept. Without a list, nothing changes.
+- **Links:** a file counts if its path, or the place that it leads to, is below a directory on the list.
+- **`trops add <file>`** records the content of this one version, because the user asks for it. Later changes have no content again. A file on the list of secret files stays without content.
+- **What was recorded earlier stays,** also in the shared repository. The next change of such a file has no content, neither from before nor from after it.
+- **The path, the command line and captured output are still recorded.** Content that is typed on a command line, such as `echo 'color = red' > settings`, stays in it.
+- The list counts for this host and user, in every workspace. It does not need `trops on`.
 
 - It compares the file with the version that was last recorded in the same workspace, and records the change. The diff can therefore show changes that others made in between.
 - A file that has not changed is not recorded again. A file that is gone is recorded as deleted.

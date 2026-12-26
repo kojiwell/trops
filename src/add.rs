@@ -3,9 +3,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::changes::{ChangesError, secret_files_of};
+use crate::changes::{ChangesError, rules_for_one};
 use crate::config::TropsDir;
-use crate::files::{FileError, Store, full_path};
+use crate::files::{FileError, Rules, Store, full_path};
 use crate::history;
 use crate::record::{Change, Details, FileChange, SessionId, Skipped};
 use crate::session::{self, SessionError};
@@ -42,6 +42,16 @@ pub fn add(
     home: Option<&Path>,
     path: &Path,
 ) -> Result<Added, AddError> {
+    add_with(dir, session, &rules_for_one(dir, home)?, path)
+}
+
+/// Also for a file that nobody asked for. Then the rules say more.
+pub fn add_with(
+    dir: &TropsDir,
+    session: &SessionId,
+    rules: &Rules,
+    path: &Path,
+) -> Result<Added, AddError> {
     let root = session::root(dir, session)?;
     let store = Store::new(dir, &root);
     let path = full_path(path).map_err(|source| match source.kind() {
@@ -52,7 +62,7 @@ pub fn add(
         }),
     })?;
     let before = history::last(dir, &root, &path)?.and_then(|last| last.file.after);
-    let now = store.record(&path, &secret_files_of(dir, home)?)?;
+    let now = store.record(&path, rules)?;
 
     let change = match (&before, &now.state) {
         (None, None) => return Err(AddError::Missing(path)),
@@ -74,7 +84,7 @@ pub fn add(
         of: None,
         path: path.to_string_lossy().into_owned(),
         change,
-        skipped: now.skipped,
+        skipped: now.skipped.clone(),
         before,
         after: now.state,
     });

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::changes::{ChangesError, secret_files_of};
+use crate::changes::{ChangesError, rules_for_one};
 use crate::config::TropsDir;
 use crate::diff;
 use crate::files::{self, Found};
@@ -149,6 +149,9 @@ pub fn record(
         let shown = File::new(file);
         text += &format!("\n{} {}\n", shown.path, shown.about);
         text += &style.diff(&file_diff(file, repo)?);
+        if let Some(reason) = file.content_not_wanted() {
+            text += &format!("The content was not recorded, because the file {reason}.\n");
+        }
     }
     for (_, output) in row.outputs.iter().filter(|_| with_output) {
         text += &format!("\nOutput ({} bytes", output.bytes);
@@ -238,7 +241,7 @@ pub fn compare(
         let content = match state {
             None => Vec::new(),
             Some(FileState { blob: None, .. }) => {
-                let reason = last.file.skipped.unwrap_or(Skipped::Unreadable);
+                let reason = last.file.skipped.clone().unwrap_or(Skipped::Unreadable);
                 let path = path.to_owned();
                 return Err(ShowError::NoCopy { path, reason });
             }
@@ -290,9 +293,22 @@ pub fn compare(
                 (Some(old), Some(new)) => is_same(old, new),
                 (old, new) => old.is_none() && new.is_none(),
             };
-            let from = if last.file.change == Change::Added {
+            if let Some(reason) = last.file.content_not_wanted() {
+                let (path, reason) = (path.to_owned(), reason.clone());
+                return Err(ShowError::NoCopy { path, reason });
+            }
+            let has_content = |state: &Option<FileState>| {
+                state.as_ref().is_some_and(|state| state.blob.is_some())
+            };
+            // With `trops add`, after a record without the content.
+            let is_first = last.file.change == Change::Modified
+                && last.file.skipped.is_none()
+                && !has_content(&last.file.before)
+                && has_content(&last.file.after);
+            let from = if last.file.change == Change::Added || is_first {
+                let known = if is_first { " with its content" } else { "" };
                 notes.push(format!(
-                    "No earlier version is known, so this compares with the one that was added on {time}."
+                    "No earlier version is known{known}, so this compares with the one that was added on {time}."
                 ));
                 recorded(last.file.after.as_ref(), format!("added {time}"))?
             } else {
@@ -350,7 +366,7 @@ fn now(dir: &TropsDir, home: Option<&Path>, path: &Path) -> Result<Side, ShowErr
         path: path.to_owned(),
         reason,
     };
-    let file = match files::look(path, &secret_files_of(dir, home)?).map_err(io)? {
+    let file = match files::look(path, &rules_for_one(dir, home)?).map_err(io)? {
         Found::File(file) => file,
         Found::Missing => {
             return Ok(Side {

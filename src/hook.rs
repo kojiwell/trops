@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::add::{AddError, add};
-use crate::changes::{Changes, ChangesError, Key};
+use crate::add::{AddError, add_with};
+use crate::changes::{Changes, ChangesError, Key, rules_of};
 use crate::config::TropsDir;
 use crate::files::full_path;
 use crate::output::{self, OutputError};
@@ -83,7 +83,8 @@ impl Work<'_> {
         match self.changes(Key::file(&file)).after_edit(&file, &actor) {
             // Then the last recorded version has to do.
             Err(ChangesError::NoBefore) => {
-                add(self.dir, self.session, self.home.as_deref(), &file)?;
+                let rules = rules_of(self.dir, self.home.as_deref())?;
+                add_with(self.dir, self.session, &rules, &file)?;
                 Ok(())
             }
             result => Ok(result?),

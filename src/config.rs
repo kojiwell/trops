@@ -95,6 +95,11 @@ impl TropsDir {
         self.0.join("state/removed.json")
     }
 
+    /// The directories below which no content is recorded.
+    pub fn no_content(&self) -> PathBuf {
+        self.0.join("state/no-content.json")
+    }
+
     /// The tags that are set in each session.
     pub fn tags_state(&self) -> PathBuf {
         self.0.join("state/tags")

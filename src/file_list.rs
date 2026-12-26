@@ -48,7 +48,7 @@ pub fn list<'a>(rows: &[Row<'a>], below: Option<&Path>, removed: &Removed) -> Ve
             time: record.time,
             changes: earlier + 1,
             change: file.change,
-            skipped: file.skipped,
+            skipped: file.skipped.clone(),
             removed: removed.contains(Path::new(&file.path)),
         };
         files.insert(&file.path, (place, entry));
@@ -69,8 +69,8 @@ pub fn table(files: &[Entry], style: &Style) -> String {
             if file.change == Change::Deleted {
                 about += ", deleted";
             }
-            if let Some(skipped) = file.skipped {
-                about += reason(skipped);
+            if let Some(skipped) = &file.skipped {
+                about += &reason(skipped);
             }
             if file.removed {
                 about += ", not recorded any more";
