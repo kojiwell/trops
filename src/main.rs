@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::error::Error;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 use std::io::{self, IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
@@ -179,7 +179,8 @@ enum Command {
     /// Record files now
     ///
     /// Use this for files that changed without being named on a command line,
-    /// for example by a script.
+    /// for example by a script. Run it without sudo, which hides the session of
+    /// your shell from trops.
     Add {
         #[arg(value_name = "FILE", required = true)]
         files: Vec<PathBuf>,
@@ -813,7 +814,22 @@ fn shell_session() -> Result<Option<SessionId>, Box<dyn Error>> {
 }
 
 fn required_session() -> Result<SessionId, Box<dyn Error>> {
-    Ok(current_session()?.ok_or("not on in this shell. Run trops on first")?)
+    Ok(current_session()?.ok_or_else(|| {
+        if is_started_by_sudo() {
+            "sudo hides the session of your shell from trops. Run it again without sudo"
+        } else {
+            "not on in this shell. Run trops on first"
+        }
+    })?)
+}
+
+/// `false` in a shell that was started with `sudo`, because `trops on` works
+/// there.
+fn is_started_by_sudo() -> bool {
+    env::var("SUDO_COMMAND").is_ok_and(|line| {
+        let program = line.split(' ').next().unwrap_or_default();
+        Path::new(program).file_name() == Some(OsStr::new("trops"))
+    })
 }
 
 fn trops_dir() -> Result<TropsDir, Box<dyn Error>> {

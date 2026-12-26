@@ -112,3 +112,24 @@ fn workspaces_are_kept_apart() {
     assert!(files(&host).iter().all(|file| file.change == Change::Added));
     assert_eq!(files(&host).len(), 2);
 }
+
+/// `sudo` removes most variables, also the one with the session.
+#[test]
+fn the_reason_is_given_when_sudo_hides_the_session() {
+    let host = Host::new();
+    let message = |line: &str| {
+        let mut command = host.command(TROPS);
+        command
+            .args(["add", "/etc/hosts"])
+            .env("SUDO_COMMAND", line);
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert_contains(
+        &message("/home/user1/.cargo/bin/trops add /etc/hosts"),
+        "Run it again without sudo",
+    );
+    // This shell was started with sudo, and can use trops on.
+    assert_contains(&message("/bin/bash"), "Run trops on first");
+}
