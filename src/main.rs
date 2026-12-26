@@ -237,6 +237,13 @@ enum Command {
         /// Share the records with other hosts through this Git repository
         #[arg(long, value_name = "URL")]
         remote: Option<String>,
+        /// Use this branch of the shared repository instead of main
+        ///
+        /// All hosts that share their records use the same one. If this host
+        /// used another branch before, all of its records are sent to the new
+        /// one. The old branch stays as it is.
+        #[arg(long, value_name = "NAME", allow_hyphen_values = true)]
+        branch: Option<String>,
     },
     /// Exchange records with the other hosts
     ///
@@ -678,7 +685,11 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             }
         }
         Command::Status { on } => run_status(on)?,
-        Command::Setup { workspace, remote } => run_setup(workspace, remote.as_deref())?,
+        Command::Setup {
+            workspace,
+            remote,
+            branch,
+        } => run_setup(workspace, remote.as_deref(), branch.as_deref())?,
         Command::Sync { later: true, .. } => sync::send_later(&trops_dir()?)?,
         Command::Sync { background, .. } => run_sync(background)?,
         Command::RecordShell {
@@ -1696,7 +1707,8 @@ fn run_sync(background: bool) -> Result<(), Box<dyn Error>> {
 
 /// Where the records are shared, and whether all of them are.
 fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Error>> {
-    let Some(remote) = Repo::new(dir.repo()).remote()? else {
+    let repo = Repo::new(dir.repo());
+    let Some(remote) = repo.remote()? else {
         return Ok(vec![("Shared", "no, only on this host".to_owned())]);
     };
     let state = sync::State::load(dir);
@@ -1714,6 +1726,7 @@ fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Err
     };
     let mut fields = vec![
         ("Shared", mask(&remote).text),
+        ("Branch", repo.branch()?),
         ("Sync", format!("{last}, {unsent}")),
     ];
     if let Some(error) = state.error {
@@ -1729,9 +1742,13 @@ fn warn_of_other_host(dir: &TropsDir) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn run_setup(workspace: Option<Name>, remote: Option<&str>) -> Result<(), Box<dyn Error>> {
+fn run_setup(
+    workspace: Option<Name>,
+    remote: Option<&str>,
+    branch: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
-    let done = setup::setup(&dir, workspace, remote)?;
+    let done = setup::setup(&dir, workspace, remote, branch)?;
     if done.is_new {
         outln!("trops is set up.");
     } else {
@@ -1739,8 +1756,15 @@ fn run_setup(workspace: Option<Name>, remote: Option<&str>) -> Result<(), Box<dy
     }
     outln!("  Directory: {}", dir.path().display());
     outln!("  Records:   {}", done.root.folder());
-    if let Some(remote) = Repo::new(dir.repo()).remote()? {
+    let repo = Repo::new(dir.repo());
+    if let Some(remote) = repo.remote()? {
         outln!("  Shared:    {}", mask(&remote).text);
+        outln!("  Branch:    {}", repo.branch()?);
+    }
+    if let Some(old) = done.old_branch {
+        outln!(
+            "The next trops sync sends all records of this host to this branch. The branch {old} stays as it is."
+        );
     }
     warn_of_other_host(&dir)?;
     if let Some(reason) = done.unchecked {

@@ -31,6 +31,35 @@ trops setup --workspace lab --remote git@host9:records.git
 trops on lab
 ```
 
+## Use another branch than main
+
+trops shares the records on the branch `main`. Choose another one if you may not push to `main`, if `main` has something else, or if one repository holds the records of several teams, each on its own branch:
+
+```sh
+trops setup --remote git@host9:records.git --branch trops
+```
+
+- **All hosts that share their records need the same branch.** The records of a host on another branch are not seen. `trops status` shows the branch.
+- **The branch does not have to exist.** The first sync creates it, without the history of `main`.
+- **It must be only for trops.** trops refuses a branch that has other folders, such as source code.
+- **Versions up to 1.0.0-alpha.5 only use `main`.** Update trops on every host first.
+
+> **A branch does not keep records secret.** Everyone who can read the repository can usually read all of its branches. If a team must not see the records of another one, use two repositories.
+
+It is possible to keep the records in a repository with source code, but not recommended. Everyone who clones it gets the records too, and they become public if the repository does.
+
+To change the branch later, leave out `--remote`:
+
+```sh
+trops setup --branch trops
+trops sync
+```
+
+- All records of this host are sent to the new branch, also those that were sent to the old one.
+- The old branch stays as it is. trops deletes nothing there.
+- The records of the other hosts are not seen here until they change to the new branch too.
+- To go back, choose the old branch in the same way.
+
 ## Hosts with the same home directory
 
 If several hosts have the same home directory, for example on NFS, **each host needs a trops directory of its own**. trops takes care of this: without `TROPS_DIR`, the directory has the name of the host. A repository next to them brings the records together, so no server for Git is needed:

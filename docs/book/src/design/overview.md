@@ -68,6 +68,7 @@ Even after setting it up, the information was hard to bring together in one plac
 | Documentation is a book, built with mdBook | Decided |
 | Implementation language: Rust | Decided |
 | Sharing between hosts: one branch, one folder per host | Decided |
+| The shared branch is `main`, unless another one is chosen | Decided |
 | Optional workspace to split records on one host | Decided |
 | Rules that keep the sharing layout safe | Decided |
 | Sync when `trops log` is run, and after commands | Decided |

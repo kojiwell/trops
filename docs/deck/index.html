@@ -507,7 +507,8 @@ trops note '&lt;text&gt;'
 trops tag 'app#12' --id &lt;id&gt;  <i># earlier work; also --remove</i>
 trops add &lt;file&gt;        <i># record a file now</i></pre></div>
       <div class="cmd d"><b>Set up and share</b>
-<pre style="font-size:17px">trops setup [--workspace &lt;name&gt;] [--remote &lt;url&gt;]
+<pre style="font-size:17px">trops setup [--workspace &lt;name&gt;]
+            [--remote &lt;url&gt; [--branch &lt;name&gt;]]
 eval "$(trops shell-init zsh)"  <i># or bash</i>
 trops sync
 trops no-content add &lt;directory&gt;  <i># no copies</i>

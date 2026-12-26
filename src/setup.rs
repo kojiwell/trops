@@ -44,7 +44,13 @@ pub enum SetupError {
     )]
     TakenElsewhere(String),
     #[error("{0}")]
-    NotForRecords(SyncError),
+    Sync(SyncError),
+    #[error("{0:?} cannot be the name of a branch. Choose one that Git allows, such as trops")]
+    NotABranch(String),
+    #[error(
+        "there is no shared repository yet, so a branch cannot be chosen. Give both: trops setup --remote <url> --branch <name>"
+    )]
+    BranchWithoutRemote,
     #[error("cannot understand {}: {source}", path.display())]
     BrokenRoot {
         path: PathBuf,
@@ -67,6 +73,8 @@ pub struct Setup {
     pub is_new: bool,
     /// Why the shared repository could not be asked whether the name is free.
     pub unchecked: Option<String>,
+    /// The branch that was shared before, if this changed it.
+    pub old_branch: Option<String>,
 }
 
 /// Can be run again at any time. It completes what is missing, and it adds a
@@ -75,6 +83,7 @@ pub fn setup(
     dir: &TropsDir,
     workspace: Option<Name>,
     remote: Option<&str>,
+    branch: Option<&str>,
 ) -> Result<Setup, SetupError> {
     // Everything that can be refused is checked before anything is written.
     let config = existing_config(dir)?;
@@ -92,6 +101,15 @@ pub fn setup(
     let root = root_of_this_user(host, workspace);
     let root_file = Path::new(&root.folder()).join("root.json");
     let is_new_root = !is_root_ours(&dir.repo().join(&root_file), &root)?;
+    let repo = Repo::new(dir.repo());
+    if let Some(branch) = branch {
+        if !git::is_branch_name(branch)? {
+            return Err(SetupError::NotABranch(branch.to_owned()));
+        }
+        if remote.is_none() && !repo.is_shared() {
+            return Err(SetupError::BranchWithoutRemote);
+        }
+    }
 
     create_directory(dir.path())?;
     if is_new_directory {
@@ -102,21 +120,49 @@ pub fn setup(
         create_directory(&path)?;
     }
 
+    // A sync that is running would send the records of one branch to another.
+    let _sync = match branch {
+        Some(_) => Some(sync::wait_for_others(dir).map_err(SetupError::Sync)?),
+        None => None,
+    };
     let _lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
-    let repo = Repo::new(dir.repo());
     repo.init(&root.user, root.host.as_ref())?;
-    if let Some(remote) = remote {
-        repo.set_remote(&full_address(remote)?)?;
-    }
+    let before = repo.remote()?;
+    let old_branch = repo.branch()?;
+    let address = remote.map(full_address).transpose()?;
     let mut unchecked = None;
-    if repo.remote()?.is_some() {
-        match sync::is_taken(&repo, &root, is_new_root) {
-            Ok(false) => {}
-            Ok(true) => return Err(SetupError::TakenElsewhere(root.folder())),
-            Err(error @ SyncError::NotForRecords(_)) => {
-                return Err(SetupError::NotForRecords(error));
+    let mut check = |branch: &str, commit: Result<Option<String>, GitError>| {
+        let taken = commit.map_err(SyncError::from).and_then(|commit| {
+            let is_taken = sync::is_taken(&repo, branch, commit.as_deref(), &root, is_new_root)?;
+            Ok((is_taken, commit))
+        });
+        match taken {
+            Ok((false, commit)) => Ok(commit),
+            Ok((true, _)) => Err(SetupError::TakenElsewhere(root.folder())),
+            Err(error @ SyncError::NotForRecords { .. }) => Err(SetupError::Sync(error)),
+            Err(error) => {
+                unchecked = Some(error.to_string());
+                Ok(None)
             }
-            Err(error) => unchecked = Some(error.to_string()),
+        }
+    };
+    let new_branch = branch.filter(|branch| before.is_none() || *branch != old_branch);
+    if let Some(branch) = new_branch
+        && let Some(url) = address.as_ref().or(before.as_ref())
+    {
+        // If the branch is refused, the old one stays in use.
+        let commit = check(branch, repo.fetch_other(url, branch))?;
+        if !is_new_root {
+            // In case an earlier setup was stopped before its commit.
+            repo.commit(&[&root_file], &format!("Set up {}", root.folder()))?;
+        }
+        sync::change_branch(dir, url, branch, commit.as_deref()).map_err(SetupError::Sync)?;
+    } else {
+        if let Some(url) = &address {
+            repo.set_remote(url)?;
+        }
+        if repo.remote()?.is_some() {
+            check(&old_branch, repo.fetch().and_then(|()| repo.upstream()))?;
         }
     }
     if is_new_root {
@@ -131,6 +177,7 @@ pub fn setup(
         root,
         is_new: is_new_directory || is_new_root,
         unchecked,
+        old_branch: new_branch.and(before).map(|_| old_branch),
     })
 }
 
