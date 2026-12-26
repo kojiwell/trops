@@ -79,7 +79,12 @@ A repository on a server, such as `git@host9:records.git`, works too. Then leave
 - **Do not rely on the warning.** `trops setup` and `trops status` warn if the directory was set up on another host, but trops goes on recording.
 - **Two hosts with the same short name,** such as `host1.lab1` and `host1.lab2`, get the same directory, without a warning. Set `TROPS_DIR` to a different place on each of them, and give them [a workspace](#set-it-up).
 - **If NFS does not answer,** a shell can wait at a command until NFS is back, because trops writes its records there. Nothing is lost. The other hosts get the records soon after NFS is back.
-- **Files that only root can read** are recorded without their content if the trops directory is on NFS, also when you edit them with `sudo`. An NFS server usually gives root no access, so trops cannot read its settings as root. With the directory [on the disk of the host](#or-keep-it-on-the-disk-of-each-host), the content is recorded.
+- **Files that only root can read lose their difference if `TROPS_DIR` is on NFS.** This is about files with a mode such as `0600`, also when you edit them with `sudo vim <file>`. `trops log` marks them as `unreadable`.
+  - **Still recorded:** the command, the time, the path, the owner and the mode.
+  - **Not recorded:** the content, and so no difference.
+  - **Not affected:** files that everyone can read, such as `/etc/hosts`.
+  - **Why:** trops reads such a file as root, and first needs its settings in `TROPS_DIR`. An NFS server usually gives root no access to them (`root_squash`).
+  - **What to do:** if you need these differences, put `TROPS_DIR` [on the disk of the host](#or-keep-it-on-the-disk-of-each-host). The shared repository can stay on NFS.
 - **An older `config.toml`** can have the line `seconds = 300`. If the shared repository is a folder, remove the line to send after 5 seconds.
 
 ### Or keep it on the disk of each host
