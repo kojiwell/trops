@@ -382,3 +382,128 @@ fn an_unknown_reason_is_read() {
         serde_json::from_str::<serde_json::Value>(line).unwrap()
     );
 }
+
+fn is_tmp(line: &str) -> bool {
+    line.starts_with("/tmp")
+}
+
+/// Every system has `/tmp`.
+fn temporary_place() -> tempfile::TempDir {
+    tempfile::TempDir::new_in("/tmp").unwrap()
+}
+
+/// As after an update from a version without the default list.
+fn with_defaults() -> Host {
+    let host = Host::new();
+    fs::remove_file(host.dir().join("state/content-kept.json")).unwrap();
+    host
+}
+
+#[test]
+fn temporary_files_are_recorded_without_the_content() {
+    for shell in SHELLS {
+        let host = with_defaults();
+        let place = temporary_place();
+        let dir = place.path().display();
+        let file = place.path().join("f");
+        let script = format!("echo {TEXT}-$$ >\"$1\"\n");
+        fs::write(place.path().join("write.sh"), script).unwrap();
+        let line = format!("sh {dir}/write.sh {dir}/f");
+        let run = host.shell(shell, &format!("trops on\n{line}\n{line}\nrm {dir}/f"));
+        assert!(!run.err.contains("trops:"), "{}", run.err);
+        let expected = [
+            change("f", Change::Created, true),
+            change("f", Change::Modified, true),
+            change("f", Change::Deleted, true),
+        ];
+        assert_eq!(changes(&host), expected, "{shell}");
+        assert!(!is_kept(&host, TEXT), "{shell}");
+
+        // The content of one version, because the user asks for it.
+        fs::write(&file, TEXT).unwrap();
+        host.shell(shell, &format!("trops on\ntrops add {dir}/f"));
+        assert!(is_kept(&host, TEXT), "{shell}");
+    }
+}
+
+#[test]
+fn a_default_place_can_be_taken_off() {
+    let host = with_defaults();
+    let place = temporary_place();
+    let real = Path::new("/tmp").canonicalize().unwrap();
+    let real = real.to_str().unwrap();
+    let list = || works(&host, &["no-content", "list"]);
+    let edit = |number: usize| {
+        next_second();
+        let path = place.path().join("f");
+        host.shell(
+            "bash",
+            &format!("trops on\necho {number} >{}", path.display()),
+        );
+        files(&host).pop().unwrap().skipped
+    };
+    assert!(list().lines().any(|line| line == "/tmp (by default)"));
+    assert!(!list().contains("/dev/shm") || Path::new("/dev/shm").is_dir());
+    assert_eq!(edit(1), Some(Skipped::NoContent));
+
+    // A place below it does not change anything.
+    let below = place.path().to_str().unwrap();
+    let error = fails(&host, &["no-content", "remove", below]);
+    assert_contains(&error, "is below a directory on it");
+    assert_eq!(edit(2), Some(Skipped::NoContent));
+
+    // By either name. A link leads from one to the other on macOS.
+    for name in ["/tmp", real] {
+        let out = works(&host, &["no-content", "remove", name]);
+        assert_contains(&out, "with the content again");
+        assert!(!list().lines().any(is_tmp), "{}", list());
+        assert_eq!(edit(3), None);
+        assert_contains(
+            &fails(&host, &["no-content", "remove", name]),
+            "is not on the list.",
+        );
+        // Setup does not bring it back.
+        works(&host, &["setup"]);
+        assert_eq!(edit(4), None);
+
+        let out = works(&host, &["no-content", "add", name]);
+        assert_contains(&out, "without the content from now on");
+        assert_contains(&works(&host, &["no-content", "add", name]), "already");
+        assert!(list().lines().any(|line| line == "/tmp (by default)"));
+        assert_eq!(edit(5), Some(Skipped::NoContent));
+    }
+}
+
+/// Someone may have added it before it was there by default.
+#[test]
+fn a_default_place_that_the_user_had_added() {
+    let host = with_defaults();
+    fs::write(
+        host.dir().join("state/no-content.json"),
+        r#"["/srv","/tmp"]"#,
+    )
+    .unwrap();
+    let list = || works(&host, &["no-content", "list"]);
+    assert!(list().starts_with("/srv\n/tmp\n"), "{}", list());
+    assert!(!list().lines().any(|line| line == "/tmp (by default)"));
+    let out = works(&host, &["no-content", "remove", "/tmp"]);
+    assert_contains(&out, "with the content again");
+    assert!(!list().lines().any(is_tmp), "{}", list());
+    // Older versions read only this file.
+    let kept = fs::read_to_string(host.dir().join("state/no-content.json")).unwrap();
+    assert_eq!(kept, r#"["/srv"]"#);
+}
+
+/// Not every system has all of them.
+#[test]
+fn a_default_place_that_does_not_exist() {
+    let host = with_defaults();
+    for place in trops::no_content::DEFAULTS {
+        let out = works(&host, &["no-content", "remove", place]);
+        assert_contains(&out, "with the content again");
+    }
+    assert_contains(&works(&host, &["no-content", "list"]), "No directory");
+    for place in trops::no_content::DEFAULTS {
+        works(&host, &["no-content", "add", place]);
+    }
+}

@@ -132,7 +132,7 @@ trops show 5
 | `trops note '<text>'` | Add a note to this session |
 | `trops add <file>` | Record a file now, for example after a script changed it |
 | `trops remove <file>` | Stop recording a file. Its history stays |
-| `trops no-content add <directory>` | Record which files change below it, but not their content. For example for source code. `trops no-content list` shows the directories |
+| `trops no-content add <directory>` | Record which files change below it, but not their content. For example for source code. `trops no-content list` shows the directories. Those for temporary files, such as `/tmp`, are [on it by default](docs/book/src/design/commands.md#temporary-files) |
 
 `trops <command> --help` explains the options. Some things to know:
 

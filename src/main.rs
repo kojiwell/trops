@@ -235,7 +235,9 @@ enum Command {
     /// Record changes in some directories without the content
     ///
     /// For example for source code, which is in a repository of its own. The
-    /// log then says which file changed and when, but trops keeps no copy.
+    /// log then says which file changed and when, but trops keeps no copy. The
+    /// directories for temporary files, such as /tmp, are on this list from the
+    /// start. Take one off to record the content there too.
     NoContent {
         #[command(subcommand)]
         action: NoContentAction,
@@ -1082,10 +1084,16 @@ fn run_no_content(action: NoContentAction) -> Result<(), Box<dyn Error>> {
             for directory in directories {
                 let (path, was_there) = no_content::remove(&dir, &directory)?;
                 let shown = path.display();
-                if !was_there {
+                let is_covered = NoContent::load(&dir)?.covers(&path)?;
+                if !was_there && is_covered {
+                    errln!(
+                        "trops: {shown} is not on the list itself, but it is below a directory on it, so its content is still not recorded. To see the list: trops no-content list"
+                    );
+                    failed = true;
+                } else if !was_there {
                     errln!("trops: {shown} is not on the list. To see it: trops no-content list");
                     failed = true;
-                } else if NoContent::load(&dir)?.covers(&path)? {
+                } else if is_covered {
                     outln!(
                         "{shown} was taken off the list, but it is still below another directory on it. To see it: trops no-content list"
                     );
@@ -1101,7 +1109,10 @@ fn run_no_content(action: NoContentAction) -> Result<(), Box<dyn Error>> {
             for path in list.listed() {
                 outln!("{path}");
             }
-            if list.listed().next().is_none() {
+            for path in list.defaults() {
+                outln!("{path} (by default)");
+            }
+            if list.listed().next().is_none() && list.defaults().next().is_none() {
                 errln!(
                     "No directory is on the list, so all changes are recorded with the content."
                 );

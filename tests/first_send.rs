@@ -84,6 +84,7 @@ fn new_host(name: &str, shared: &Shared) -> Host {
         home: TempDir::new().unwrap(),
     };
     fs::create_dir(host.dir()).unwrap();
+    host.keep_temporary_content();
     let config = Config::new_file(&name.parse().unwrap());
     let config = config.replace("automatic = true", "automatic = false");
     fs::write(host.dir().join("config.toml"), config).unwrap();

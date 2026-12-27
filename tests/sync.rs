@@ -489,6 +489,7 @@ fn unprepared(name: &str) -> Host {
         home: TempDir::new().unwrap(),
     };
     fs::create_dir(host.dir()).unwrap();
+    host.keep_temporary_content();
     let config = trops::config::Config::new_file(&name.parse().unwrap());
     fs::write(host.dir().join("config.toml"), config).unwrap();
     host

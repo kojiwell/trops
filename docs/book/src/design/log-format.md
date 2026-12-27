@@ -47,7 +47,7 @@ A `file` record has a `skipped` field when a content ID is missing:
 | `secret` | the file is on [the list of secret files](#files-left-out-by-default) |
 | `unreadable` | the user was not allowed to read it |
 | `too-large` | it is over 1 MB |
-| `no-content` | it is below a directory [on the list of the user](commands.md#recording-changes-without-the-content) |
+| `no-content` | it is below a directory [on the list](commands.md#recording-changes-without-the-content) of `trops no-content`, such as `/tmp` |
 
 A later version of trops can have more reasons. One that is not known is shown as it is. Versions up to 1.0.0-alpha.3 cannot do this: they leave out a line with `no-content`, and say that it could not be read.
 
@@ -111,6 +111,7 @@ $TROPS_DIR/
 ├── state/captured/ # which commands trops capture has recorded itself
 ├── state/removed.json # files that are not recorded any more
 ├── state/no-content.json # directories whose changes are recorded without the content
+├── state/content-kept.json # default ones of these that the user has taken off
 ├── state/sync.json  # how the last sync ended
 ├── state/allowed.json # where the records may be sent
 ├── state/suspended/ # files of commands that were stopped with Ctrl-Z
