@@ -178,6 +178,59 @@ fn edits() {
     assert_eq!(changes, ["Created true", "Modified true", "Modified true"]);
 }
 
+/// Files are often edited outside the project that the AI works in.
+#[test]
+fn an_edit_has_the_directory_that_the_tool_passes() {
+    let tool = Tool::new();
+    let home = tool.host.home.path().canonicalize().unwrap();
+    let edit = |event: &str, name: &str, cwd: Value| {
+        let input = json!({"file_path": home.join(name)});
+        let call = json!({"tool_name": "Edit", "tool_input": input, "cwd": cwd});
+        assert_eq!(tool.call(event, call), "");
+    };
+    let write = |name: &str, text: &str| std::fs::write(home.join(name), text).unwrap();
+
+    // The directory of the edit is the one before it.
+    edit("PreToolUse", "a", json!("/work/app"));
+    write("a", "1\n");
+    edit("PostToolUse", "a", json!("/work/other"));
+    // Without a call before the edit.
+    write("b", "1\n");
+    edit("PostToolUse", "b", json!("/work/app"));
+    // Nothing is made up when the tool does not say it.
+    for cwd in [json!(null), json!("")] {
+        edit("PreToolUse", "a", cwd.clone());
+        write("a", &format!("{cwd}\n"));
+        edit("PostToolUse", "a", cwd);
+    }
+    tool.call("PreToolUse", bash("1", "echo x >c"));
+    write("c", "x\n");
+    tool.call("PostToolUse", bash("1", "echo x >c"));
+
+    let files: Vec<_> = tool
+        .records()
+        .into_iter()
+        .filter_map(|record| match record.details {
+            Details::File(file) => Some((file.of.is_some(), file.cwd)),
+            _ => None,
+        })
+        .collect();
+    let app = || Some("/work/app".to_owned());
+    let expected = [
+        (false, app()),
+        (false, app()),
+        (false, None),
+        (false, None),
+        // The command says it.
+        (true, None),
+    ];
+    assert_eq!(files, expected);
+
+    // The files of a command cannot be found without it.
+    let call = with(bash("2", "make"), json!({"cwd": null}));
+    assert_contains(&tool.call("PostToolUse", call), "in which directory");
+}
+
 #[test]
 fn the_ai_works_in_its_own_session() {
     let mut tool = Tool::new();

@@ -57,6 +57,38 @@ fn changes_in_a_script_can_be_added() {
 }
 
 #[test]
+fn the_directory_is_recorded_and_shown() {
+    let host = Host::new();
+    let home = host.home.path().canonicalize().unwrap();
+    fs::create_dir(home.join("app")).unwrap();
+    fs::write(home.join("f"), "a").unwrap();
+    let app = home.join("app").to_str().unwrap().to_owned();
+
+    let run = host.shell(
+        "zsh",
+        "trops on\ncd app\ntrops add ../f\ntrops show 3\ntrops show --json 3\ntrops log --all --json\necho b >../f\n\
+         mkdir gone; cd gone; rmdir ../gone; printf c >$HOME/f; trops add $HOME/f",
+    );
+
+    let shown = format!("Directory: {app}\n");
+    assert_contains(&run.out, &shown);
+    let field = format!(
+        "\"cwd\":\"{app}\",\"path\":\"{}\"",
+        home.join("f").display()
+    );
+    assert_eq!(run.out.matches(&field).count(), 2, "{}", run.out);
+    let files = files(&host);
+    assert_eq!(files[0].cwd.as_deref(), Some(&*app));
+    // The command says it.
+    assert!(files[1].of.is_some());
+    assert_eq!(files[1].cwd, None);
+    // The directory is gone. The file is recorded all the same.
+    let last = files.last().unwrap();
+    assert_eq!(last.cwd, None);
+    assert_contains(&run.out, "/f was recorded.\n");
+}
+
+#[test]
 fn a_reason_is_given_when_the_content_is_left_out() {
     let host = Host::new();
     fs::write(host.home.path().join(".env"), "a").unwrap();

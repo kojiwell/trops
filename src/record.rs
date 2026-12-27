@@ -165,6 +165,10 @@ pub struct FileChange {
     /// The command that changed the file, if there was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<RecordId>,
+    /// Where the one who changed it worked, if it is known. Only without `of`,
+    /// because the command says it otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
     pub path: String,
     pub change: Change,
     /// Why the content is missing from `before` and `after`.

@@ -609,3 +609,36 @@ fn only_recent_ai_sessions_are_listed() {
         "{status}"
     );
 }
+
+#[test]
+fn an_edit_has_the_directory_where_the_hook_was_called() {
+    let host = Host::new();
+    let ai = start(&host, None, "1234");
+    let home = host.home.path().canonicalize().unwrap();
+    for name in ["app", "other"] {
+        fs::create_dir(home.join(name)).unwrap();
+    }
+    let file = home.join("f");
+    let hook = |cwd: &str, more: &[&str]| {
+        let mut command = host.command(TROPS);
+        command.args(["record-file", "--by", "ai", "--tool", "some-agent"]);
+        command.args(["--tool-session", "1234"]).args(more);
+        let status = command.arg(&file).current_dir(home.join(cwd)).status();
+        assert!(status.unwrap().success());
+    };
+    hook("app", &["--before"]);
+    fs::write(&file, "one\n").unwrap();
+    hook("other", &[]);
+    fs::write(&file, "two\n").unwrap();
+    hook("other", &[]);
+
+    let found: Vec<_> = log(&host, &ai)
+        .into_iter()
+        .filter_map(|record| match record.details {
+            Details::File(file) => file.cwd,
+            _ => None,
+        })
+        .collect();
+    let expected = ["app", "other"].map(|name| home.join(name).to_str().unwrap().to_owned());
+    assert_eq!(found, expected);
+}
