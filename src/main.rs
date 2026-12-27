@@ -27,6 +27,7 @@ use trops::mask::mask;
 use trops::no_content::{self, NoContent};
 use trops::other_host;
 use trops::permission::Unsent;
+use trops::plugin::Plugin;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
 use trops::removed::{self, Removed};
 use trops::root::{Name, Root};
@@ -807,10 +808,11 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             if who.tool.is_none() && work.is_left_to_the_shell(&file)? {
                 return Ok(ExitCode::SUCCESS);
             }
+            let cwd = env::current_dir().ok();
             if before {
-                work.before_edit(&file)?;
+                work.before_edit(&file, cwd.as_deref())?;
             } else {
-                work.after_edit(&file)?;
+                work.after_edit(&file, cwd.as_deref())?;
             }
         }
         Command::Hook {
@@ -888,7 +890,8 @@ fn work<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Work<'a> {
 /// Never fails, because the tool could then stop what the AI is doing. The user
 /// sees a message instead.
 fn claude_code_hook() {
-    let run = || -> Result<(), (bool, Box<dyn Error>)> {
+    let mut messages = Vec::new();
+    let mut run = || -> Result<(), (bool, Box<dyn Error>)> {
         let visible = |error: Box<dyn Error>| (true, error);
         let mut json = Vec::new();
         io::stdin()
@@ -896,6 +899,17 @@ fn claude_code_hook() {
             .map_err(|error| visible(error.into()))?;
         let call = ClaudeCode::read(&json).map_err(|error| visible(error.into()))?;
         let dir = trops_dir().map_err(visible)?;
+        if call.is_start()
+            && let Some(plugin) = Plugin::from_env()
+        {
+            if call.is_new_start() {
+                messages.extend(plugin.problem().map(|problem| format!("trops: {problem}")));
+            }
+            // Without it, only `trops status` does not know the plugin.
+            if dir.config().exists() {
+                let _ = plugin.save(&dir);
+            }
+        }
         // It was said at the start. Saying it for each command would disturb.
         if !call.is_start() && !dir.config().exists() {
             return Ok(());
@@ -917,7 +931,10 @@ fn claude_code_hook() {
         result().map_err(|error| (!call.is_before(), error))
     };
     if let Err((true, error)) = run() {
-        let message = format!("trops could not record this: {error}");
+        messages.push(format!("trops could not record this: {error}"));
+    }
+    if !messages.is_empty() {
+        let message = messages.join("\n");
         outln!("{}", serde_json::json!({ "systemMessage": message }));
     }
 }
@@ -986,9 +1003,11 @@ fn trops_dir() -> Result<TropsDir, Box<dyn Error>> {
 /// One file that cannot be recorded does not stop the others.
 fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     let (dir, session) = (trops_dir()?, required_session()?);
+    // The file is still recorded if this directory is gone.
+    let cwd = env::current_dir().ok();
     let mut failed = 0;
     for file in files {
-        let added = match add(&dir, &session, home().as_deref(), file) {
+        let added = match add(&dir, &session, home().as_deref(), cwd.as_deref(), file) {
             Ok(added) => added,
             Err(error) => {
                 errln!("trops: {error}");
@@ -1633,6 +1652,9 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
         outln!("{:<11}{value}", format!("{name}:"));
     }
     warn_of_other_host(&dir)?;
+    if let Some(problem) = Plugin::load(&dir).and_then(|plugin| plugin.problem()) {
+        errln!("trops: warning: {problem}");
+    }
     print_ai_sessions(&dir, current.as_ref())
 }
 

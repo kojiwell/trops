@@ -77,6 +77,8 @@ If the shell cannot find `trops`, `~/.cargo/bin` is missing in your `PATH`.
    claude plugin update trops@trops
    ```
 
+   If you forget this, trops says so when it needs a newer plugin: at the start of a Claude Code session, and in `trops status`.
+
 4. Start Claude Code again, from a new terminal, also if you do not use the plugin. Until then, it keeps the old plugin, and a copy of the shell functions from when it started.
 
 ## A first session
@@ -187,6 +189,8 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 The tests need `zsh`, `bash` 4.4 or later, and `tmux`.
+
+A change of the plugin in `integrations/claude-code/` needs a new version of the plugin, because Claude Code does not give the change to anyone without it. A test checks this, and says what to do.
 
 To try a build without touching your own records, give it a directory of its own:
 

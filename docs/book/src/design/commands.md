@@ -117,6 +117,16 @@ trops on --by ai --tool some-agent --tool-session 1234 --print-session
 - **A person in a shell that comes from an AI,** for example in tmux that the AI has started, has the same variables. `trops on` therefore notes in `TROPS_NOT_FROM` that a person works there.
 - `trops status` in the shell of an AI says which tool it is.
 
+### The version of the plugin
+
+The plugin for Claude Code and the program are updated separately. The plugin has a version of its own, which only changes when the plugin does. trops knows the oldest plugin that fits, and the plugin knows the oldest trops that fits.
+
+- **How they are compared:** the hook of the plugin sets `TROPS_PLUGIN_VERSION` and `TROPS_PLUGIN_NEEDS` for `trops hook`, which compares them. They are variables and not options, because an earlier trops would refuse an option that it does not know, and record nothing.
+- **A plugin without a version** is from before this, and counts as old. trops knows that it is a plugin from `CLAUDE_PLUGIN_ROOT`, which Claude Code sets for its hooks. Someone who calls `trops hook` from hooks of their own, without the plugin, gets no warning.
+- **When it is said:** once, when a session starts or is resumed, and not again after `/compact` or `/clear`. The message names the commands for the update. Recording goes on.
+- **A trops that is too old:** versions up to 1.0.0-alpha.7 do not compare anything, so the script of the plugin looks at `trops --version` at the start of a session. Their `trops status` cannot warn.
+- **In `trops status`:** trops keeps what the plugin said at the last start of a session in `state/plugin.json`, and compares it again each time. After an update of the plugin, the warning goes away with the next start of Claude Code. It also goes away 7 days after the last start, for people who do not use the plugin any more.
+
 ## Recording the commands of an AI
 
 `trops record-command` records a command that has already run. A hook of an AI tool calls it after each command:
@@ -149,7 +159,7 @@ trops record-file --by ai --tool some-agent /etc/hosts
 - The diff shows only this edit, because it compares the file before and after it. New and deleted files are recorded as well.
 - Several edits and commands can go on at the same time.
 - If there was no call with `--before`, trops compares the file with the version that was last recorded, like `trops add`.
-- The record belongs to no command, so it has no `of` field.
+- The record belongs to no command, so it has no `of` field. Instead, it has [the directory](log-format.md#one-log-line) in which the hook was called, and `trops show` shows it.
 
 ### Files that an editor saves
 
@@ -167,7 +177,7 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 
 - It compares the file with the version that was last recorded in the same workspace, and records the change. The diff can therefore show changes that others made in between.
 - A file that has not changed is not recorded again. A file that is gone is recorded as deleted.
-- Several files can be given. The record belongs to no command, so it has no `of` field.
+- Several files can be given. The record belongs to no command, so it has no `of` field. Instead, it has [the directory](log-format.md#one-log-line) that you are in.
 - It needs a session, so trops has to be on.
 - For a secret file, trops says that only the owner and mode were recorded.
 
@@ -379,6 +389,7 @@ Sync:      last 2026-12-24 10:00, 4 records to send
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
 - Without a shared repository, `Shared` says so, and `Branch` and `Sync` are left out.
 - A warning is added on the error output if the directory was set up on another host. See [Hosts with the same home directory](../sharing-records.md#hosts-with-the-same-home-directory).
+- Another warning is added if the plugin for Claude Code and trops [do not fit together](#the-version-of-the-plugin).
 
 Below it are the AI sessions of this host that a person may want to tag:
 

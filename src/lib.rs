@@ -19,6 +19,7 @@ pub mod no_content;
 pub mod other_host;
 pub mod output;
 pub mod permission;
+pub mod plugin;
 pub mod record;
 pub mod removed;
 pub mod root;

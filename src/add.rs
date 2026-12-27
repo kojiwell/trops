@@ -35,14 +35,16 @@ pub struct Added {
 }
 
 /// Compares the file with its last recorded version, and records it if it is
-/// different. A file that is gone since then is recorded as deleted.
+/// different. A file that is gone since then is recorded as deleted. `cwd` is
+/// where the user works.
 pub fn add(
     dir: &TropsDir,
     session: &SessionId,
     home: Option<&Path>,
+    cwd: Option<&Path>,
     path: &Path,
 ) -> Result<Added, AddError> {
-    add_with(dir, session, &rules_for_one(dir, home)?, path)
+    add_with(dir, session, &rules_for_one(dir, home)?, cwd, path)
 }
 
 /// Also for a file that nobody asked for. Then the rules say more.
@@ -50,6 +52,7 @@ pub fn add_with(
     dir: &TropsDir,
     session: &SessionId,
     rules: &Rules,
+    cwd: Option<&Path>,
     path: &Path,
 ) -> Result<Added, AddError> {
     let root = session::root(dir, session)?;
@@ -82,6 +85,7 @@ pub fn add_with(
     };
     let details = Details::File(FileChange {
         of: None,
+        cwd: cwd.map(|cwd| cwd.to_string_lossy().into_owned()),
         path: path.to_string_lossy().into_owned(),
         change,
         skipped: now.skipped.clone(),
