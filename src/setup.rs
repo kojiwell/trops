@@ -188,7 +188,6 @@ pub fn setup(
         create_directory(&dir.repo().join(root.folder()))?;
         let json = serde_json::to_string(&root).expect("a root is always valid JSON");
         write(&dir.repo().join(&root_file), &(json + "\n"))?;
-        repo.include(&root)?;
     }
     repo.commit(&[&root_file], &format!("Set up {}", root.folder()))?;
     drop(lock);
