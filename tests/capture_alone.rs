@@ -163,6 +163,9 @@ fn a_shell_that_only_runs_one_line() {
     }
 }
 
+/// Waits for a program in the background, however busy the computer is.
+const UNTIL_ENDED: &str = "until [ -e ended ]; do sleep 0.1; done";
+
 /// Everything below a line of a recording shell belongs to that line.
 #[test]
 fn below_a_shell_that_records() {
@@ -178,7 +181,9 @@ fn below_a_shell_that_records() {
             // The inner one has a terminal of its own in a real terminal.
             "trops capture -- ./script".to_owned(),
             // The parent has ended, but not the line.
-            format!("(sh -c 'sleep 0.3; \"{TROPS}\" capture -- echo e' &); sleep 1.5"),
+            format!(
+                "(sh -c 'sleep 0.3; \"{TROPS}\" capture -- echo e; : >ended' &); {UNTIL_ENDED}"
+            ),
         ];
         let run = host.shell(shell, &format!("trops on\n{}", typed.join("\n")));
         assert_eq!(lines(&host), typed, "{shell}: {}", run.err);
@@ -209,12 +214,13 @@ fn below_a_shell_in_a_terminal() {
 fn in_another_terminal_it_writes_the_record() {
     for shell in SHELLS {
         let host = Host::new();
-        let new_terminal = "use POSIX; fork and exit; sleep 1; setsid; exec @ARGV";
+        let new_terminal =
+            "use POSIX; fork and exit; sleep 1; setsid; system @ARGV; open F, q(>ended)";
         let start = format!("perl -e '{new_terminal}' '{TROPS}' capture -- echo a");
-        host.shell(shell, &format!("trops on\n{start}\nsleep 3"));
+        host.shell(shell, &format!("trops on\n{start}\n{UNTIL_ENDED}"));
         let mut found = lines(&host);
         found.sort();
-        let mut expected = [&start, "sleep 3", "trops capture -- echo a"];
+        let mut expected = [&start, UNTIL_ENDED, "trops capture -- echo a"];
         expected.sort_unstable();
         assert_eq!(found, expected, "{shell}");
         assert_eq!(with_output(&host.logs()[0]), ["trops capture -- echo a"]);
