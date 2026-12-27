@@ -1,5 +1,6 @@
 //! Selects what `trops log` shows, and puts it in order.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
@@ -65,7 +66,16 @@ pub struct View<'a> {
 
 /// The matching rows of all logs, the oldest one first.
 pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
-    let changes = Changes::new(logs);
+    select_from(logs, &Changes::new(logs), filter)
+}
+
+/// The same for some of the logs. The changes are those of all logs, because a
+/// tag can be given from another session.
+pub fn select_from<'a>(
+    logs: impl IntoIterator<Item = &'a Log>,
+    changes: &Changes,
+    filter: &Filter,
+) -> View<'a> {
     let mut view = View::default();
     for log in logs {
         let id = &log.records[0].id.session;
@@ -132,21 +142,22 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> View<'a> {
             });
         }
     }
-    // Within a session, the numbers are right even if the clock was changed
-    // back, but between sessions there is only the time.
-    view.rows.sort_by(|a, b| {
-        let (a, b) = (a.record, b.record);
-        if a.id.session == b.id.session {
-            a.id.number.cmp(&b.id.number)
-        } else {
-            (a.time, a.id.session.to_string()).cmp(&(b.time, b.id.session.to_string()))
-        }
-    });
+    view.rows.sort_by(|a, b| order(a.record, b.record));
     if let Some(limit) = filter.limit {
         view.earlier = view.rows.len().saturating_sub(limit);
         view.rows.drain(..view.earlier);
     }
     view
+}
+
+/// Within a session, the numbers are right even if the clock was changed back,
+/// but between sessions there is only the time.
+pub fn order(a: &Record, b: &Record) -> Ordering {
+    if a.id.session == b.id.session {
+        a.id.number.cmp(&b.id.number)
+    } else {
+        (a.time, a.id.session.to_string()).cmp(&(b.time, b.id.session.to_string()))
+    }
 }
 
 /// One record of any kind. A command comes with its files.

@@ -218,7 +218,7 @@ pub fn of_session(
 }
 
 /// The tags of the work in these records. Only work is found by its tag.
-fn tags_of_all<'a>(
+pub fn tags_of_all<'a>(
     changes: &Changes,
     records: impl IntoIterator<Item = &'a Record>,
 ) -> Vec<String> {

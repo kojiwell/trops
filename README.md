@@ -77,6 +77,8 @@ If the shell cannot find `trops`, `~/.cargo/bin` is missing in your `PATH`.
    claude plugin update trops@trops
    ```
 
+   If you forget this, trops says so when it needs a newer plugin: at the start of a Claude Code session, and in `trops status`.
+
 4. Start Claude Code again, from a new terminal, also if you do not use the plugin. Until then, it keeps the old plugin, and a copy of the shell functions from when it started.
 
 ## A first session
@@ -125,6 +127,7 @@ trops show 5
 | `trops log --markdown` | Print the table for an issue or a document |
 | `trops show <record>` | Show one record, with the diffs of its files |
 | `trops files` | List the files that were changed while trops was on, or added. `trops files .` lists only those below the directory that you are in |
+| `trops files --check` | List the recorded files that changed since then without trops, or are gone. Records nothing |
 | `trops files --host <host>` | List the files that another host has recorded and shared. `trops diff <file> --host <host>` compares one of them with the file here |
 | `trops log <file>` | Show the history of a file. With `--diff`, also what each change was |
 | `trops diff <file>` | Show what the last change did to a file. `trops diff <file> <version>` compares with an older version from its history |
@@ -187,6 +190,8 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 The tests need `zsh`, `bash` 4.4 or later, and `tmux`.
+
+A change of the plugin in `integrations/claude-code/` needs a new version of the plugin, because Claude Code does not give the change to anyone without it. A test checks this, and says what to do.
 
 To try a build without touching your own records, give it a directory of its own:
 
