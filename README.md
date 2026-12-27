@@ -2,8 +2,6 @@
 
 trops records the commands you run and the files you change, without you having to think about it. Later, you can look back at what was done, when, on which host, and for which task.
 
-The original idea comes from [trops-legacy](https://github.com/kojiwell/trops-legacy), the first trops, written in Python. The project has moved from there to this repository: a from-scratch redesign in Rust for macOS and Linux, built together with AI.
-
 > **Status:** early work. Recording and looking back works on one host. Working with AI works too. Records can be [shared between hosts](docs/book/src/sharing-records.md) through a Git repository, on a server or in a folder on NFS.
 
 ## What it does
@@ -27,8 +25,6 @@ You need macOS or Linux, with:
 - Git 2.28 or later
 - [Rust](https://www.rust-lang.org/tools/install) 1.95 or later, to build the program
 - zsh, or bash 4.4 or later. The bash that comes with macOS is older; `brew install bash` installs a newer one.
-
-If you use the older trops, first read [Moving from the older trops](#moving-from-the-older-trops).
 
 1. Install the program from [crates.io](https://crates.io/crates/trops). Cargo builds it and puts it in `~/.cargo/bin/trops`.
 
@@ -151,25 +147,6 @@ The [Commands](docs/book/src/design/commands.md) chapter has the details, and [L
 ## Recording an AI tool
 
 trops can also record what an AI tool does: its commands and its file edits. See [Recording an AI tool](docs/book/src/ai-tools.md).
-
-## Moving from the older trops
-
-Both programs are called `trops`, so only one of them can be active in a shell. The new one never changes the records of the older one.
-
-1. Run `offtrops` in every shell where the older trops is on.
-2. In `~/.zshrc` or `~/.bashrc`, remove the lines of the older trops: `eval "$(trops init ...)"`, `ontrops <env>`, and those that set or create `TROPS_DIR`. The new trops needs a directory of its own, and refuses one that holds other files.
-3. Uninstall the older program, for example with `pipx uninstall trops`. This does not touch its records.
-4. Follow [Install](#install), and open a new terminal. `trops --version` must print 1.0 or later.
-
-The older records are not taken over. They stay where they are: the log is `log/trops.log` in the older directory, and the files are in the Git repositories below `repo/`.
-
-| Older trops | Now |
-|---|---|
-| `trops env create <name>` | `trops setup`, or `trops setup --workspace <name>` to keep some records apart |
-| `ontrops <name>` | `trops on`, or `trops on <name>` for a workspace |
-| `ttags <tag>` | `trops tag <tag>` |
-| `trops log \| trops tldr` | `trops log` |
-| `trops tldr --save` | `trops log --markdown > file.md` |
 
 ## Plan
 
