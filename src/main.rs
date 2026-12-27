@@ -1,7 +1,7 @@
 // These stop trops if the reader has gone. Use `outln!`, `errln!` or `print`.
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -40,6 +40,7 @@ use trops::sync::Answer;
 use trops::table::{Style, table};
 use trops::tags::{self, Edit, TagName};
 use trops::unread::State;
+use trops::untagged;
 use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
 use trops::{
@@ -1204,7 +1205,18 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     if is_by_current_tags {
         let names = filter.tags.join(" or ");
         errln!("This is the work with {names} from all sessions.");
-        warn_of_other_rows(&logs, current, &filter);
+        warn_of_other_rows(&logs, current.clone(), &filter);
+    }
+    // The usual limit is not one that the user chose.
+    let filter = Filter {
+        limit: options.limit.map(NonZeroUsize::get),
+        ..filter
+    };
+    // The rows of this session were counted already.
+    let is_new =
+        |row: &Row| !is_by_current_tags || Some(&row.record.id.session) != current.as_ref();
+    if let Some(untagged) = untagged::find(&logs, &filter, &view.rows, current.as_ref(), is_new) {
+        errln!("{untagged}");
     }
     match view.earlier {
         0 => {}
@@ -1353,6 +1365,20 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
     }
     if host.is_none() && Removed::load(&dir)?.contains(&path) {
         errln!("This file is not recorded any more. To record it again: trops add");
+    }
+    let changes: HashSet<&RecordId> = histories
+        .iter()
+        .flat_map(|history| &history.entries)
+        .map(|entry| &entry.record.id)
+        .collect();
+    let is_of_file = |row: &Row| row.files.iter().any(|(file, _)| changes.contains(&file.id));
+    let filter = Filter {
+        limit: options.limit.map(NonZeroUsize::get),
+        ..filter
+    };
+    let current = current_session()?;
+    if let Some(untagged) = untagged::find(&logs, &filter, &rows, current.as_ref(), is_of_file) {
+        errln!("{untagged}");
     }
     warn_of_earlier(earlier);
     warn_of_unreadable(&logs);
