@@ -15,7 +15,7 @@ If you share records between hosts, Claude does not allow the first send by itse
 
 With `--scope local` after `install`, the plugin only works when Claude Code is started in that directory.
 
-To update the plugin, follow [Updating](../../README.md#updating). A new version of trops does not update it.
+To update the plugin, follow [Updating](../../README.md#updating). A new version of trops does not update it, but trops says so when it needs a newer plugin.
 
 To stop recording, run `claude plugin disable trops@trops`.
 

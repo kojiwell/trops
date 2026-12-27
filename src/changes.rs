@@ -233,13 +233,18 @@ impl Changes<'_> {
         // words into files, such as `f*`.
         let named = self.named(line, cwd)?;
         let is_stopped = exit == stopped_by_ctrl_z();
-        self.record_changes(named, is_stopped, actor, Some(command))
+        self.record_changes(named, is_stopped, actor, Some(command), None)
     }
 
     /// Records what an AI changed in the file since `before_edit`. The record
-    /// belongs to no command.
-    pub fn after_edit(&self, path: &Path, actor: &Actor) -> Result<(), ChangesError> {
-        self.record_changes(vec![one_file(path)], false, actor, None)?;
+    /// belongs to no command, so it says itself where the AI worked.
+    pub fn after_edit(
+        &self,
+        path: &Path,
+        cwd: Option<&Path>,
+        actor: &Actor,
+    ) -> Result<(), ChangesError> {
+        self.record_changes(vec![one_file(path)], false, actor, None, cwd)?;
         Ok(())
     }
 
@@ -249,6 +254,7 @@ impl Changes<'_> {
         is_stopped: bool,
         actor: &Actor,
         command: Option<&RecordId>,
+        cwd: Option<&Path>,
     ) -> Result<Option<RootCannotRun>, ChangesError> {
         let place = self.place();
         let path = place.join("found.json");
@@ -317,7 +323,7 @@ impl Changes<'_> {
                 changes.push(change);
             }
         }
-        self.record(&changes, actor, command)?;
+        self.record(&changes, actor, command, cwd)?;
         self.clean_up()?;
         Ok(is_closed_to_root.then(root_cannot_run_trops).flatten())
     }
@@ -327,6 +333,7 @@ impl Changes<'_> {
         changes: &[Changed],
         actor: &Actor,
         command: Option<&RecordId>,
+        cwd: Option<&Path>,
     ) -> Result<(), ChangesError> {
         if changes.is_empty() {
             return Ok(());
@@ -350,6 +357,7 @@ impl Changes<'_> {
             let state = |file: &Option<FoundFile>| file.as_ref().map(FoundFile::state_with_blob);
             let details = Details::File(FileChange {
                 of: command.cloned(),
+                cwd: cwd.map(|cwd| cwd.to_string_lossy().into_owned()),
                 path: change.path.to_string_lossy().into_owned(),
                 change: change.change,
                 skipped: change.skipped.clone(),
@@ -474,7 +482,7 @@ impl Changes<'_> {
         Ok(())
     }
 
-    /// Remembers where the command starts. Called after `before`.
+    /// Remembers where the command or the edit starts. Called after `before`.
     pub fn keep_cwd(&self, cwd: &Path) -> Result<(), ChangesError> {
         let place = self.place();
         let mut create = DirBuilder::new();

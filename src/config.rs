@@ -144,6 +144,11 @@ impl TropsDir {
         self.0.join(format!("state/tools/{key}"))
     }
 
+    /// The plugin for Claude Code that was in use last.
+    pub fn plugin(&self) -> PathBuf {
+        self.0.join("state/plugin.json")
+    }
+
     /// How far each AI session has read.
     pub fn read_state(&self) -> PathBuf {
         self.0.join("state/read")

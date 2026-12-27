@@ -81,6 +81,7 @@ fn every_kind_is_written_and_read_back() {
         })),
         entry(Details::File(FileChange {
             of: Some("k7m2q9x4-2".parse().unwrap()),
+            cwd: None,
             path: "/etc/hosts".into(),
             change: Change::Modified,
             skipped: None,
@@ -89,6 +90,7 @@ fn every_kind_is_written_and_read_back() {
         })),
         entry(Details::File(FileChange {
             of: None,
+            cwd: Some("/home/user1".into()),
             path: "/etc/shadow".into(),
             change: Change::Created,
             skipped: Some(Skipped::Secret),
@@ -140,6 +142,19 @@ fn every_kind_is_written_and_read_back() {
         })
         .collect();
     assert_eq!(read_back, entries);
+}
+
+/// Older versions of trops did not write the directory of a file.
+#[test]
+fn a_file_without_a_directory_is_read_and_would_be_written_the_same() {
+    let old = concat!(
+        r#"{"v":1,"id":"k7m2q9x4-2","time":"2026-12-24T01:02:03Z","kind":"file","#,
+        r#""actor":{"type":"human"},"tags":[],"path":"/f","change":"deleted","#,
+        r#""before":{"owner":"a","group":"a","mode":"0644"},"after":null}"#,
+    );
+    let record: trops::record::Record = serde_json::from_str(old).unwrap();
+    assert!(matches!(&record.details, Details::File(file) if file.cwd.is_none()));
+    assert_eq!(serde_json::to_string(&record).unwrap(), old);
 }
 
 /// The sample is also shown in the book, so this keeps the book correct.
