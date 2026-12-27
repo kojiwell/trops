@@ -17,7 +17,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use trops::add::add;
-use trops::changes::{Changes, ChangesError, Key, answer_look};
+use trops::changes::{Changes, ChangesError, Key, answer_look, rules_for_one};
 use trops::config::{Config, TropsDir};
 use trops::files::full_path;
 use trops::git::Repo;
@@ -44,8 +44,8 @@ use trops::untagged;
 use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
 use trops::{
-    capture, command_line, diff, export, file_list, history, hooked, output, session, session_log,
-    setup, shell, sync, tmux,
+    capture, check, command_line, diff, export, file_list, history, hooked, output, session,
+    session_log, setup, shell, sync, tmux,
 };
 
 /// Like `println!`, but it is fine if the reader stops early, such as `head`. The
@@ -115,6 +115,7 @@ enum Command {
     /// These are the files that changed while trops was on, from all sessions.
     /// trops does not watch them, so later changes from outside are not counted.
     /// For those below the directory that you are in: trops files .
+    /// To find the files that changed since then: trops files --check
     Files {
         /// Only this file, or the files below this directory, such as . or /etc
         path: Option<PathBuf>,
@@ -134,6 +135,14 @@ enum Command {
         /// workspaces
         #[arg(long, value_name = "NAME")]
         host: Option<Name>,
+        /// Compare the files with their last recorded versions, and list only
+        /// those that are different
+        ///
+        /// Nothing is recorded. The other options choose the files. The exit
+        /// code is 0 if nothing is different, 1 if something is, and 2 after an
+        /// error, also if a file cannot be read.
+        #[arg(long, conflicts_with = "host")]
+        check: bool,
         /// Print one JSON object on each line
         #[arg(long)]
         json: bool,
@@ -463,6 +472,11 @@ enum NoContentAction {
 fn main() -> ExitCode {
     let command = Cli::parse().command;
     let is_recording = command.is_recording();
+    // There, 1 says that something is different.
+    let failure = match &command {
+        Command::Files { check: true, .. } => ExitCode::from(2),
+        _ => ExitCode::FAILURE,
+    };
     let result = run(command);
     if is_recording && let Ok(dir) = trops_dir() {
         // Without a message, because it would come back after every command.
@@ -473,7 +487,7 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(error) => {
             errln!("trops: {error}");
-            ExitCode::FAILURE
+            failure
         }
     }
 }
@@ -607,6 +621,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             by,
             since,
             host,
+            check,
             json,
         } => {
             let dir = trops_dir()?;
@@ -629,6 +644,9 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 None => Removed::load(&dir)?,
             };
             let rows = view::select(&logs, &filter).rows;
+            if check {
+                return run_check(&dir, &logs, &rows, path.as_deref(), &removed, json);
+            }
             let mut parts = Vec::new();
             for root in &roots {
                 let of_root = |row: &&Row| versions::is_session_of(row.session, root);
@@ -1271,6 +1289,95 @@ fn heading(host: Option<&Name>, roots: &[Root], root: &Root) -> String {
     } else {
         String::new()
     }
+}
+
+/// `trops files --check`. The rows only choose the files. Each one is compared
+/// with its last version, whoever recorded it.
+fn run_check(
+    dir: &TropsDir,
+    logs: &[Log],
+    rows: &[Row],
+    path: Option<&Path>,
+    removed: &Removed,
+    json: bool,
+) -> Result<ExitCode, Box<dyn Error>> {
+    warn_of_other_host(dir)?;
+    let root = current_root(dir)?;
+    let last = versions::last_of_each(logs, &root);
+    // A wrong path must not look like one where nothing changed.
+    if let Some(path) = path {
+        let shown = path.display();
+        let files = last.keys().map(Path::new);
+        let below: Vec<&Path> = files.filter(|file| file.starts_with(path)).collect();
+        if below.is_empty() {
+            return Err(format!(
+                "nothing was recorded at or below {shown}. To record a file: trops add"
+            )
+            .into());
+        }
+        if below.iter().all(|file| removed.contains(file)) {
+            return Err(format!(
+                "{shown} is not checked, because it is not recorded any more. To record it again: trops add"
+            )
+            .into());
+        }
+    }
+    let of_root = |row: &&Row| versions::is_session_of(row.session, &root);
+    let rows: Vec<Row> = rows.iter().filter(of_root).cloned().collect();
+    let mut files: Vec<_> = file_list::list(&rows, path, removed)
+        .into_iter()
+        .filter(|file| !file.removed)
+        .filter_map(|file| last.get(file.path))
+        .collect();
+    files.sort_by_key(|entry| {
+        let id = &entry.record.id;
+        (entry.record.time, id.session.to_string(), id.number)
+    });
+    let report = check::check(&files, &rules_for_one(dir, home().as_deref())?);
+    let findings = &report.findings;
+    if json {
+        print(&check::json(findings)?)?;
+    } else if !findings.is_empty() {
+        let style = Style {
+            width: None,
+            zone: TimeZone::system(),
+            now: session::now(),
+            near: None,
+        };
+        print(&check::table(findings, &style))?;
+    }
+
+    let unreadable = report.unreadable();
+    match files.len() {
+        0 => errln!("There is no file to check."),
+        _ if !findings.is_empty() => {}
+        1 => errln!("The file is as it was recorded."),
+        number => errln!("All {number} files are as they were recorded."),
+    }
+    match report.without_content {
+        0 => {}
+        1 => errln!(
+            "The content of one file was not compared, because it was not recorded or is secret. Only its owner, group and mode were."
+        ),
+        number => errln!(
+            "The content of {number} files was not compared, because it was not recorded or is secret. Only their owner, group and mode were."
+        ),
+    }
+    warn_of_unreadable(logs.iter().filter(|log| versions::is_of(log, &root)));
+    if unreadable > 0 {
+        let files = match unreadable {
+            1 => "one file".to_owned(),
+            number => format!("{number} files"),
+        };
+        return Err(format!(
+            "{files} could not be read, so trops cannot tell whether anything changed there. It does not use sudo for this"
+        )
+        .into());
+    }
+    Ok(match findings.is_empty() {
+        true => ExitCode::SUCCESS,
+        false => ExitCode::from(1),
+    })
 }
 
 /// The history of one file.
