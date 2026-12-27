@@ -248,6 +248,16 @@ fn join_the_same_second(entries: &mut [Entry]) {
         };
         let next = firsts.iter().copied().find(fits);
         let next = next.or_else(|| firsts.iter().copied().find(starts));
+        // A file that is created and removed goes round in a circle. It starts
+        // without the file.
+        let creates = |place: &usize| {
+            rest[*place].file.before.is_none()
+                && (0..same).any(|other| {
+                    session(other) != session(*place)
+                        && rest[other].file.before == rest[*place].file.after
+                })
+        };
+        let next = next.or_else(|| firsts.iter().copied().find(creates));
         rest[..=next.unwrap_or(0)].rotate_right(1);
     }
 }
@@ -406,8 +416,12 @@ mod tests {
             r#""kind":"session","host":"host1","workspace":null,"user":"user1","parent":null"#;
         let mut records = vec![line(1, start.to_owned())];
         for (index, (from, to)) in changes.iter().enumerate() {
-            let state = |blob| {
-                format!(r#"{{"blob":"{blob}","owner":"user1","group":"user1","mode":"0644"}}"#)
+            // An empty one stands for no file.
+            let state = |blob: &str| match blob {
+                "" => "null".to_owned(),
+                _ => {
+                    format!(r#"{{"blob":"{blob}","owner":"user1","group":"user1","mode":"0644"}}"#)
+                }
             };
             let (from, to) = (state(from), state(to));
             let rest = format!(
@@ -439,6 +453,39 @@ mod tests {
                 .map(|version| version.state.blob.as_deref());
             let after: Vec<&str> = after.flatten().collect();
             assert_eq!(after, ["1", "2", "3", "4", "5", "6"], "{names:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_created_before_it_is_removed() {
+        let root: Root =
+            serde_json::from_str(r#"{"host":"host1","user":"user1","workspace":null}"#).unwrap();
+        let (created, removed, again) = (("", "1"), ("1", ""), ("", "2"));
+        for (changes, expected) in [
+            (&[created, removed][..], &["1", ""][..]),
+            (&[created, removed, again], &["1", "", "2"]),
+            // Here the file was there before.
+            (&[removed, again], &["", "2"]),
+        ] {
+            // The names of the sessions must not matter.
+            for names in [["aaaa", "bbbb", "cccc"], ["cccc", "bbbb", "aaaa"]] {
+                let logs: Vec<Log> = changes
+                    .iter()
+                    .zip(names)
+                    .map(|(change, name)| log(name, &[*change]))
+                    .collect();
+                let after = |entry: &Entry| {
+                    let state = entry.file.after.as_ref();
+                    state
+                        .and_then(|state| state.blob.clone())
+                        .unwrap_or_default()
+                };
+                let history = History::new(&logs, &root, Path::new("/f"));
+                let found: Vec<String> = history.entries.iter().map(after).collect();
+                assert_eq!(found, expected, "{names:?}");
+                let last = last_of_each(&logs, &root);
+                assert_eq!(after(&last["/f"]), *expected.last().unwrap());
+            }
         }
     }
 }
