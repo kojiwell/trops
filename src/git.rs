@@ -161,6 +161,7 @@ impl Repo {
             list.extend_from_slice(file.as_ref().as_os_str().as_bytes());
             list.push(0);
         }
+        self.include(files)?;
         self.run_with_input(
             [
                 "add",
@@ -570,24 +571,50 @@ impl Repo {
     /// be possible here, for example if they differ only in upper case.
     pub fn check_out_only(&self, own: &[Root]) -> Result<(), GitError> {
         let folders = own.iter().map(|root| format!("/{}/\n", root.folder()));
-        let info = self.path.join(".git/info");
-        fs::create_dir_all(&info)
-            .and_then(|()| fs::write(info.join("sparse-checkout"), folders.collect::<String>()))
+        self.write_folders(&folders.collect::<String>())
             .map_err(GitError::Folders)?;
         self.run(["config", "--local", "core.sparseCheckoutCone", "false"])?;
         self.run(["config", "--local", "core.sparseCheckout", "true"])?;
         Ok(())
     }
 
-    /// Checks out one more folder, if only some are checked out.
-    pub fn include(&self, root: &Root) -> Result<(), GitError> {
-        let path = self.path.join(".git/info/sparse-checkout");
-        let add = || match OpenOptions::new().append(true).open(path) {
-            Ok(mut file) => writeln!(file, "/{}/", root.folder()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
+    /// In one step, because Git adds nothing from a folder that is not listed.
+    fn write_folders(&self, list: &str) -> io::Result<()> {
+        let info = self.path.join(".git/info");
+        let new = info.join("sparse-checkout.new");
+        fs::create_dir_all(&info)?;
+        fs::write(&new, list)?;
+        fs::rename(&new, info.join("sparse-checkout"))
+    }
+
+    /// Checks out the folders of these files too, if only some are checked out.
+    /// Usually they are on the list. A new root is not, and older versions could
+    /// leave the list empty when they were stopped.
+    fn include<P: AsRef<Path>>(&self, files: &[P]) -> Result<(), GitError> {
+        let mut list = match fs::read_to_string(self.path.join(".git/info/sparse-checkout")) {
+            Ok(list) => list,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(GitError::Folders(error)),
         };
-        add().map_err(GitError::Folders)
+        let mut is_complete = true;
+        for file in files {
+            let Some(folder) = file.as_ref().iter().next() else {
+                continue;
+            };
+            let line = format!("/{}/", folder.to_string_lossy());
+            if list.lines().any(|listed| listed == line) {
+                continue;
+            }
+            if !list.is_empty() && !list.ends_with('\n') {
+                list.push('\n');
+            }
+            list += &(line + "\n");
+            is_complete = false;
+        }
+        if is_complete {
+            return Ok(());
+        }
+        self.write_folders(&list).map_err(GitError::Folders)
     }
 
     /// The folders at the top of a commit.
