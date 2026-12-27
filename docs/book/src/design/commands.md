@@ -205,12 +205,30 @@ trops no-content list                 # show the directories
 - **What is recorded:** the path, the kind of change, the time, the tags, who did it, the owner and the mode. `trops log` shows `(modified, no content, user1:user1 0644)`.
 - **What is not recorded:** the content, and so no difference. `trops show` and `trops diff` say why. This is the same for commands, editors and AI tools.
 - **How a change is found:** while a command runs, trops remembers a hash of the content. It is deleted after the command, and is not in the records.
-- **The user names the directories.** trops does not look for `.git` by itself, because `/etc` or a home directory can be in Git too, and their changes should be kept. Without a list, nothing changes.
+- **The user names the directories,** apart from those for [temporary files](#temporary-files). trops does not look for `.git` by itself, because `/etc` or a home directory can be in Git too, and their changes should be kept.
 - **Links:** a file counts if its path, or the place that it leads to, is below a directory on the list.
 - **`trops add <file>`** records the content of this one version, because the user asks for it. Later changes have no content again. A file on the list of secret files stays without content.
 - **What was recorded earlier stays,** also in the shared repository. The next change of such a file has no content, neither from before nor from after it.
 - **The path, the command line and captured output are still recorded.** Content that is typed on a command line, such as `echo 'color = red' > settings`, stays in it.
 - The list counts for this host and user, in every workspace. It does not need `trops on`.
+
+### Temporary files
+
+Temporary files fill the records, above all when an AI works, and their content is rarely needed later. So these directories are on the list from the start:
+
+| Directory | What it is |
+|---|---|
+| `/tmp` | Temporary files. On macOS this is also `/private/tmp`, because links are followed |
+| `/var/tmp` | Temporary files that stay after a restart |
+| `/var/folders` | The temporary files of each user on macOS |
+| `/dev/shm` | Temporary files in memory on Linux |
+
+- **The changes themselves are recorded,** so it can still be found out what was done.
+- **To record the content there too,** for example to look into something in detail, take the directory off the list: `trops no-content remove /tmp`. This stays so after an update of trops. `trops no-content add /tmp` puts it back. Content from before cannot be brought back.
+- **A directory below one of them,** such as `/tmp/work`, cannot be taken off alone. trops says so.
+- **`trops no-content list`** marks them with `(by default)`, and leaves out those that this host does not have.
+- **`$TMPDIR` is not used,** because it can be different in each shell. Then the same file would be treated in different ways.
+- Versions up to 1.0.0-alpha.8 record the content there, unless the user has added the directory.
 
 ## Tags
 

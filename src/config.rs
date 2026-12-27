@@ -105,6 +105,11 @@ impl TropsDir {
         self.0.join("state/no-content.json")
     }
 
+    /// The default ones of these that the user has taken off.
+    pub fn content_kept(&self) -> PathBuf {
+        self.0.join("state/content-kept.json")
+    }
+
     /// The tags that are set in each session.
     pub fn tags_state(&self) -> PathBuf {
         self.0.join("state/tags")

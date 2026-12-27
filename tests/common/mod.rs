@@ -73,6 +73,15 @@ impl Host {
     pub fn setup(&self, args: &[&str]) {
         let output = self.command(TROPS).arg("setup").args(args).output();
         assert!(output.unwrap().status.success());
+        self.keep_temporary_content();
+    }
+
+    /// The tests work in a place for temporary files. This is what `trops
+    /// no-content remove` does with all of these places.
+    pub fn keep_temporary_content(&self) {
+        fs::create_dir_all(self.dir().join("state")).unwrap();
+        let list = serde_json::to_vec(&trops::no_content::DEFAULTS).unwrap();
+        fs::write(self.dir().join("state/content-kept.json"), list).unwrap();
     }
 
     /// Types `lines` into an interactive shell.
