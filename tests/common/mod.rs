@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::libc;
 use nix::pty::{Winsize, openpty};
 use tempfile::TempDir;
@@ -145,9 +146,11 @@ pub fn assert_contains(text: &str, part: &str) {
 
 pub const SHELLS: [&str; 2] = ["zsh", "bash"];
 
-/// A terminal of 100 columns with a program in it.
+/// A terminal of 100 columns with a program in it. The program ends with it.
 pub struct Screen {
     keyboard: File,
+    /// Kept open, because the last output can get lost otherwise.
+    _inside: OwnedFd,
     output: mpsc::Receiver<Vec<u8>>,
     seen: String,
     pub child: std::process::Child,
@@ -162,6 +165,10 @@ impl Screen {
             ws_ypixel: 0,
         };
         let pair = openpty(&size, None).unwrap();
+        // The programs of other tests must not keep this terminal open.
+        for end in [&pair.master, &pair.slave] {
+            fcntl(end, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).unwrap();
+        }
         let inner = || Stdio::from(pair.slave.try_clone().unwrap());
         command.stdin(inner()).stdout(inner()).stderr(inner());
         // SAFETY: these calls are allowed between fork and exec.
@@ -187,10 +194,9 @@ impl Screen {
                 }
             }
         });
-        // Kept open, because the last output can get lost otherwise.
-        std::mem::forget(pair.slave);
         Self {
             keyboard: File::from(master),
+            _inside: pair.slave,
             output,
             seen: String::new(),
             child,
@@ -227,6 +233,15 @@ impl Screen {
                 Err(_) => panic!("{text:?} did not appear in {:?}", self.seen),
             }
         }
+    }
+}
+
+/// A shell that is left behind keeps its terminal, and a computer has only a few
+/// hundred of them.
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

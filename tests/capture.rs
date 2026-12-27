@@ -5,6 +5,9 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{Host, SHELLS, TROPS, assert_contains, lines, terminal};
+use nix::errno::Errno;
+use nix::sys::signal::kill;
+use nix::unistd::Pid;
 use trops::record::{Details, Output, RecordId};
 
 fn trops(host: &Host, args: &[&str]) -> String {
@@ -217,4 +220,17 @@ fn no_record_points_to_output_that_is_missing() {
     let outputs = outputs(&host);
     assert_eq!(outputs.len(), 1, "{outputs:?}");
     assert_contains(&text(&host, &outputs[0].1), "b\n");
+}
+
+/// The terminals of these tests do not stay behind, also when a test fails.
+#[test]
+fn a_test_terminal_ends_with_its_test() {
+    let host = Host::new();
+    for shell in SHELLS {
+        let screen = terminal(&host, shell);
+        let shell = Pid::from_raw(screen.child.id() as i32);
+        assert_eq!(kill(shell, None), Ok(()));
+        drop(screen);
+        assert_eq!(kill(shell, None), Err(Errno::ESRCH));
+    }
 }
