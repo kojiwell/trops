@@ -252,6 +252,33 @@ fn recording_goes_on_during_a_sync() {
     }
 }
 
+/// Older versions could leave it like this when they were stopped.
+#[test]
+fn an_incomplete_list_of_folders_is_repaired() {
+    let shared = Shared::new();
+    let two = Host::named("host2", &shared.path());
+    two.shell("bash", "trops on\necho 1 > f");
+    sync(&two);
+    let one = Host::named("host1", &shared.path());
+    one.shell("bash", "trops on\necho 1 > f");
+    sync(&one);
+    let list = one.dir().join("repo/.git/info/sparse-checkout");
+    assert_eq!(fs::read_to_string(&list).unwrap(), "/host1/\n");
+
+    for (index, broken) in ["", "/ho", "/host3/\n"].iter().enumerate() {
+        fs::write(&list, broken).unwrap();
+        let run = one.shell("bash", &format!("trops on\necho x{index} > f"));
+        assert!(!run.err.contains("trops:"), "{}", run.err);
+        let repaired = fs::read_to_string(&list).unwrap();
+        assert!(repaired.lines().any(|line| line == "/host1/"), "{repaired}");
+        sync(&one);
+        shared.assert_complete(&one, "host1");
+        shared.assert_complete(&two, "host2");
+        assert_eq!(repo(&one, &["status", "--porcelain"]), "");
+        assert!(!one.dir().join("repo/host2").exists());
+    }
+}
+
 #[test]
 fn an_interrupted_sync_can_be_run_again() {
     let shared = Shared::new();
