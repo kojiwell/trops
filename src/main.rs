@@ -806,10 +806,11 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             if who.tool.is_none() && work.is_left_to_the_shell(&file)? {
                 return Ok(ExitCode::SUCCESS);
             }
+            let cwd = env::current_dir().ok();
             if before {
-                work.before_edit(&file)?;
+                work.before_edit(&file, cwd.as_deref())?;
             } else {
-                work.after_edit(&file)?;
+                work.after_edit(&file, cwd.as_deref())?;
             }
         }
         Command::Hook {
@@ -985,9 +986,11 @@ fn trops_dir() -> Result<TropsDir, Box<dyn Error>> {
 /// One file that cannot be recorded does not stop the others.
 fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     let (dir, session) = (trops_dir()?, required_session()?);
+    // The file is still recorded if this directory is gone.
+    let cwd = env::current_dir().ok();
     let mut failed = 0;
     for file in files {
-        let added = match add(&dir, &session, home().as_deref(), file) {
+        let added = match add(&dir, &session, home().as_deref(), cwd.as_deref(), file) {
             Ok(added) => added,
             Err(error) => {
                 errln!("trops: {error}");

@@ -20,6 +20,8 @@ use crate::session::{self, SessionError};
 pub enum HookError {
     #[error("cannot understand the call of the hook: {0}")]
     Broken(#[from] serde_json::Error),
+    #[error("the call of the hook does not say in which directory the command runs")]
+    NoDirectory,
     #[error(transparent)]
     Session(#[from] SessionError),
     #[error(transparent)]
@@ -81,23 +83,30 @@ impl Work<'_> {
         }
     }
 
-    pub fn before_edit(&self, file: &Path) -> Result<(), HookError> {
+    /// `cwd` is where the AI works, if its tool says it.
+    pub fn before_edit(&self, file: &Path, cwd: Option<&Path>) -> Result<(), HookError> {
         let file = full(file);
-        Ok(self.changes(Key::file(&file)).before_edit(&file)?)
+        let place = self.changes(Key::file(&file));
+        place.before_edit(&file)?;
+        Ok(cwd.map_or(Ok(()), |cwd| place.keep_cwd(cwd))?)
     }
 
-    pub fn after_edit(&self, file: &Path) -> Result<(), HookError> {
+    pub fn after_edit(&self, file: &Path, cwd: Option<&Path>) -> Result<(), HookError> {
         let file = full(file);
         let actor = session::actor(self.dir, self.session)?;
         let is_removed = Removed::load(self.dir).map_err(ChangesError::from)?;
         if is_removed.contains(&file) {
             return Ok(self.changes(Key::file(&file)).clean_up()?);
         }
-        match self.changes(Key::file(&file)).after_edit(&file, &actor) {
+        let place = self.changes(Key::file(&file));
+        // As for a command, the directory before the edit counts.
+        let kept = place.cwd()?;
+        let cwd = kept.as_deref().or(cwd);
+        match place.after_edit(&file, cwd, &actor) {
             // Then the last recorded version has to do.
             Err(ChangesError::NoBefore) => {
                 let rules = rules_of(self.dir, self.home.as_deref())?;
-                add_with(self.dir, self.session, &rules, &file)?;
+                add_with(self.dir, self.session, &rules, cwd, &file)?;
                 Ok(())
             }
             result => Ok(result?),
@@ -124,7 +133,7 @@ fn full(file: &Path) -> PathBuf {
 #[derive(Debug, Deserialize)]
 pub struct ClaudeCode {
     session_id: String,
-    cwd: PathBuf,
+    cwd: Option<PathBuf>,
     #[serde(rename = "hook_event_name")]
     event: String,
     #[serde(default)]
@@ -201,28 +210,36 @@ impl ClaudeCode {
         let Some(file) = input.file_path.as_ref().or(input.notebook_path.as_ref()) else {
             return Ok(());
         };
-        let file = self.cwd.join(file);
+        let cwd = self.cwd();
+        let file = cwd.map_or_else(|| file.clone(), |cwd| cwd.join(file));
         match &*self.event {
-            "PreToolUse" => work.before_edit(&file),
+            "PreToolUse" => work.before_edit(&file, cwd),
             // An edit that failed usually changed nothing, and then nothing is
             // recorded.
-            "PostToolUse" | "PostToolUseFailure" => work.after_edit(&file),
+            "PostToolUse" | "PostToolUseFailure" => work.after_edit(&file, cwd),
             _ => Ok(()),
         }
     }
 
+    /// The directory that the tool passes. An empty one says nothing.
+    fn cwd(&self) -> Option<&Path> {
+        let cwd = self.cwd.as_deref();
+        cwd.filter(|cwd| !cwd.as_os_str().is_empty())
+    }
+
     fn command(&self, work: &Work, line: &str) -> Result<(), HookError> {
+        let cwd = self.cwd().ok_or(HookError::NoDirectory)?;
         let key = Key::call(&self.tool_use_id);
         let place = work.changes(key.clone());
         match &*self.event {
             "PreToolUse" => {
-                work.before_command(key, line, &self.cwd)?;
-                Ok(place.keep_cwd(&self.cwd)?)
+                work.before_command(key, line, cwd)?;
+                Ok(place.keep_cwd(cwd)?)
             }
             "PostToolUse" | "PostToolUseFailure" => {
                 // What the tool says now is the directory after the command,
                 // which may have been `cd`.
-                let cwd = place.cwd()?.unwrap_or_else(|| self.cwd.clone());
+                let cwd = place.cwd()?.unwrap_or_else(|| cwd.to_owned());
                 let command = Command {
                     cwd: cwd.to_string_lossy().into_owned(),
                     command: line.to_owned(),
