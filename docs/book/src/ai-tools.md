@@ -26,7 +26,7 @@ trops log --by ai
 - **For one project only:** if you install the plugin with `--scope local`, it only works when Claude Code is started in that directory.
 - **Problems:** trops never stops Claude Code. You see a message if something could not be recorded.
 
-A new version of trops does not update the plugin. See [Updating](https://github.com/kojiwell/trops#updating) in the README.
+A new version of trops does not update the plugin. See [Updating](https://github.com/kojiwell/trops#updating) in the README. If one of the two is too old for the other, a message at the start of a session says which one, and how to update it. `trops status` says it too. The work of Claude goes on. [The version of the plugin](design/commands.md#the-version-of-the-plugin) has the details.
 
 To turn it off, and on again:
 
