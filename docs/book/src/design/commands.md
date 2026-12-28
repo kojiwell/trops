@@ -288,9 +288,11 @@ Tags: owner/app#12
 
 If the shared repository is on a server with issues, such as GitHub, the server can link this commit to the issue after a sync. The changed files then show up in the history of the issue by themselves.
 
-- **Which issue it is:** `#12` is an issue of the **shared repository with the records**, and not of the one with the code. `owner/app#12` is an issue of another repository on the same server. A short form such as `app#12` is good enough for trops, but probably not linked everywhere: GitHub only describes `#12`, `owner/app#12`, `GH-12` and the full address.
+- **Which issue it is:** `#12` is an issue of the **shared repository with the records**, and not of the one with the code. `owner/app#12` is an issue of another repository on the same server. A short form such as `app#12` is good enough for trops, but GitHub does not link it.
 - **Who sees it:** the path of the file, the tags and the link to the commit can be visible to those who can read the issue. The content of the file is only for those who can read the shared repository.
 - **One command is one entry,** also if it changed several files. The message then says `Record 2 files`. The version from before the command is a commit of its own, and has no tags, because it can be the work of someone else.
+- **The first sync may not show up.** On GitHub, the commits of the push that created the branch were not in the history of the issues. Those of later pushes were.
+- **Every commit is an entry.** After a sync with 60 commits for one issue, GitHub showed all 60.
 - **Only changed files count.** Commits that send the logs or keep an output have no tags.
 - **Later changes of the tags** do not change commits that were made before.
 - **No issue is closed by this.** Servers close an issue if a word such as `fix` or `closes` stands in front of it. Tags that can be an issue therefore come first, so `fix` and `#12` become `Tags: #12, fix`. A tag that is such an instruction itself, such as `fix:#12` or `fixes#12`, is left out of the message. So are names with an `@` in front, which would notify that person, `#done` behind a key such as `PROJ-1`, and what is longer than 1000 bytes in total. The records always have all tags.
