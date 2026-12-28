@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::binary_files;
 use crate::network_disk;
 use crate::record::SessionId;
 use crate::root::Name;
@@ -209,6 +210,8 @@ pub struct Config {
     #[serde(default)]
     pub secret_files: secret_files::Settings,
     #[serde(default)]
+    pub binary_files: binary_files::Settings,
+    #[serde(default)]
     pub output: OutputSettings,
     #[serde(default)]
     pub sync: SyncSettings,
@@ -301,6 +304,14 @@ host = "{host}"
 add = []
 # Files to record although they are on the default list, such as "*.pem".
 allow = []
+
+# Binary files, such as packages and databases, are recorded without their
+# content. "allow" names those to record with it, such as "*.mo" or
+# "/srv/some-tool/small.db". To change this, remove the # in front of the three
+# lines. Versions up to 1.0.0-alpha.11 do not know them.
+# [binary_files]
+# without_content = true
+# allow = []
 
 [output]
 # How much of one captured output is kept. A longer one loses its middle.

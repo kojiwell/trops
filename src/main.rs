@@ -17,10 +17,10 @@ use clap::{ArgGroup, Args, Parser, Subcommand};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use trops::add::add;
-use trops::changes::{Changes, ChangesError, Key, answer_look, rules_for_one};
+use trops::changes::{Changes, ChangesError, Key, answer_look, rules_for_one, rules_of};
 use trops::config::{Config, TropsDir};
 use trops::deletion::{self, Plan};
-use trops::files::full_path;
+use trops::files::{Found, full_path, look};
 use trops::git::Repo;
 use trops::history::Log;
 use trops::hook::{ClaudeCode, Work};
@@ -30,7 +30,7 @@ use trops::other_host;
 use trops::passed_on::{self, InvalidPassedOn};
 use trops::permission::Unsent;
 use trops::plugin::Plugin;
-use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
+use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Skipped, Target};
 use trops::removed::{self, Item, Removed, place_of};
 use trops::root::{Name, Root};
 use trops::running;
@@ -1128,8 +1128,19 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
             }
         };
         outln!("{} {result}", added.path.display());
-        if is_content_kept && NoContent::load(&dir)?.covers(&added.path)? {
-            outln!("Its later changes are recorded without the content, as for its directory.");
+        if is_content_kept {
+            let later = look(&added.path, &rules_of(&dir, home().as_deref())?);
+            let why = match later {
+                Ok(Found::File(file)) => match file.skipped {
+                    Some(Skipped::NoContent) => Some("as for its directory"),
+                    Some(Skipped::Binary) => Some("because it is binary"),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(why) = why {
+                outln!("Its later changes are recorded without the content, {why}.");
+            }
         }
         if removed::set(&dir, &[Item::File(added.path)], false)?.contains(&true) {
             outln!("From now on, its changes are recorded again.");

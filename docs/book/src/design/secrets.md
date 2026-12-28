@@ -5,6 +5,7 @@ Records spread to every host and are hard to remove from Git history, so secrets
 - **Command lines:** masked by the same rules as captured output. This matters most here, because every command is recorded automatically.
 - **Files:** recorded content is never altered, because masking would make the diffs wrong. Instead, files such as private keys and `/etc/shadow` are left out by default. See [the full list](log-format.md#files-left-out-by-default). For files that are not secret, but should not be copied, such as source code, there is [`trops no-content`](commands.md#recording-changes-without-the-content).
 - **Archives:** `*.tgz`, `*.tar.gz` and `*.zip` are left out by default too, because trops does not look into them. The record shows that the file changed, but trops cannot restore what was in it.
+- **Other binary files,** such as databases and compressed dumps, are recorded [without their content](commands.md#binary-files) too. A `.sql` dump is text, so its content is recorded.
 - **Before the first send,** trops [shows which files would be sent, and asks](sharing.md#before-the-first-send-decided).
 
 None of this is complete. Masking can miss a secret, and a secret inside an ordinary configuration file is still recorded.

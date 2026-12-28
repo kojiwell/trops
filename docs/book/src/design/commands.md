@@ -60,6 +60,7 @@ trops looks at the files that a command line names, before the command starts an
 - **Which files are not found:** those that the line does not name, such as files changed inside a script, or by `make` or `git pull`. Files that are opened inside an editor are found if [the editor reports them](../editors.md). Directories are not searched, and folders such as `/etc` are not watched. Record such a file with `trops add <file>`.
 - **Commands that only read**, such as `cat`, `less` and `tail`, are not checked. Otherwise a growing log would look as if `tail -f` had changed it.
 - **Files that only root can read** are read with `sudo -n`, which never asks for a password, and only when the command itself was started with `sudo`. If that fails, the file is recorded without its content. This happens before the first `sudo` in a while, because no password has been given yet. It also happens if root cannot run trops, because the program is in a closed home directory [on NFS](../sharing-records.md#what-to-watch-out-for). The shell then says so once. The settings for what is left out are read by the user and passed on, so root does not need `TROPS_DIR`. If even the directory is closed, trops cannot tell that a file was there, so it says that the file was modified.
+- **Binary files** are recorded [without their content](#binary-files), unless the settings allow it.
 - **Size:** files over 1 MB are recorded without their content. The same goes for the files after the first 20 MB of one command.
 - **After Ctrl-Z:** `fg` checks the files of the stopped command again.
 - **In the background:** for a command that ends with `&`, only what it changed before the next prompt is recorded.
@@ -263,6 +264,29 @@ Temporary files fill the records, above all when an AI works, and their content 
 - **`trops no-content list`** marks them with `(by default)`, and leaves out those that this host does not have.
 - **`$TMPDIR` is not used,** because it can be different in each shell. Then the same file would be treated in different ways.
 - Versions up to 1.0.0-alpha.8 record the content there, unless the user has added the directory.
+
+### Binary files
+
+Nobody can read the differences of packages, databases, compressed dumps and programs. They make the repository large, and a dump can hold private data. So binary files are recorded without their content, wherever they are. `trops log` shows `(modified, binary, user1:user1 0644)`.
+
+- **Which files are binary:** the content tells, not the name. A binary file has a zero byte. Text in UTF-16 has zero bytes too, so a file is text if it starts with the mark of UTF-16 (BOM) and can be read as such. Other encodings, such as Shift JIS, are text.
+- **`.sql` dumps are text,** and are recorded with their content. trops cannot tell a dump from a script. To leave them out, use `trops no-content add` for their directory, or put `"*.sql"` in `add` below `[secret_files]`.
+- **`trops add <file>`** records the content of this one version. Later changes have no content again.
+- **When a text becomes binary,** or the other way round, the text is still recorded with its content.
+- **What was recorded earlier stays,** also in the shared repository. `trops remove` deletes it.
+
+This is a rule of its own, apart from the list of `trops no-content`: that list is about places, and this rule is about what is in a file. To change it, edit `config.toml`:
+
+```toml
+[binary_files]
+without_content = true
+allow = ["*.mo", "/srv/some-tool/small.db"]
+```
+
+- **`allow`** names binary files to record with their content. The patterns are [those of the secret files](log-format.md#changing-the-list).
+- **`without_content = false`** records the content of all binary files.
+- **The other rules come first:** `allow` does not bring back the content of a secret file, of a file below a directory without content, or of one over 1 MB.
+- Versions up to 1.0.0-alpha.11 record the content of binary files. They do not know these settings, and refuse a `config.toml` with them.
 
 ## Tags
 

@@ -50,7 +50,7 @@ Send this? [y/N]
 - **In a script,** nobody can answer. `trops sync` then sends nothing, and ends with an error. If you want it to send, allow it with `trops sync --yes`, or together with the setup: `trops setup --remote <url> --yes`. The list is still printed.
 - **After that, trops does not ask again,** and new records are sent by themselves. After a change of the repository or the branch, it asks for the new one. One that was allowed before stays allowed.
 - **After an update from version 1.0.0-alpha.7 or older,** a host that has already sent its records goes on without a question.
-- **Look for archives.** Versions later than 1.0.0-alpha.7 record `*.tgz`, `*.tar.gz` and `*.zip` [without their content](design/log-format.md#files-left-out-by-default). Content that was recorded before is still there, and the list shows it.
+- **Look for archives.** Versions later than 1.0.0-alpha.7 record `*.tgz`, `*.tar.gz` and `*.zip` [without their content](design/log-format.md#files-left-out-by-default). Content that was recorded before is still there, and the list shows it. The same goes for [other binary files](design/commands.md#binary-files), such as databases, with versions later than 1.0.0-alpha.11.
 
 ## Use another branch than main
 

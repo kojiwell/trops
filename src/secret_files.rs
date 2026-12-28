@@ -201,13 +201,13 @@ fn has_wildcard(text: &str) -> bool {
 }
 
 #[derive(Clone, Copy)]
-enum Letters {
+pub(crate) enum Letters {
     AnyCase,
     SameCase,
 }
 
 /// Collects patterns, and turns them into patterns for real paths.
-struct Patterns<'a> {
+pub(crate) struct Patterns<'a> {
     home: &'a Path,
     letters: Letters,
     /// Without duplicates, because this runs for every command.
@@ -215,7 +215,7 @@ struct Patterns<'a> {
 }
 
 impl<'a> Patterns<'a> {
-    fn new(home: &'a Path, letters: Letters) -> Self {
+    pub(crate) fn new(home: &'a Path, letters: Letters) -> Self {
         Self {
             home,
             letters,
@@ -231,7 +231,7 @@ impl<'a> Patterns<'a> {
         self.add(pattern)
     }
 
-    fn add(&mut self, pattern: &str) -> Result<(), InvalidPattern> {
+    pub(crate) fn add(&mut self, pattern: &str) -> Result<(), InvalidPattern> {
         let full = with_contents(pattern);
         if let Some(below_home) = full.strip_prefix("~/") {
             self.add_below(self.home, below_home)
@@ -281,7 +281,7 @@ impl<'a> Patterns<'a> {
         Ok(())
     }
 
-    fn build(self) -> Result<GlobSet, InvalidPattern> {
+    pub(crate) fn build(self) -> Result<GlobSet, InvalidPattern> {
         let invalid = |error: globset::Error| InvalidPattern {
             pattern: error.glob().unwrap_or_default().to_owned(),
             reason: error.kind().to_string(),

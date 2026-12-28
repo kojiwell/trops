@@ -1,6 +1,7 @@
 //! The parts of trops that do not depend on the command line.
 
 pub mod add;
+pub mod binary_files;
 pub mod browse;
 pub mod capture;
 pub mod changes;
