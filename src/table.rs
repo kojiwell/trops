@@ -293,6 +293,7 @@ pub(crate) fn reason(skipped: &Skipped) -> String {
         Skipped::Unreadable => "unreadable",
         Skipped::TooLarge => "too large",
         Skipped::NoContent => "no content",
+        Skipped::Binary => "binary",
         Skipped::Other(reason) => &clean(reason),
     };
     format!(", {reason}")

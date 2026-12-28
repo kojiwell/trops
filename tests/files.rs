@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::Host;
+use trops::binary_files::{self, BinaryFiles};
 use trops::config::TropsDir;
 use trops::files::{FileError, Rules, Store, Version};
 use trops::git::Repo;
@@ -31,6 +32,12 @@ impl Setup {
         let root = existing_root(&dir, None).unwrap();
         let secret_files =
             SecretFiles::new(host.home.path(), dir.path(), &Settings::default()).unwrap();
+        // These tests are about how content is stored, also that of binary files.
+        let settings = binary_files::Settings {
+            without_content: false,
+            ..Default::default()
+        };
+        let binary_files = BinaryFiles::new(host.home.path(), &settings).unwrap();
         Self {
             host,
             dir,
@@ -38,6 +45,7 @@ impl Setup {
             rules: Rules {
                 secret_files,
                 no_content: NoContent::default(),
+                binary_files,
             },
         }
     }

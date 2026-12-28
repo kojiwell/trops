@@ -188,7 +188,12 @@ impl FileChange {
     /// Why there is no content, if this has nothing to do with the file itself.
     pub fn content_not_wanted(&self) -> Option<&Skipped> {
         let skipped = self.skipped.as_ref();
-        skipped.filter(|reason| matches!(reason, Skipped::NoContent | Skipped::Other(_)))
+        skipped.filter(|reason| {
+            matches!(
+                reason,
+                Skipped::NoContent | Skipped::Binary | Skipped::Other(_)
+            )
+        })
     }
 }
 
@@ -223,6 +228,8 @@ pub enum Skipped {
     TooLarge,
     /// In a directory on the list of `trops no-content`.
     NoContent,
+    /// A binary file, unless the settings allow it.
+    Binary,
     /// From a newer version of trops.
     #[serde(untagged)]
     Other(String),
@@ -236,6 +243,7 @@ impl fmt::Display for Skipped {
             Self::Unreadable => "cannot be read by this user",
             Self::TooLarge => "is larger than 1 MB",
             Self::NoContent => "is below a directory on the list of trops no-content",
+            Self::Binary => "is binary",
             Self::Other(reason) => {
                 return write!(
                     f,

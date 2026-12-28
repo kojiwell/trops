@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::binary_files::BinaryFiles;
 use crate::commit_message;
 use crate::config::{Config, TropsDir};
 use crate::git::{self, GitError, Repo};
@@ -63,6 +64,7 @@ pub struct FoundFile {
 pub struct Rules {
     pub secret_files: SecretFiles,
     pub no_content: NoContent,
+    pub binary_files: BinaryFiles,
 }
 
 /// If nothing in here changed, the file did not change.
@@ -139,17 +141,24 @@ pub fn look(path: &Path, rules: &Rules) -> io::Result<Found> {
         return skipped(&metadata, Skipped::Secret);
     }
     let is_too_large = content.len() as u64 > LIMIT;
-    if rules.no_content.covers(path)? {
-        return Ok(Found::File(Box::new(FoundFile {
+    // The hash still tells later whether the content changed.
+    let not_wanted = |reason| {
+        Ok(Found::File(Box::new(FoundFile {
             stat: Stat::new(&metadata),
             state: state(&metadata),
-            skipped: Some(Skipped::NoContent),
+            skipped: Some(reason),
             content: None,
             hash: (!is_too_large).then(|| git::blob_id(&content)),
-        })));
+        })))
+    };
+    if rules.no_content.covers(path)? {
+        return not_wanted(Skipped::NoContent);
     }
     if is_too_large {
         return skipped(&metadata, Skipped::TooLarge);
+    }
+    if rules.binary_files.leaves_out(path, &content) {
+        return not_wanted(Skipped::Binary);
     }
     Ok(Found::File(Box::new(FoundFile {
         stat: Stat::new(&metadata),

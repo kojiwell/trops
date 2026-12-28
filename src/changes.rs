@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::binary_files::{self, BinaryFiles};
 use crate::command_line::{Named, continues_a_job, may_name_files, named_files};
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::deletion;
@@ -618,13 +619,16 @@ fn stopped_by_ctrl_z() -> i32 {
 struct RuleSettings {
     secret_files: secret_files::Settings,
     no_content: NoContent,
+    binary_files: binary_files::Settings,
 }
 
 impl RuleSettings {
     fn read(dir: &TropsDir) -> Result<Self, ChangesError> {
+        let config = Config::read(&dir.config())?;
         Ok(Self {
-            secret_files: Config::read(&dir.config())?.secret_files,
+            secret_files: config.secret_files,
             no_content: NoContent::load(dir)?,
+            binary_files: config.binary_files,
         })
     }
 
@@ -634,6 +638,7 @@ impl RuleSettings {
         Ok(Rules {
             secret_files: SecretFiles::new(home, dir.path(), &self.secret_files)?,
             no_content: self.no_content.clone(),
+            binary_files: BinaryFiles::new(home, &self.binary_files)?,
         })
     }
 }
@@ -647,6 +652,10 @@ pub fn rules_for_one(dir: &TropsDir, home: Option<&Path>) -> Result<Rules, Chang
     let settings = RuleSettings {
         secret_files: Config::read(&dir.config())?.secret_files,
         no_content: NoContent::default(),
+        binary_files: binary_files::Settings {
+            without_content: false,
+            ..Default::default()
+        },
     };
     settings.rules(dir, home)
 }
@@ -831,10 +840,18 @@ mod tests {
         let dir = trops_dir(&place.join("closed/to/root"));
         fs::create_dir_all(place.join("real/quiet")).unwrap();
         std::os::unix::fs::symlink(place.join("real"), place.join("link")).unwrap();
-        let names = ["plain", "my.secret", "id.key", "real/quiet/f", "real/f"];
+        let names = [
+            "plain",
+            "my.secret",
+            "id.key",
+            "real/quiet/f",
+            "db",
+            "real/f",
+        ];
         for name in names {
             fs::write(place.join(name), name).unwrap();
         }
+        fs::write(place.join("db"), "a page\0").unwrap();
         let paths = names.map(|name| place.join(name).to_str().unwrap().to_owned() + "\0");
         let ask = |settings: &str| {
             let input = settings.to_owned() + &paths.concat();
@@ -846,11 +863,14 @@ mod tests {
         let settings = serde_json::json!({
             "secret_files": {"add": ["*.secret"], "allow": []},
             "no_content": {"listed": [], "places": [place.join("link/quiet")]},
+            "binary_files": {"without_content": true, "allow": []},
         });
         let (is_ok, output) = ask(&format!("{settings}\n"));
         assert!(is_ok);
         assert_eq!(output.matches(r#""skipped":"secret""#).count(), 2);
         assert_eq!(output.matches(r#""skipped":"no-content""#).count(), 1);
+        assert_eq!(output.matches(r#""skipped":"binary""#).count(), 1);
+        assert!(!output.contains("a page"));
         assert_eq!(output.matches(r#""skipped":null"#).count(), 2);
         assert!(output.contains("\nplain[") && output.ends_with("\nreal/f"));
 

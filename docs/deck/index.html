@@ -461,6 +461,7 @@ host2/</pre></div>
       <tr><td><b>SSH</b></td><td>Host keys, and everything in <code>~/.ssh/</code> except <code>config</code>, <code>known_hosts</code>, <code>authorized_keys</code> and <code>*.pub</code></td></tr>
       <tr><td><b>Keys and stores</b></td><td><code>*.key *.pem *.p12 *.pfx *.jks *.kdbx *.keytab</code>, private key directories under <code>/etc</code>, <code>~/.gnupg/</code></td></tr>
       <tr><td><b>Archives</b></td><td><code>*.tgz *.tar.gz *.zip</code>, because trops does not look for secrets in them</td></tr>
+      <tr><td><b>Binary files</b></td><td>Packages, databases, programs and compressed dumps, told by their content</td></tr>
       <tr><td><b>Saved logins</b></td><td><code>~/.netrc ~/.pgpass ~/.my.cnf ~/.git-credentials .env .env.*</code>, and login files of cloud and container tools</td></tr>
       <tr><td><b>Other</b></td><td>Shell history files, and the trops directory itself</td></tr>
       <tr><td><b>By content</b></td><td>Any file that contains a private key header, whatever its name</td></tr>

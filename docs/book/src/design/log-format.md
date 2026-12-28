@@ -54,8 +54,9 @@ A `file` record has a `skipped` field when a content ID is missing:
 | `unreadable` | the user was not allowed to read it |
 | `too-large` | it is over 1 MB |
 | `no-content` | it is below a directory [on the list](commands.md#recording-changes-without-the-content) of `trops no-content`, such as `/tmp` |
+| `binary` | it is [a binary file](commands.md#binary-files), and the settings do not allow it |
 
-A later version of trops can have more reasons. One that is not known is shown as it is. Versions up to 1.0.0-alpha.3 cannot do this: they leave out a line with `no-content`, and say that it could not be read.
+A later version of trops can have more reasons. One that is not known is shown as it is. Versions up to 1.0.0-alpha.3 cannot do this: they leave out a line with `no-content` or `binary`, and say that it could not be read.
 
 Example: a human session. Content IDs are shortened here; real records hold the full Git blob ID.
 
