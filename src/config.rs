@@ -112,6 +112,11 @@ impl TropsDir {
         self.0.join("state/removed.json")
     }
 
+    /// Which commands of this session changed such files.
+    pub fn not_recorded(&self, session: &SessionId) -> PathBuf {
+        self.0.join(format!("state/not-recorded/{session}.jsonl"))
+    }
+
     /// The directories below which no content is recorded.
     pub fn no_content(&self) -> PathBuf {
         self.0.join("state/no-content.json")

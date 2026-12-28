@@ -117,6 +117,7 @@ $TROPS_DIR/
 ├── state/shells/ # the process of the shell that records each session
 ├── state/captured/ # which commands trops capture has recorded itself
 ├── state/removed.json # files and directories that are not recorded any more
+├── state/not-recorded/ # which commands changed such files; only their IDs and the paths
 ├── state/deleted.json # what trops remove has deleted, if the records are shared
 ├── state/no-content.json # directories whose changes are recorded without the content
 ├── state/content-kept.json # default ones of these that the user has taken off
@@ -137,6 +138,7 @@ $TROPS_DIR/
 - A deleted file is removed from `files/`. Its versions stay in the history, unless [`trops remove`](commands.md#deleting-records) deletes its records.
 - In `files/`, a directory called `.git` is written as `_git`, because Git does not accept that name inside a repository.
 - In `state/removed.json`, a directory ends with `/`, and an entry that starts with `!` is recorded although it is below such a directory. Earlier versions ignore both kinds.
+- In `state/not-recorded/`, each session has a file with lines such as `{"of":"k7m2q9x4-5","path":"/home/user1/notes.txt"}`. `trops show` [reads it](commands.md#looking-at-one-record-or-one-file). Like everything in `state/`, it stays on this host and is never sent.
 - Logs are written in `live/` and copied into `repo/` at sync, because Git refuses to rebase while a log in the clone is being changed.
 - Logs and output are grouped by month, by the start of the session. Nothing is deleted automatically.
 

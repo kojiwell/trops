@@ -214,7 +214,7 @@ trops remove --keep-records notes.txt   # only stop recording it
 
 - **What is deleted:** every record of the file, and its recorded content. The file itself is not touched.
 - **It asks first,** because the records cannot be brought back. The question shows how many records and files it is about. `--yes` answers it in advance. Without a terminal and without `--yes`, nothing is deleted.
-- **From then on,** no change of the file is recorded, whoever makes it: a command, an editor or an AI.
+- **From then on,** no change of the file is recorded, whoever makes it: a command, an editor or an AI. If a command changes it, trops only remembers the ID of the command and the path, on this host, so that [`trops show`](#looking-at-one-record-or-one-file) can say so. This is never sent.
 - **A directory** counts with everything below it, also what does not exist any more. Files that are created there later are not recorded either. Another name of the same directory, through a link, counts as well.
 - **The commands stay.** trops says how many of them contain the name of a deleted file or directory. Kept output and notes stay, too.
 - **What was not sent yet** is gone completely, also from the Git history on this host. Content that another record still needs stays, for example if another file had the same.
@@ -586,6 +586,7 @@ If trops is not on in this shell, the first line says so. This is also the case 
 
 - In the session of the current shell, the number is enough: `trops show 12`. If trops is not on, a number is about the session that started last, as in `trops log`.
 - `--output` adds the output that was kept with `trops capture`.
+- If the command changed a file that was taken out with `trops remove`, a line below the fields says so: `notes.txt changed, but is not recorded any more (trops add)`. Without it, this would look like a change that trops has missed. The line only appears on the host where the command ran, and as long as the file is not recorded. Commands from versions up to 1.0.0-alpha.11 do not have it, and `--json` does not contain it.
 - With `--json`, the result is the same as from `trops log --json`, and each file record also has a `diff`. With `--output`, each output record also has its `text`.
 
 `trops diff` compares two versions of a file. The versions are the short content IDs that `trops log <file>` shows.
