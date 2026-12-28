@@ -351,6 +351,9 @@ impl Changes<'_> {
             Some((change.path.as_path(), Some(content)))
         });
         store.save(&old.collect::<Vec<_>>())?;
+        // Only the work itself gets the tags. The version before it can be from
+        // anyone.
+        let store = store.with_tags_of(self.session);
         let new = changes.iter().filter_map(|change| match &change.after {
             None => Some((change.path.as_path(), None)),
             Some(file) => Some((change.path.as_path(), Some(file.content.as_deref()?))),

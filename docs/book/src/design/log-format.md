@@ -131,7 +131,7 @@ $TROPS_DIR/
 - `root.json` is one line, such as `{"host":"host1","user":"user1","workspace":null}`. It is committed at setup.
 - Commits are made in the name of the OS user on the host, such as `user1@host1`. The name and email address in the user's own Git settings are not used.
 - Host and workspace names can have letters, digits, `-`, `_` and `.`. The domain of the host is left out.
-- All files that one command changed are committed together: first as they were before it, then as they are after it. The content is stored exactly as it is, without changing line ends.
+- All files that one command changed are committed together: first as they were before it, then as they are after it. The second commit has [the tags](commands.md#tags-and-the-issues-of-a-git-server-decided) in its message. The content is stored exactly as it is, without changing line ends.
 - Git does not tidy up the repository by itself, because this lost commits when it ran at the same time as the next commit.
 - A deleted file is removed from `files/`. Its versions stay in the history, unless [`trops remove`](commands.md#deleting-records) deletes its records.
 - In `files/`, a directory called `.git` is written as `_git`, because Git does not accept that name inside a repository.

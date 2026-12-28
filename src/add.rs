@@ -63,7 +63,7 @@ pub fn add_with(
     path: &Path,
 ) -> Result<Added, AddError> {
     let root = session::root(dir, session)?;
-    let store = Store::new(dir, &root);
+    let store = Store::new(dir, &root).with_tags_of(session);
     let path = full_path(path).map_err(|source| match source.kind() {
         io::ErrorKind::NotFound => AddError::Missing(path.to_owned()),
         _ => AddError::File(FileError::Io {

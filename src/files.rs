@@ -8,12 +8,14 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::TropsDir;
+use crate::commit_message;
+use crate::config::{Config, TropsDir};
 use crate::git::{self, GitError, Repo};
 use crate::no_content::NoContent;
-use crate::record::{FileState, Skipped};
+use crate::record::{FileState, SessionId, Skipped};
 use crate::root::Root;
 use crate::secret_files::SecretFiles;
+use crate::tags;
 use crate::users;
 
 #[derive(Debug, thiserror::Error)]
@@ -171,11 +173,25 @@ pub struct Version {
 pub struct Store<'a> {
     dir: &'a TropsDir,
     root: &'a Root,
+    /// For the messages of the commits.
+    tags: Vec<String>,
 }
 
 impl<'a> Store<'a> {
     pub fn new(dir: &'a TropsDir, root: &'a Root) -> Self {
-        Self { dir, root }
+        let tags = Vec::new();
+        Self { dir, root, tags }
+    }
+
+    /// Adds the tags that are set in the session to the messages from now on,
+    /// unless the user has turned this off. A record is worth more than its
+    /// message, so a problem here stops nothing.
+    pub fn with_tags_of(mut self, session: &SessionId) -> Self {
+        let config = Config::read(&self.dir.config());
+        if config.is_ok_and(|config| config.tags.in_commits) {
+            self.tags = tags::current(self.dir, session).unwrap_or_default();
+        }
+        self
     }
 
     /// Commits the content of the file as it is now, and says what it is.
@@ -233,10 +249,8 @@ impl<'a> Store<'a> {
             }
             places.push(place);
         }
-        let message = match files {
-            [(path, _)] => format!("Record {}", path.display()),
-            _ => format!("Record {} files", files.len()),
-        };
+        let files: Vec<&Path> = files.iter().map(|(path, _)| *path).collect();
+        let message = commit_message::new(&files, &self.tags);
         Ok(Repo::new(repo).commit(&places, &message)?)
     }
 

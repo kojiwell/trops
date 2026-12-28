@@ -276,6 +276,32 @@ Temporary files fill the records, above all when an AI works, and their content 
 - The `tag` record covers what the session has done up to then. What it does next has the tags that are set, so `trops tag 'app#13'` or `--clear` in that session ends the tag there.
 - For a session of another host, the tag is for all of its records, also later ones, because what is set there cannot be changed from here.
 
+### Tags and the issues of a Git server (Decided)
+
+The tags that are set are also in the message of the commit with a changed file:
+
+```text
+Record /etc/hosts
+
+Tags: owner/app#12
+```
+
+If the shared repository is on a server with issues, such as GitHub, the server can link this commit to the issue after a sync. The changed files then show up in the history of the issue by themselves.
+
+- **Which issue it is:** `#12` is an issue of the **shared repository with the records**, and not of the one with the code. `owner/app#12` is an issue of another repository on the same server. A short form such as `app#12` is good enough for trops, but probably not linked everywhere: GitHub only describes `#12`, `owner/app#12`, `GH-12` and the full address.
+- **Who sees it:** the path of the file, the tags and the link to the commit can be visible to those who can read the issue. The content of the file is only for those who can read the shared repository.
+- **One command is one entry,** also if it changed several files. The message then says `Record 2 files`. The version from before the command is a commit of its own, and has no tags, because it can be the work of someone else.
+- **Only changed files count.** Commits that send the logs or keep an output have no tags.
+- **Later changes of the tags** do not change commits that were made before.
+- **No issue is closed by this.** Servers close an issue if a word such as `fix` or `closes` stands in front of it. Tags that can be an issue therefore come first, so `fix` and `#12` become `Tags: #12, fix`. A tag that is such an instruction itself, such as `fix:#12` or `fixes#12`, is left out of the message. So are names with an `@` in front, which would notify that person, `#done` behind a key such as `PROJ-1`, and what is longer than 1000 bytes in total. The records always have all tags.
+- **The name of a file** is not in the message if it has such an instruction in it, or a line break. The message is then `Record a file`.
+- **To turn it off,** add this to `config.toml`. It counts for later commits. Versions up to 1.0.0-alpha.9 do not know this setting, and refuse the file:
+
+  ```toml
+  [tags]
+  in_commits = false
+  ```
+
 ### Take a tag off earlier work
 
 A tag that was given by mistake can be removed from an earlier record or session:
