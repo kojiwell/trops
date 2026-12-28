@@ -74,9 +74,12 @@ impl Work<'_> {
         let (exit, ms) = (command.exit, command.ms);
         let actor = session::actor(self.dir, self.session)?;
         let id = session::record_command(self.dir, self.session.clone(), actor.clone(), command)?;
-        let files = self.changes(key).after(&line, &cwd, exit, &actor, &id);
-        let ran_for = ms.map(Duration::from_millis);
-        output::attach(self.dir, &actor, &id, &line, ran_for)?;
+        let changes = self.changes(key);
+        // This goes away when the changes are recorded.
+        let called = changes.called_at();
+        let files = changes.after(&line, &cwd, exit, &actor, &id);
+        let started = ms.map(|ms| output::start(Duration::from_millis(ms), called));
+        output::attach(self.dir, &actor, &id, &line, started)?;
         match files {
             // Not every hook can be called before a command.
             Ok(_) | Err(ChangesError::NoBefore) => Ok(()),

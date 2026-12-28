@@ -27,8 +27,12 @@ use crate::session_log::{self, LogError};
 /// recognized. So this much more is read, and dropped after masking.
 const MARGIN: usize = 64 * 1024;
 
-/// The time between the end of a command and the start of its recording.
+/// The time between the end of a command and the start of its recording, if
+/// nothing better is known. On a busy computer, it can be much longer.
 const DELAY: Duration = Duration::from_millis(300);
+
+/// The times are rounded to milliseconds.
+const ROUNDING: Duration = Duration::from_millis(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum OutputError {
@@ -183,16 +187,23 @@ pub fn forget(dir: &TropsDir, session: &SessionId) -> Result<(), OutputError> {
     }
 }
 
-/// Records the output that was kept while this command ran.
+/// When a command started that has just ended, since 1970. `known` is what the
+/// shell or the hook before the command says.
+pub fn start(ran_for: Duration, known: Option<Duration>) -> Duration {
+    let latest = now().saturating_sub(ran_for + DELAY);
+    known.map_or(latest, |known| latest.min(known.saturating_sub(ROUNDING)))
+}
+
+/// Records the output that was kept since this command started.
 ///
-/// Some AI tools do not say how long that was. Then the newest outputs are
+/// Some AI tools do not say when that was. Then the newest outputs are
 /// taken, one for each `trops capture` in the line.
 pub fn attach(
     dir: &TropsDir,
     actor: &Actor,
     command: &RecordId,
     line: &str,
-    ran_for: Option<Duration>,
+    started: Option<Duration>,
 ) -> Result<(), OutputError> {
     let place = dir.waiting_output(&command.session);
     let entries = match fs::read_dir(&place) {
@@ -219,8 +230,7 @@ pub fn attach(
     // now. One in a script is only found by its time.
     let captures = line.matches("trops capture").count();
     let mut first = waiting.len().saturating_sub(captures);
-    if let Some(ran_for) = ran_for {
-        let started = now().saturating_sub(ran_for + DELAY);
+    if let Some(started) = started {
         first = first.min(waiting.partition_point(|(_, output)| output.time < started));
     }
     for (index, (path, output)) in waiting.into_iter().enumerate() {
@@ -228,7 +238,7 @@ pub fn attach(
         // because the shell keeps it out of its history.
         if index >= first {
             record(dir, actor, command, output.output)?;
-        } else if ran_for.is_none() {
+        } else if started.is_none() {
             continue;
         }
         fs::remove_file(&path).map_err(io_error(&path))?;

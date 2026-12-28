@@ -11,7 +11,10 @@
 if [ -n "${EPOCHREALTIME-}" ]; then
     __trops_ps0='${EPOCHREALTIME//[^0-9]/}'
 else
-    __trops_ps0='SECONDS*1000000'
+    # In whole seconds, but since 1970 like the other one.
+    printf -v __trops_clock '%(%s)T' -1
+    __trops_clock=$((__trops_clock - SECONDS))
+    __trops_ps0='(SECONDS+__trops_clock)*1000000'
 fi
 __trops_ps0='${__trops_empty:$((__trops_code=$?,__trops_ended='$__trops_ps0',0)):0}${__trops_mark#[^"${__trops_steps[__trops_count+1]:=$(__trops_ps0_step)}"]}${__trops_empty:$((__trops_count+=1,__trops_started='$__trops_ps0',0)):0}'
 
@@ -121,7 +124,7 @@ function __trops_read_step {
 # $2 is 1 if the next command is in the history already.
 function __trops_record_step {
     [ -z "$__trops_hidden" ] || return 0
-    __trops_record "$__trops_line" "$__trops_cwd" "$1" "$(((__trops_ended - __trops_started) / 1000))"
+    __trops_record "$__trops_line" "$__trops_cwd" "$1" "$(((__trops_ended - __trops_started) / 1000))" "$__trops_ended"
     if [ "$1" = 2 ] && __trops_is_error_next "$2"; then
         printf '%s\n' "trops: the exit code of this command is not known, because a syntax error came after it. 2 was recorded: $__trops_line" >&2
     fi
@@ -174,7 +177,7 @@ function __trops_prompt {
     fi
     local now=${EPOCHREALTIME-}
     now=${now//[^0-9]/}
-    __trops_ended=${now:-$((SECONDS * 1000000))}
+    __trops_ended=${now:-$(((SECONDS + __trops_clock) * 1000000))}
     local first_number=$__trops_number first_line=$__trops_line
     local __trops_hidden __trops_cwd
     __trops_read_step "$count"

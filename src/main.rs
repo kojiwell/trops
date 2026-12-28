@@ -370,6 +370,10 @@ enum Command {
         exit: i32,
         #[arg(long)]
         ms: u64,
+        /// When the command ended, in microseconds since 1970. Shells from
+        /// before an update leave it out
+        #[arg(long)]
+        ended: Option<u64>,
     },
     /// Used by the shell setup: keep the files that the command line from the
     /// input names, as they are before it runs
@@ -782,6 +786,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             cwd,
             exit,
             ms,
+            ended,
         } => {
             let line = read_line()?;
             let command = record::Command {
@@ -798,7 +803,10 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             // One of them must not stop the other.
             let files = changes(&dir, &session);
             let files = files.after(&line, Path::new(&cwd), exit, &actor, &id);
-            output::attach(&dir, &actor, &id, &line, Some(Duration::from_millis(ms)))?;
+            let ran_for = Duration::from_millis(ms);
+            let started = ended.map(|ended| Duration::from_micros(ended).saturating_sub(ran_for));
+            let started = output::start(ran_for, started);
+            output::attach(&dir, &actor, &id, &line, Some(started))?;
             if let Some(reason) = files? {
                 // The shell shows it once.
                 return Err(reason.into());
