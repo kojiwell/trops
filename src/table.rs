@@ -43,15 +43,7 @@ pub fn lines_to_choose(rows: &[Row], style: &Style) -> Lines {
         .zip(&cells)
         .map(|(h, c)| widest(h, c))
         .collect();
-    let line = |cells: &[&str], last: &str| {
-        let mut line = String::new();
-        for (cell, width) in cells.iter().zip(&widths) {
-            line.push_str(cell);
-            let space = width.saturating_sub(cell.width()) + GAP;
-            line.extend(std::iter::repeat_n(' ', space));
-        }
-        line + last
-    };
+    let line = |cells: &[&str], last: &str| line(&[cells, &[last]].concat(), &widths);
     let files = |row: &Row| {
         let paths = row.files.iter().map(|(_, file)| clean(&file.path));
         paths.collect::<Vec<_>>().join("  ")
@@ -299,6 +291,17 @@ pub(crate) fn reason(skipped: &Skipped) -> String {
     format!(", {reason}")
 }
 
+/// The cells below each other. The last one has no width.
+pub(crate) fn line(cells: &[&str], widths: &[usize]) -> String {
+    let mut line = String::new();
+    for (cell, width) in cells.iter().zip(widths) {
+        line.push_str(cell);
+        let space = width.saturating_sub(cell.width()) + GAP;
+        line.extend(std::iter::repeat_n(' ', space));
+    }
+    line + cells[widths.len()]
+}
+
 /// A simple table where only the last column can be cut. Below each line comes
 /// its text, if there is one.
 pub(crate) fn lines(
@@ -311,13 +314,8 @@ pub(crate) fn lines(
     let fixed: usize = widths.iter().map(|width| width + GAP).sum();
     let space = width.map(|width| width.saturating_sub(fixed).max(NARROW));
     let show = |cells: &[&str]| {
-        let mut line = String::new();
-        for (cell, width) in cells.iter().zip(widths) {
-            line.push_str(cell);
-            let space = width.saturating_sub(cell.width()) + GAP;
-            line.extend(std::iter::repeat_n(' ', space));
-        }
-        line.push_str(&cut_end(cells[widths.len()], space));
+        let last = cut_end(cells[widths.len()], space);
+        let line = line(&[&cells[..widths.len()], &[&last]].concat(), widths);
         line.trim_end().to_owned() + "\n"
     };
     let mut text = show(heads);

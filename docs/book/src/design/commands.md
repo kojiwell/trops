@@ -434,10 +434,11 @@ If an AI works on the task without its tag, `--tag` does not find that work. tro
 
 - **The list** starts at the newest row. Which rows it has, and in which order, is the same as without `-i`, and the other options work too, such as `trops log -i --tag 'app#12' --by ai`. What `trops log` says below the table comes after the end.
 - **The details** are what `trops show --output` shows, so an output that was kept is there too. They are only read when a row is opened.
+- **With a file,** such as `trops log -i /etc/hosts`, the list is [the history of this file](#the-history-of-a-file).
 - **The search** looks at everything in the row, also at what does not fit on the screen, and at the tags, the host and who did the work. Small and capital letters are the same.
 - **It only shows records.** Tags cannot be changed here, and nothing can be deleted.
 - **With `--unread`,** the list starts at the oldest row. All rows count as read when it is closed with `q`, but not after Ctrl-C.
-- **It needs a terminal** for the keyboard and the screen. Without one, or if `TERM` is `dumb`, there is an error. `--json`, `--markdown` and the history of a file cannot be used with it.
+- **It needs a terminal** for the keyboard and the screen. Without one, or if `TERM` is `dumb`, there is an error. `--json` and `--markdown` cannot be used with it.
 - **The terminal is as before afterwards,** also after an error or a signal. What was on the screen comes back.
 - **Nothing in a record can control the terminal.** Control characters are shown, such as `^[`. Those that change the direction of a text are replaced.
 - **No library:** trops does this with what it already uses. A library would not take care of the signals either.
@@ -522,6 +523,7 @@ TIME      ID          VERSION  CHANGE    COMMAND
 - **Version:** the start of the content ID. It is long enough to be different for each version of the file. The same content always has the same ID, which is also its Git blob ID. There is none for a deleted file, and for a file that was recorded without its content. The change then says why.
 - **Outside trops:** if the file was not the same before a change as after the one before, someone changed it while trops was off, or in a way that trops cannot see. These rows have no time, because it is not known.
 - `--diff` adds the difference of each change.
+- `-i` opens the history [on the whole screen](#choosing-a-row-on-the-whole-screen-decided), with the same lines. Enter on a change shows its command, with the difference of this file only. Other files that the command changed are named, and `trops show <ID>` shows everything. Enter on a line such as `(changed outside trops)` shows what changed there, and between which two records. `--diff` cannot be used with it.
 - `--session`, `--tag`, `--by`, `--since` and `--limit` choose changes. `--json` prints the file records, and with `--diff` also their differences.
 - `BY` is shown if an AI changed the file. An edit that it made without a command is shown as `(file)`.
 
@@ -538,7 +540,7 @@ trops diff /etc/hosts --host host2     # from the version of host2 to the file o
 - **It is what was recorded,** and not the file as it is on that host now. `trops diff` says when the version was recorded. A file that was never recorded is not listed. To get one, run `trops add <file>` there.
 - **A path** stands for the same full path on that host, also `.`, and also if there is no such directory here.
 - **Without content,** as for a secret file, there is no difference, and trops says why.
-- **Workspaces:** if that host uses them, `trops files` and `trops log` show the records of each one below its name, such as `Records of host2+lab`. `trops diff` takes the version that was recorded last, and names the others.
+- **Workspaces:** if that host uses them, `trops files` and `trops log` show the records of each one below its name, such as `Records of host2+lab`. With `trops log -i`, the name is in a column of the list. `trops diff` takes the version that was recorded last, and names the others.
 - **New records** are fetched first, as with `trops log`. If this is not possible, the ones that are already here are shown.
 - `trops files --json` adds `host` and `workspace`.
 - An unknown name is an error, which lists the hosts that are known.

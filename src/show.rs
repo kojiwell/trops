@@ -68,7 +68,7 @@ pub struct Style {
 }
 
 impl Style {
-    fn time(&self, time: Timestamp) -> String {
+    pub(crate) fn time(&self, time: Timestamp) -> String {
         let time = time.to_zoned_datetime(self.zone.clone());
         time.strftime("%Y-%m-%d %H:%M:%S %:z").to_string()
     }
@@ -94,6 +94,27 @@ impl Style {
 /// Every field of the record, and what changed in its files.
 pub fn record(
     row: &Row,
+    dir: &TropsDir,
+    style: &Style,
+    with_output: bool,
+) -> Result<String, ShowError> {
+    record_with(row, None, dir, style, with_output)
+}
+
+/// The same with the output, but what changed is only shown for one file. `file`
+/// is its record. The others are named.
+pub fn record_of_file(
+    row: &Row,
+    file: &RecordId,
+    dir: &TropsDir,
+    style: &Style,
+) -> Result<String, ShowError> {
+    record_with(row, Some(file), dir, style, true)
+}
+
+fn record_with(
+    row: &Row,
+    only: Option<&RecordId>,
     dir: &TropsDir,
     style: &Style,
     with_output: bool,
@@ -174,13 +195,22 @@ pub fn record(
             );
         }
     }
-    for (_, file) in &row.files {
+    let mut others = String::new();
+    for (id, file) in row.files.iter().map(|(record, file)| (&record.id, file)) {
         let shown = File::new(file);
+        if only.is_some_and(|only| only != id) {
+            others += &format!("{} {}\n", shown.path, shown.about);
+            continue;
+        }
         text += &format!("\n{} {}\n", shown.path, shown.about);
         text += &style.diff(&file_diff(file, repo)?);
         if let Some(reason) = file.content_not_wanted() {
             text += &format!("The content was not recorded, because the file {reason}.\n");
         }
+    }
+    if !others.is_empty() {
+        let id = &record.id;
+        text += &format!("\nOther files of this command. To see them: trops show {id}\n{others}");
     }
     for (_, output) in row.outputs.iter().filter(|_| with_output) {
         text += &format!("\nOutput ({} bytes", output.bytes);

@@ -43,7 +43,7 @@ use trops::table::{Style, lines_to_choose, table};
 use trops::tags::{self, Edit, TagName};
 use trops::unread::State;
 use trops::untagged;
-use trops::versions::{self, Diffs, History};
+use trops::versions::{self, Diffs, History, Part};
 use trops::view::{self, By, Filter, Row};
 use trops::{
     browse, capture, check, command_line, diff, export, file_list, history, hooked, output,
@@ -437,9 +437,11 @@ struct LogOptions {
     diff: bool,
     /// Choose a row on the whole screen, and see its details as trops show does
     ///
+    /// With a file, the details have only the difference of this file.
+    ///
     /// Up and down, or k and j, choose a row, and Enter opens it. / searches,
     /// and q goes back or ends.
-    #[arg(short, long, conflicts_with_all = ["file", "diff", "markdown", "json"])]
+    #[arg(short, long, conflicts_with_all = ["diff", "markdown", "json"])]
     interactive: bool,
     /// Only work with this tag
     #[arg(long)]
@@ -1704,17 +1706,48 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
             near: current_session()?.or_else(|| history::newest(&logs)),
         };
         let (repo, show) = (&repo, &show_style());
-        let diffs = options.diff.then_some(Diffs { repo, style: show });
-        let mut tables = Vec::new();
-        for (root, history) in roots.iter().zip(&histories) {
-            let of_root = |row: &&Row| versions::is_session_of(row.session, root);
-            let rows: Vec<Row> = rows.iter().filter(of_root).cloned().collect();
-            if !rows.is_empty() {
-                let table = versions::table(history, &rows, &style, diffs.as_ref())?;
+        let of_roots: Vec<Vec<Row>> = roots
+            .iter()
+            .map(|root| {
+                let of_root = |row: &&Row| versions::is_session_of(row.session, root);
+                rows.iter().filter(of_root).cloned().collect()
+            })
+            .collect();
+        let parts = roots.iter().zip(&histories).zip(&of_roots);
+        let parts = parts.filter(|(_, rows)| !rows.is_empty());
+        let part = |name, history, rows| Part {
+            name,
+            history,
+            rows,
+        };
+        if options.interactive {
+            let has_names = host.is_some() && other_host::has_workspaces(&roots);
+            let parts: Vec<Part> = parts
+                .map(|((root, history), rows)| {
+                    let name = if has_names {
+                        root.folder()
+                    } else {
+                        String::new()
+                    };
+                    part(name, history, rows)
+                })
+                .collect();
+            let (lines, steps) = versions::lines_to_choose(&parts, &style);
+            let details = |line: usize| {
+                let text = versions::details(&logs, &steps[line], &dir, show);
+                text.unwrap_or_else(|error| format!("trops: {error}"))
+            };
+            browse::browse(lines, false, show.colours, details)?;
+        } else {
+            let diffs = options.diff.then_some(Diffs { repo, style: show });
+            let mut tables = Vec::new();
+            for ((root, history), rows) in parts {
+                let part = part(String::new(), history, rows);
+                let table = versions::table(part, &style, diffs.as_ref())?;
                 tables.push(heading(host, &roots, root) + &table);
             }
+            print(&tables.join("\n"))?;
         }
-        print(&tables.join("\n"))?;
     }
     if host.is_none() && Removed::load(&dir)?.contains(&path) {
         errln!("This file is not recorded any more. To record it again: trops add");
