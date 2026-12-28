@@ -21,7 +21,7 @@ trops is on after this login with SSH. Session: p3w8d5nh, tags: app#12
      SendEnv LC_TROPS
    ```
 
-3. If trops is on, run `trops off` and `trops on`. trops looks at this file only when it is turned on, so a change counts from the next `trops on`.
+3. If this terminal was opened before you updated trops, open a new one. If trops is on, run `trops off` and `trops on`. trops looks at this file only when it is turned on, so a change counts from the next `trops on`.
 
 That is all. trops has no setting of its own for this. If the line is there, it keeps the session and its tags in the variable `LC_TROPS`. SSH passes that on, and trops on the other host reads it. Without the line, the variable does not exist.
 

@@ -37,6 +37,13 @@ eval "$(trops shell-init bash)"   # in ~/.bashrc
 - If trops cannot record a command, it says so once, and the shell goes on as usual.
 - If the older trops is active in the shell, the new one does not start, and says why.
 
+### A shell from before an update (Decided)
+
+A shell reads the setup once, at its start. After an update of trops, it goes on with the old one until it is closed. Newer features can then be missing in it, and `trops off` and `trops on` do not help. So `trops on` and `trops status` warn, and say to open a new terminal. Recording goes on as before.
+
+- **How trops knows it:** the setup passes a part of the hash of its own content to the program in `TROPS_SHELL_SETUP`, and the program compares it with the one that it would print now. An update that does not change the setup gives no warning.
+- **Setups from versions up to 1.0.0-alpha.12** do not say what they are, so they count as old. With one from 1.0.0-alpha.9 or older, only `trops status` warns, while trops is on.
+
 ### After a login with SSH
 
 If trops is on in a shell, a login with a plain `ssh host2` turns trops on there, with the same tags. [Going on with a tag on another host](../ssh.md) describes the setup.
@@ -570,6 +577,7 @@ SSH:       a login turns trops on there, with the same tags
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
 - Without a shared repository, `Shared` says so, and `Branch` and `Sync` are left out.
 - A warning is added on the error output if the directory was set up on another host. See [Hosts with the same home directory](../sharing-records.md#hosts-with-the-same-home-directory).
+- Another warning is added if [the shell was opened before an update](#a-shell-from-before-an-update-decided) of trops.
 - Another warning is added if the plugin for Claude Code and trops [do not fit together](#the-version-of-the-plugin).
 
 Below it are the AI sessions of this host that a person may want to tag:

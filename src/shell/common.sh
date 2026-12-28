@@ -4,6 +4,8 @@ if [ -n "${TROPS_SID-}" ]; then
 else
 
 __trops_program=@TROPS@
+# Tells trops if this shell is from before an update.
+__trops_setup=@SETUP@
 
 function trops {
     # Some tools, such as AI agents, copy the functions of a shell into their
@@ -17,7 +19,7 @@ function trops {
         off) shift; __trops_off "$@" ;;
         # TROPS_SESSION alone does not tell, because a shell inside this one
         # has it too and does not record.
-        status) shift; "$__trops_program" status ${__trops_session:+--on} "$@" ;;
+        status) shift; TROPS_SHELL_SETUP=$__trops_setup "$__trops_program" status ${__trops_session:+--on} "$@" ;;
         capture)
             case "${2-}" in
                 --last) TROPS_PROMPT_LINES=$(__trops_prompt_lines) "$__trops_program" "$@" ;;
@@ -63,7 +65,7 @@ function __trops_on {
 function __trops_start {
     __trops_hooks_on || return
     local answer
-    if ! answer=$("$__trops_program" on --print-session --for-shell "$@"); then
+    if ! answer=$(TROPS_SHELL_SETUP=$__trops_setup "$__trops_program" on --print-session --for-shell "$@"); then
         __trops_hooks_off
         return 1
     fi
