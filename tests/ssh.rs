@@ -12,6 +12,12 @@ use trops::record::{Details, Record, Session};
 
 const PASSED_ON: &str = r#"k7m2q9x4:["app#12","b"]"#;
 
+/// Tells SSH to pass the value on, as the user would.
+fn set_up_ssh(host: &Host, config: &str) {
+    fs::create_dir_all(host.home.path().join(".ssh")).unwrap();
+    fs::write(host.home.path().join(".ssh/config"), config).unwrap();
+}
+
 /// Adds a program that prints what `ssh` would pass on from this shell.
 fn add_show(host: &Host) -> String {
     let show = host.home.path().join("show");
@@ -58,6 +64,7 @@ fn session(log: &[Record]) -> &Session {
 fn the_value_follows_the_tags() {
     for shell in SHELLS {
         let host = Host::new();
+        set_up_ssh(&host, "Host *\n  SendEnv LC_TROPS\n");
         let show = add_show(&host);
         let other = format!("sh -c '\"{TROPS}\" tag --id $TROPS_SESSION other' >/dev/null");
 
@@ -88,11 +95,75 @@ fn the_value_follows_the_tags() {
     }
 }
 
+/// Many systems pass on all of `LC_*`, so it must not exist there at all.
+#[test]
+fn without_the_name_in_the_users_ssh_configuration_there_is_no_value() {
+    for shell in SHELLS {
+        for config in [
+            None,
+            Some("Host *\n  SendEnv LANG LC_*\n"),
+            Some("# SendEnv LC_TROPS\n"),
+            Some("SendEnv -LC_TROPS\n"),
+        ] {
+            let host = Host::new();
+            let show = add_show(&host);
+            if let Some(config) = config {
+                set_up_ssh(&host, config);
+            }
+            // At the prompt too, and if the shell exports all it sets.
+            let at_prompt = match shell {
+                "zsh" => format!("at_prompt() {{ {show}; }}; precmd_functions+=(at_prompt)"),
+                _ => format!("PROMPT_COMMAND+=$'\\n{show}'"),
+            };
+
+            let run = host.shell(
+                shell,
+                &format!("set -a\ntrops on\n{at_prompt}\n{show}\ntrops tag a; {show}\n{show}"),
+            );
+
+            let shown: Vec<_> = run.out.lines().filter(|l| l.starts_with('<')).collect();
+            assert!(shown.len() >= 6, "{shell}: {}", run.out);
+            assert!(
+                shown.iter().all(|l| *l == "<none>"),
+                "{shell}, {config:?}: {shown:?}"
+            );
+            assert_eq!(host.logs()[0].last().unwrap().tags, ["a"], "{shell}");
+
+            // The other side of a login only takes the value.
+            let (shown, mut screen) = shown_at_login(&host, shell, &from_ssh(PASSED_ON), "");
+            assert_contains(&shown, "tags: app#12, b");
+            screen.type_keys(&format!("{show}\r"));
+            screen.wait_for("<none>");
+        }
+    }
+}
+
+/// It is looked up when trops is turned on.
+#[test]
+fn a_change_of_the_ssh_configuration_counts_from_the_next_trops_on() {
+    for shell in SHELLS {
+        let host = Host::new();
+        let show = add_show(&host);
+        let run = host.shell(
+            shell,
+            &format!(
+                "trops on\nmkdir .ssh; echo SendEnv LC_TROPS >.ssh/config\n{show}\n\
+                 trops off\ntrops on\n{show}\nrm .ssh/config\ntrops off; trops on\n{show}"
+            ),
+        );
+        let shown: Vec<_> = run.out.lines().filter(|l| l.starts_with('<')).collect();
+        assert_eq!(shown.len(), 3, "{shell}: {}", run.err);
+        assert_eq!((shown[0], shown[2]), ("<none>", "<none>"), "{shell}");
+        assert!(shown[1].ends_with(":[]>"), "{shell}: {shown:?}");
+    }
+}
+
 /// Someone else changes the tags while the shell waits for a command.
 #[test]
 fn the_value_is_right_at_the_start_of_a_command() {
     for shell in SHELLS {
         let host = Host::new();
+        set_up_ssh(&host, "Host *\n  SendEnv LC_TROPS\n");
         let show = add_show(&host);
         let mut screen = terminal(&host, shell);
         let id = host.logs()[0][0].id.session.to_string();
@@ -118,6 +189,7 @@ fn the_value_is_right_at_the_start_of_a_command() {
 fn a_login_turns_trops_on_with_the_tags() {
     for shell in SHELLS {
         let host = Host::new();
+        set_up_ssh(&host, "Host *\n  SendEnv LC_TROPS\n");
         let show = add_show(&host);
 
         let (shown, mut screen) = shown_at_login(&host, shell, &from_ssh(PASSED_ON), "");

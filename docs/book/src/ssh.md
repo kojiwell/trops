@@ -21,9 +21,9 @@ trops is on after this login with SSH. Session: p3w8d5nh, tags: app#12
      SendEnv LC_TROPS
    ```
 
-   With `Host host2` instead of `Host *`, it is only for that host.
+3. If trops is on, run `trops off` and `trops on`. trops looks at this file only when it is turned on, so a change counts from the next `trops on`.
 
-That is all. trops has no setting for this. It keeps the session and its tags in the variable `LC_TROPS`, SSH passes it on, and trops on the other host reads it.
+That is all. trops has no setting of its own for this. If the line is there, it keeps the session and its tags in the variable `LC_TROPS`. SSH passes that on, and trops on the other host reads it. Without the line, the variable does not exist.
 
 **If nothing happens,** the SSH server may not accept the variable. Many accept all names that start with `LC_`. For the others, an administrator has to add this to `/etc/ssh/sshd_config` and reload the server:
 
@@ -31,20 +31,34 @@ That is all. trops has no setting for this. It keeps the session and its tags in
 AcceptEnv LC_TROPS
 ```
 
-To see what arrives, run `ssh host2 'echo $LC_TROPS'` while trops is on.
+To see what arrives, run `ssh host2 'echo $LC_TROPS'` while trops is on. If it is empty, look at `echo $LC_TROPS` here first.
 
-## If your system passes on all of `LC_*`
+The line has to name `LC_TROPS` itself, in your own `~/.ssh/config` or in a file that it includes. The setting of your system does not count: on macOS, Debian and Ubuntu, for example, `/etc/ssh/ssh_config` has `SendEnv LANG LC_*`. You did not choose that, so trops sets nothing because of it.
 
-On some systems, such as Debian and Ubuntu, `/etc/ssh/ssh_config` already has `SendEnv LANG LC_*`. There, it works without the line above. This also means that every SSH server that you log in to while trops is on receives your tags and the session ID.
+## Only for some hosts
 
-`SendEnv -LC_TROPS` in your own file does not help, because SSH reads the file of the system later. To pass nothing on, add this to `~/.ssh/config`:
+trops looks for the line, but not for which hosts it is. So the variable exists as soon as the line is anywhere in the file, and SSH decides who gets it. Look at what your system does:
 
-```text
-Host *
-  SetEnv LC_TROPS=
+```sh
+ssh -G host3 | grep -i '^sendenv'
 ```
 
-`SetEnv` needs OpenSSH 7.8 or later.
+- **If `LC_*` is not in the list,** `Host host2` instead of `Host *` is enough. The other hosts get nothing.
+- **If `LC_*` is in the list,** as on macOS, Debian and Ubuntu, all other hosts get the variable too. `SendEnv -LC_TROPS` does not help, because it cannot take a name out of `LC_*`. Overwrite the value for the others:
+
+  ```text
+  Host host2
+    SendEnv LC_TROPS
+
+  Host * !host2
+    SetEnv LC_TROPS=
+  ```
+
+  trops is then not turned on there. **But SSH still sends the value to these servers,** and the empty one after it. Shells and programs there do not see it, but the server itself could log it.
+
+If the other servers must not receive the value at all, an administrator has to take `LC_*` out of `/etc/ssh/ssh_config`. For a single login, `env -u LC_TROPS ssh host3` sends nothing.
+
+`SetEnv` needs OpenSSH 7.8 or later. SSH uses only the first `SetEnv` line that fits a host, so put all variables for it in one line.
 
 ## What to know
 
@@ -53,7 +67,7 @@ Host *
 - **Only a login is recorded.** `ssh host2 some-command`, `scp`, `sftp` and `rsync` start no session, and print nothing more than before.
 - **The workspace is not passed on.** The records on the other host go to the ones without a workspace. To use a workspace, run `trops off` and `trops on <workspace>` there.
 - **tmux on the other host:** trops is on in the shell of the login, and not in the windows of tmux. This is the same for a tmux that already runs and for a new one. Run `trops on` in a window to record it.
-- **To a third host:** it works in the same way if the line is also in `~/.ssh/config` on the second one. The third host then gets the session of the second one.
+- **To a third host:** it works in the same way if the line is also in `~/.ssh/config` on the second one. The third host then gets the session of the second one. Without the line, the second host only takes the tags, and passes nothing on.
 - **`trops on` in the startup file** can stay. It has nothing to do after such a login.
 - **The line of trops in the startup file** should come after the lines that set `PROMPT_COMMAND` or `HISTCONTROL`, because trops is turned on in that place.
 

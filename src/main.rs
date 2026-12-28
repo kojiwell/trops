@@ -47,7 +47,7 @@ use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
 use trops::{
     capture, check, command_line, diff, export, file_list, history, hooked, output, session,
-    session_log, setup, shell, sync, tmux,
+    session_log, setup, shell, ssh_config, sync, tmux,
 };
 
 /// Like `println!`, but it is fine if the reader stops early, such as `head`. The
@@ -73,8 +73,8 @@ struct Cli {
 enum Command {
     /// Start recording in this shell (alias: ontrops)
     ///
-    /// With `SendEnv LC_TROPS` in ~/.ssh/config, a login with SSH from this shell
-    /// also turns trops on there, with the same tags.
+    /// With `SendEnv LC_TROPS` in your ~/.ssh/config, a login with SSH from this
+    /// shell also turns trops on there, with the same tags.
     On {
         /// Use the records of this workspace
         workspace: Option<Name>,
@@ -93,7 +93,7 @@ enum Command {
         #[arg(long)]
         print_session: bool,
         /// Used by the shell setup: also print the tags, and the file that they
-        /// are in from now on
+        /// are in from now on, or `-` if SSH is not set up to pass them on
         #[arg(long, hide = true, requires = "print_session")]
         for_shell: bool,
         /// Used by the shell setup: take the tags from LC_TROPS
@@ -554,7 +554,10 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             outln!("{id}");
             if for_shell {
                 outln!("{}", tags::current(&dir, &id)?.join(", "));
-                outln!("{}", dir.tags(&id).display());
+                match home().is_some_and(|home| ssh_config::passes_on(&home)) {
+                    true => outln!("{}", dir.tags(&id).display()),
+                    false => outln!("-"),
+                }
             }
         }
         // A program cannot change the shell that started it, so these two are

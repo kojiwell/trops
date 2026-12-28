@@ -71,6 +71,12 @@ function __trops_start {
     answer=${answer#*$'\n'}
     tags=${answer%%$'\n'*}
     __trops_tags_file=${answer#*$'\n'}
+    # Nothing is passed on if the SSH configuration of the user does not say so.
+    # A value from the login before must not stay either.
+    if [ "$__trops_tags_file" = - ]; then
+        __trops_tags_file=
+        unset LC_TROPS
+    fi
     # Not exported, because a shell started from here does not record by itself.
     __trops_session=$id
     export TROPS_SESSION=$id
@@ -83,14 +89,14 @@ function __trops_start {
     __trops_pass_on
 }
 
-# Sets LC_TROPS to the session and its tags as they are now. SSH passes it on if
-# the user has set that up, and trops on the other host reads it. The format is
-# in src/passed_on.rs.
+# Sets LC_TROPS to the session and its tags as they are now, if the user has set
+# up SSH to pass it on. trops on the other host reads it. The format is in
+# src/passed_on.rs.
 #
 # This runs before each command, because the tags can also be changed from
 # elsewhere. So it must not start a program.
 function __trops_pass_on {
-    [ -n "${__trops_session-}" ] || return 0
+    [ -n "${__trops_tags_file-}" ] || return 0
     local tags=
     # The file has no line break at its end, so `read` reports a failure.
     [ ! -r "$__trops_tags_file" ] || IFS= read -r tags <"$__trops_tags_file" || :

@@ -9,7 +9,8 @@
 # text with := in an element that is not set yet. To hide that text, it stands
 # in a pattern that removes the one character of __trops_mark.
 #
-# LC_TROPS is also set there. __trops_prompt has exported it without a value.
+# LC_TROPS is also set there, if SSH passes it on. __trops_prompt has exported it
+# without a value.
 if [ -n "${EPOCHREALTIME-}" ]; then
     __trops_ps0='${EPOCHREALTIME//[^0-9]/}'
 else
@@ -18,7 +19,7 @@ else
     __trops_clock=$((__trops_clock - SECONDS))
     __trops_ps0='(SECONDS+__trops_clock)*1000000'
 fi
-__trops_ps0='${__trops_empty:$((__trops_code=$?,__trops_ended='$__trops_ps0',0)):0}${__trops_mark#[^"${__trops_steps[__trops_count+1]:=$(__trops_ps0_step)}${LC_TROPS:=${__trops_steps[__trops_count+1]%% *}}"]}${__trops_empty:$((__trops_count+=1,__trops_started='$__trops_ps0',0)):0}'
+__trops_ps0='${__trops_empty:$((__trops_code=$?,__trops_ended='$__trops_ps0',0)):0}${__trops_mark#[^"${__trops_steps[__trops_count+1]:=$(__trops_ps0_step)}${__trops_tags_file:+${LC_TROPS:=${__trops_steps[__trops_count+1]%% *}}}"]}${__trops_empty:$((__trops_count+=1,__trops_started='$__trops_ps0',0)):0}'
 
 function __trops_hooks_on {
     if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404)); then
@@ -108,7 +109,7 @@ function __trops_ps0_step {
     [ -z "$is_hidden" ] || visible_line=
     __trops_before "$visible_line" "$cwd"
     __trops_pass_on
-    printf '%s' "$LC_TROPS $is_hidden:${__trops_warned-}:$__trops_number:${#cwd}:$cwd$__trops_line"
+    printf '%s' "${LC_TROPS-} $is_hidden:${__trops_warned-}:$__trops_number:${#cwd}:$cwd$__trops_line"
 }
 
 # Sets what was known before command $1 of this prompt.
@@ -175,7 +176,7 @@ function __trops_forget_repeated {
 function __trops_prompt {
     local code=$? count=${__trops_count:-0}
     # The next command gets the value that is right then.
-    [ -z "${__trops_session-}" ] || export LC_TROPS=
+    [ -z "${__trops_tags_file-}" ] || export LC_TROPS=
     if ((count == 0)); then
         __trops_steps=()
         return "$code"

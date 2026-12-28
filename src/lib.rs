@@ -34,6 +34,7 @@ pub mod setup;
 pub mod shell;
 pub mod show;
 pub mod since;
+pub mod ssh_config;
 pub mod sync;
 pub mod table;
 pub mod tags;
