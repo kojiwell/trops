@@ -1,18 +1,19 @@
 //! The history of one file: every recorded change, and its versions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use jiff::Timestamp;
 
+use crate::config::TropsDir;
 use crate::diff;
 use crate::git::Repo;
 use crate::history::Log;
 use crate::record::{Actor, Change, Details, FileChange, FileState, Record, RecordId, Session};
 use crate::root::Root;
 use crate::show::{self, ShowError};
-use crate::table::{self, Times, clean, reason, who, widest};
-use crate::view::Row;
+use crate::table::{self, Lines, Times, clean, reason, who, widest};
+use crate::view::{self, Row};
 
 /// How much of a content ID is shown at least.
 const SHORT: usize = 7;
@@ -29,6 +30,13 @@ pub struct Entry<'a> {
     pub gap: Option<Gap<'a>>,
 }
 
+impl<'a> Entry<'a> {
+    /// As in `trops log`, the files have the ID of their command.
+    fn shown_id(&self) -> &'a RecordId {
+        self.file.of.as_ref().unwrap_or(&self.record.id)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gap<'a> {
     /// The file was there before it was recorded for the first time.
@@ -41,6 +49,18 @@ pub enum Gap<'a> {
     /// The change before was recorded without the content, and this one shows
     /// it again. Nobody knows whether it changed in between.
     Content(&'a FileState),
+}
+
+impl Gap<'_> {
+    fn what(&self) -> &'static str {
+        match self {
+            Self::First(_) => "before the first record",
+            Self::Content(_) => "before, with its content",
+            Self::Outside { to: None, .. } => "deleted outside trops",
+            Self::Outside { from: None, .. } => "created outside trops",
+            Self::Outside { .. } => "changed outside trops",
+        }
+    }
 }
 
 /// One state of the file.
@@ -268,72 +288,113 @@ pub struct Diffs<'a> {
     pub style: &'a show::Style,
 }
 
-/// The history as a table. `shown` are the chosen records.
-pub fn table(
-    history: &History,
-    shown: &[Row],
-    style: &table::Style,
-    diffs: Option<&Diffs>,
-) -> Result<String, ShowError> {
-    let ids: Vec<&RecordId> = shown.iter().map(|row| &row.record.id).collect();
-    let entries = history.entries.iter();
-    let entries: Vec<&Entry> = entries
-        .filter(|entry| ids.contains(&&entry.record.id))
-        .collect();
-    let times: Vec<Timestamp> = entries.iter().map(|entry| entry.record.time).collect();
+/// The history of the file in one root, and which of its changes are shown.
+pub struct Part<'h, 'a> {
+    /// Said on each line, if it is not empty.
+    pub name: String,
+    pub history: &'h History<'a>,
+    pub rows: &'h [Row<'a>],
+}
+
+/// A line of the history: a recorded change, or what trops did not see before
+/// it.
+#[derive(Debug, Clone, Copy)]
+pub struct Step<'h, 'a> {
+    history: &'h History<'a>,
+    /// Its place in the history.
+    index: usize,
+    gap: Option<Gap<'a>>,
+}
+
+impl<'h, 'a> Step<'h, 'a> {
+    fn entry(&self) -> &'h Entry<'a> {
+        &self.history.entries[self.index]
+    }
+}
+
+struct Columns<'h, 'a> {
+    heads: Vec<&'static str>,
+    lines: Vec<Vec<String>>,
+    widths: Vec<usize>,
+    /// What each line is about.
+    steps: Vec<Step<'h, 'a>>,
+}
+
+fn columns<'h, 'a>(parts: &[Part<'h, 'a>], style: &table::Style) -> Columns<'h, 'a> {
+    let mut found = Vec::new();
+    for part in parts {
+        let ids: HashSet<&RecordId> = part.rows.iter().map(|row| &row.record.id).collect();
+        let entries = part.history.entries.iter().enumerate();
+        let entries = entries.filter(|(_, entry)| ids.contains(&entry.record.id));
+        found.extend(entries.map(|(index, entry)| (part, index, entry)));
+    }
+    let times: Vec<Timestamp> = found.iter().map(|(.., entry)| entry.record.time).collect();
     let times = Times::new(&times, style);
-    let is_near = ids
+    let is_near = found
         .iter()
-        .all(|id| Some(&id.session) == style.near.as_ref());
-    let is_ai = |entry: &&Entry| entry.record.actor != Actor::Human;
-    let has_ai = entries.iter().any(is_ai);
+        .all(|(.., entry)| Some(&entry.record.id.session) == style.near.as_ref());
+    let has_ai = found
+        .iter()
+        .any(|(.., entry)| entry.record.actor != Actor::Human);
 
     let mut lines: Vec<Vec<String>> = Vec::new();
-    let mut texts = Vec::new();
-    for entry in &entries {
-        if let Some(gap) = &entry.gap {
-            let (state, what) = match *gap {
-                Gap::First(state) => (Some(state), "(before the first record)"),
-                Gap::Content(state) => (Some(state), "(before, with its content)"),
-                Gap::Outside { to: None, .. } => (None, "(deleted outside trops)"),
-                Gap::Outside { from: None, to } => (to, "(created outside trops)"),
-                Gap::Outside { to, .. } => (to, "(changed outside trops)"),
+    let mut steps = Vec::new();
+    for (part, index, entry) in found {
+        let history = part.history;
+        let step = |gap| Step {
+            history,
+            index,
+            gap,
+        };
+        if let Some(gap) = entry.gap {
+            let state = match gap {
+                Gap::First(state) | Gap::Content(state) => Some(state),
+                Gap::Outside { to, .. } => to,
             };
-            let about = match *gap {
-                Gap::Outside { from, to } => metadata(from, to),
+            let about = match gap {
+                Gap::Outside { from, to } => clean(&metadata(from, to)),
                 Gap::First(_) | Gap::Content(_) => String::new(),
             };
             let empty = String::new;
-            let version = history.version(state);
-            lines.push(vec![empty(), empty(), version, about, empty(), what.into()]);
-            texts.push(match (diffs, *gap) {
-                (Some(diffs), Gap::Outside { from, to }) => diffs.between(from, to)?,
-                _ => String::new(),
-            });
+            lines.push(vec![
+                part.name.clone(),
+                empty(),
+                empty(),
+                history.version(state),
+                about,
+                empty(),
+                format!("({})", gap.what()),
+            ]);
+            steps.push(step(Some(gap)));
         }
-        // As in `trops log`, the files have the ID of their command.
-        let id = entry.file.of.as_ref().unwrap_or(&entry.record.id);
+        let id = entry.shown_id();
         lines.push(vec![
+            part.name.clone(),
             times.show(entry.record.time),
             match is_near {
                 true => id.number.to_string(),
                 false => id.to_string(),
             },
             history.version(entry.file.after.as_ref()),
-            change(entry.file),
+            clean(&change(entry.file)),
             match &entry.record.actor {
                 _ if !has_ai => String::new(),
                 actor => clean(who(actor)),
             },
             clean(entry.command.unwrap_or("(file)")),
         ]);
-        texts.push(match diffs {
-            Some(diffs) => diffs.style.diff(&show::file_diff(entry.file, diffs.repo)?),
-            None => String::new(),
-        });
+        steps.push(step(None));
     }
 
-    let mut heads = vec!["TIME", "ID", "VERSION", "CHANGE", "BY", "COMMAND"];
+    let mut heads = vec![
+        "RECORDS OF",
+        "TIME",
+        "ID",
+        "VERSION",
+        "CHANGE",
+        "BY",
+        "COMMAND",
+    ];
     for column in (0..heads.len() - 1).rev() {
         if lines.iter().all(|line| line[column].is_empty()) {
             heads.remove(column);
@@ -342,13 +403,144 @@ pub fn table(
             }
         }
     }
-    let widths: Vec<usize> = (0..heads.len() - 1)
-        .map(|column| {
-            let cells: Vec<String> = lines.iter().map(|line| line[column].clone()).collect();
-            widest(heads[column], &cells)
-        })
+    let widths = (0..heads.len() - 1).map(|column| {
+        let cells: Vec<String> = lines.iter().map(|line| line[column].clone()).collect();
+        widest(heads[column], &cells)
+    });
+    Columns {
+        widths: widths.collect(),
+        heads,
+        lines,
+        steps,
+    }
+}
+
+/// The history as a table.
+pub fn table(part: Part, style: &table::Style, diffs: Option<&Diffs>) -> Result<String, ShowError> {
+    let columns = columns(&[part], style);
+    let text = |step: &Step| match (diffs, step.gap) {
+        (None, _) => Ok(String::new()),
+        (Some(diffs), None) => {
+            let diff = show::file_diff(step.entry().file, diffs.repo)?;
+            Ok(diffs.style.diff(&diff))
+        }
+        (Some(diffs), Some(Gap::Outside { from, to })) => diffs.between(from, to),
+        (Some(_), Some(Gap::First(_) | Gap::Content(_))) => Ok(String::new()),
+    };
+    let texts: Result<Vec<String>, ShowError> = columns.steps.iter().map(text).collect();
+    let (heads, widths) = (&columns.heads, &columns.widths);
+    Ok(table::lines(
+        heads,
+        &columns.lines,
+        widths,
+        style.width,
+        &texts?,
+    ))
+}
+
+/// The same lines for a list where the user chooses one, and what each of them
+/// is about.
+pub fn lines_to_choose<'h, 'a>(
+    parts: &[Part<'h, 'a>],
+    style: &table::Style,
+) -> (Lines, Vec<Step<'h, 'a>>) {
+    let columns = columns(parts, style);
+    let line = |cells: &[&str]| table::line(cells, &columns.widths);
+    let rows = columns.lines.iter().map(|cells| {
+        let cells: Vec<&str> = cells.iter().map(String::as_str).collect();
+        (line(&cells), String::new())
+    });
+    let tags: HashMap<&RecordId, &Vec<String>> = parts
+        .iter()
+        .flat_map(|part| part.rows)
+        .map(|row| (&row.record.id, &row.tags))
         .collect();
-    Ok(table::lines(&heads, &lines, &widths, style.width, &texts))
+    let more = |step: &Step| {
+        if step.gap.is_some() {
+            return String::new();
+        }
+        let entry = step.entry();
+        let tags = tags[&entry.record.id].join("\n");
+        let who = who(&entry.record.actor);
+        format!("{tags}\n{}\n{who}", entry.session.host)
+    };
+    let lines = Lines {
+        head: line(&columns.heads),
+        rows: rows.collect(),
+        more: columns.steps.iter().map(more).collect(),
+    };
+    (lines, columns.steps)
+}
+
+/// What `trops log -i` shows for a line: the command with the difference of
+/// this file only, or what happened outside trops.
+pub fn details(
+    logs: &[Log],
+    step: &Step,
+    dir: &TropsDir,
+    style: &show::Style,
+) -> Result<String, ShowError> {
+    let entry = step.entry();
+    let Some(gap) = step.gap else {
+        // The line of the command can be lost.
+        let row = view::find(logs, entry.shown_id());
+        let row = row.or_else(|| view::find(logs, &entry.record.id));
+        let row = row.ok_or_else(|| ShowError::NotFound(entry.record.id.clone()))?;
+        return show::record_of_file(&row, &entry.record.id, dir, style);
+    };
+
+    let when = |entry: &Entry| {
+        let time = style.time(entry.record.time);
+        format!("{time} ({})", entry.shown_id())
+    };
+    let last = step.index.checked_sub(1);
+    let last = last.map(|index| when(&step.history.entries[index]));
+    let version = |state: Option<&FileState>| match state {
+        None => "no file".to_owned(),
+        Some(FileState { blob: None, .. }) => "without content".to_owned(),
+        state => step.history.version(state),
+    };
+    let (versions, more) = match gap {
+        Gap::First(state) | Gap::Content(state) => (version(Some(state)), String::new()),
+        Gap::Outside { from, to } => (
+            format!("{} -> {}", version(from), version(to)),
+            metadata(from, to),
+        ),
+    };
+    let mut text = String::new();
+    for (name, value) in [
+        ("File", Some(entry.file.path.clone())),
+        ("What", Some(gap.what().to_owned())),
+        ("After", last),
+        ("Before", Some(when(entry))),
+        ("Version", Some(versions)),
+        ("Also", (!more.is_empty()).then_some(more)),
+    ] {
+        if let Some(value) = value {
+            text += &format!("{:<11}{}\n", format!("{name}:"), clean(&value));
+        }
+    }
+    let note = match gap {
+        Gap::First(_) => "trops knows no earlier version to compare this one with.",
+        Gap::Content(_) => {
+            "The content was not recorded before, so nobody can tell whether it changed in between."
+        }
+        Gap::Outside { from, to } => {
+            let repo = &Repo::new(dir.repo());
+            let diff = Diffs { repo, style }.between(from, to)?;
+            if !diff.is_empty() {
+                return Ok(format!("{text}\n{diff}"));
+            }
+            let has_content = |state: Option<&FileState>| state.is_none_or(|s| s.blob.is_some());
+            match has_content(from) && has_content(to) {
+                true => "The content is the same.",
+                false => {
+                    "The content of one of these versions was not recorded, so the difference is not known."
+                }
+            }
+        }
+    };
+    Ok(format!("{text}\n{note}\n"))
 }
 
 /// Such as `modified, 0644 -> 0600`.

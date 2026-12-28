@@ -126,7 +126,7 @@ trops show 5
 | `trops files` | List the files that were changed while trops was on, or added. `trops files .` lists only those below the directory that you are in |
 | `trops files --check` | List the recorded files that changed since then without trops, or are gone. Records nothing |
 | `trops files --host <host>` | List the files that another host has recorded and shared. `trops diff <file> --host <host>` compares one of them with the file here |
-| `trops log <file>` | Show the history of a file. With `--diff`, also what each change was |
+| `trops log <file>` | Show the history of a file. With `--diff`, also what each change was. `-i` lets you choose one |
 | `trops diff <file>` | Show what the last change did to a file. `trops diff <file> <version>` compares with an older version from its history |
 | `trops capture -- <command>` | Run a command and keep its output. `trops show <record> --output` shows it |
 | `trops capture --last` | Keep the output of the last command afterwards. Works inside tmux |

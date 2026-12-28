@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 
@@ -321,9 +322,9 @@ fn without_a_terminal_nothing_is_opened() {
     assert!(output.stdout.is_empty());
     let error = String::from_utf8(output.stderr).unwrap();
     assert_contains(&error, "needs a terminal for the keyboard and the screen");
-    for option in ["--json", "--markdown", "f"] {
-        let output = trops(&host, &["log", "-i", option]);
-        assert_eq!(output.status.code(), Some(2), "{option}");
+    for options in [&["--json"] as &[_], &["--markdown"], &["f", "--diff"]] {
+        let output = trops(&host, &[&["log", "-i"], options].concat());
+        assert_eq!(output.status.code(), Some(2), "{options:?}");
         let error = String::from_utf8(output.stderr).unwrap();
         assert_contains(&error, "cannot be used with");
     }
@@ -334,4 +335,115 @@ fn without_a_terminal_nothing_is_opened() {
     screen.wait_for("this terminal cannot do it");
     assert_eq!(screen.child.wait().unwrap().code(), Some(1));
     assert!(!screen.seen().contains("\x1b["));
+}
+
+/// Each line of `trops log <file>` can be opened.
+#[test]
+fn the_history_of_a_file() {
+    let host = Host::new();
+    let path = host.home.path().join("f");
+    std::fs::write(&path, "a\n").unwrap();
+    host.shell("zsh", "trops on\necho b | tee -a f g\nls");
+    std::fs::write(&path, "a\nb\nc\n").unwrap();
+    // The times in the log have no parts of a second.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    host.shell(
+        "zsh",
+        "trops on\ntrops tag 'app#12'\ntrops capture -- sh -c 'echo d >> f; echo kept' f",
+    );
+
+    let table = String::from_utf8(trops(&host, &["log", "f"]).stdout).unwrap();
+    let mut screen = log(&host, &["f"], &[]);
+    wait_for_mark(&mut screen, "echo kept' f");
+    let shown = rows(screen.seen());
+    let shown: Vec<&str> = shown[..shown.len() - 1]
+        .iter()
+        .filter(|row| !row.is_empty())
+        .map(|row| row[2..].trim_end())
+        .collect();
+    assert_eq!(shown, table.lines().collect::<Vec<_>>());
+
+    // A command, with its output.
+    screen.type_keys("\r");
+    wait_for_row(&mut screen, "+d");
+    wait_for_row(&mut screen, "Output (5 bytes):");
+    let details = |screen: &Screen| rows(screen.seen()).join("\n");
+    assert_contains(&details(&screen), "Tags:      app#12");
+    assert!(!details(&screen).contains("Other files"));
+
+    // What happened outside trops.
+    screen.type_keys("qk");
+    wait_for_mark(&mut screen, "(changed outside trops)");
+    screen.type_keys("\r");
+    wait_for_row(&mut screen, "+c");
+    let text = details(&screen);
+    for part in [
+        "/f\n",
+        "What:      changed outside trops\n",
+        "After:     20",
+        "Before:    20",
+        "Version:   422c2b7 -> de98044\n",
+        "@@ -1,2 +1,3 @@",
+    ] {
+        assert_contains(&text, part);
+    }
+
+    // A command that changed another file too.
+    screen.type_keys("qk");
+    wait_for_mark(&mut screen, "tee -a f g");
+    screen.type_keys("\r");
+    wait_for_row(&mut screen, "/g (created");
+    let text = details(&screen);
+    assert_contains(&text, "@@ -1 +1,2 @@");
+    assert_contains(
+        &text,
+        "Other files of this command. To see them: trops show ",
+    );
+    assert!(!text.contains("@@ -0,0"), "{text}");
+
+    screen.type_keys("qg");
+    wait_for_mark(&mut screen, "(before the first record)");
+    screen.type_keys("\r");
+    wait_for_row(&mut screen, "knows no earlier version");
+    assert!(!details(&screen).contains("After:"));
+
+    // The search finds the tag, which is not shown.
+    screen.type_keys("q/app#12");
+    wait_for_mark(&mut screen, "echo kept' f");
+    screen.wait_until(|seen| rows(seen).last().unwrap().contains("1 of 1"));
+    screen.type_keys("\x1b");
+    // Esc and `q` at once would be another key.
+    wait_for_row(&mut screen, "tee -a f g");
+    screen.type_keys("q");
+    assert!(screen.child.wait().unwrap().success());
+
+    let mut screen = log(&host, &["f", "--tag", "app#12"], &[]);
+    wait_for_mark(&mut screen, "echo kept' f");
+    screen.type_keys("g");
+    wait_for_mark(&mut screen, "(changed outside trops)");
+}
+
+#[test]
+fn the_history_of_a_file_without_content() {
+    let host = Host::new();
+    let path = host.home.path().join("f");
+    host.shell("zsh", "trops on\necho a > f\ncp /bin/ls f");
+    std::fs::write(&path, "b\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    host.shell("zsh", "trops on\nrm f");
+    std::fs::write(&path, "c\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    host.shell("zsh", "trops on\nchmod 600 f");
+
+    let mut screen = log(&host, &["f"], &[]);
+    wait_for_mark(&mut screen, "chmod 600 f");
+    screen.type_keys("k\r");
+    wait_for_row(&mut screen, "What:      created outside trops");
+    wait_for_row(&mut screen, "Version:   no file -> ");
+    wait_for_row(&mut screen, "+c");
+    screen.type_keys("qkk\r");
+    wait_for_row(&mut screen, "What:      changed outside trops");
+    wait_for_row(&mut screen, "Version:   without content -> ");
+    wait_for_row(&mut screen, "so the difference is not known.");
 }

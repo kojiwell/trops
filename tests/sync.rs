@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::{Host, TROPS, assert_contains};
+use common::{Host, Screen, TROPS, assert_contains};
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
@@ -1102,6 +1102,21 @@ fn files_of_another_host_with_workspaces() {
     assert!(!newest.contains("echo plain"), "{newest}");
     let json = run(&["files", "--host", "host2", "--json"]);
     assert_contains(&json, r#""workspace":"lab""#);
+
+    // On the whole screen, both are in one list.
+    let mut log = one.command(TROPS);
+    log.args(["log", "-i", conf, "--host", "host2"]);
+    log.env("TERM", "xterm");
+    let mut screen = Screen::new(log);
+    screen.wait_for("RECORDS OF ");
+    screen.wait_for("host2 ");
+    screen.wait_for("echo plain");
+    screen.wait_for("host2+lab ");
+    screen.wait_for("echo lab");
+    screen.wait_for("q quit");
+    screen.type_keys("\r");
+    screen.wait_for("Workspace: lab");
+    screen.wait_for("+lab");
 
     // The newest one is compared, and the other one is named.
     let out = run(&["diff", conf, "--host", "host2"]);
