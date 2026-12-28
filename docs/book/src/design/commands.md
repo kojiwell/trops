@@ -67,7 +67,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops capture --last` | Keep the output of the last command |
 | `trops note '<text>'` | Add a note; `--by ai` when an AI writes it |
 | `trops add <file>` | Record a file now |
-| `trops remove <file>` | Stop recording a file |
+| `trops remove <path>` | [Delete the records](#deleting-records) of a file, or of all files below a directory, and stop recording them; `--dry-run` only shows what would be deleted, `--yes` does not ask, and `--keep-records` only stops recording |
 | `trops no-content add <directory>` | Record changes below a directory without the content; also `remove` and `list` |
 | `trops setup` | Set up this host; `--workspace <name>`, `--remote <url>` and `--branch <name>` are optional, and `--yes` allows the first send |
 | `trops shell-init zsh` | Print the shell setup, for zsh or bash |
@@ -184,13 +184,31 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 
 Run it without `sudo`, also for files of root. `sudo` removes the variable with the session of the shell, so trops cannot tell where to record, and says so. Everything that you can read is recorded with its content, such as `/etc/hosts`. For a file that only root can read, only the owner and the mode are recorded. To record its content, edit it with a command such as `sudo vim <file>` while trops is on. This does not work if trops is installed in a closed home directory [on NFS](../sharing-records.md#what-to-watch-out-for).
 
-`trops remove` is for a file that should not be recorded any more, for example because it changes all the time.
+## Deleting records
 
-- From then on, no change of the file is recorded, whoever makes it: a command, an editor or an AI. The commands themselves are still recorded.
-- What was recorded earlier stays, also in the shared repository. `trops log <file>` still shows it, and `trops files` marks the file with `not recorded any more`.
-- `trops add <file>` records the file as it is now, and records its changes again from then on.
-- It counts for this host and user, in every workspace. It does not need `trops on`.
-- It takes files, not directories.
+`trops remove` is for files that were recorded by mistake, such as a file with private content, or the temporary files of an AI.
+
+```sh
+trops remove --dry-run notes.txt   # only show what would be deleted
+trops remove notes.txt             # delete its records, and do not record it any more
+trops remove ~/scratch             # the same for all files below a directory
+trops remove --keep-records notes.txt   # only stop recording it
+```
+
+- **What is deleted:** every record of the file, and its recorded content. The file itself is not touched.
+- **It asks first,** because the records cannot be brought back. The question shows how many records and files it is about. `--yes` answers it in advance. Without a terminal and without `--yes`, nothing is deleted.
+- **From then on,** no change of the file is recorded, whoever makes it: a command, an editor or an AI.
+- **A directory** counts with everything below it, also what does not exist any more. Files that are created there later are not recorded either. Another name of the same directory, through a link, counts as well.
+- **The commands stay.** trops says how many of them contain the name of a deleted file or directory. Kept output and notes stay, too.
+- **What was not sent yet** is gone completely, also from the Git history on this host. Content that another record still needs stays, for example if another file had the same.
+- **What was already sent** is deleted from the newest state of the shared repository with the next sync, so no host shows it after its own next sync. It stays in the Git history of the shared repository, and in the copies of other hosts. trops says so. If there was a password in such a file, change the password. See [Deleted records](sharing.md#deleted-records-decided).
+- **To record it again:** `trops add <file>` records the file as it is now, and its changes from then on. This also works for one file below a directory that was removed. `trops add <directory>` takes the directory off the list, and records nothing by itself.
+- **`--keep-records`** only stops recording. `trops log <file>` still shows the earlier records, and `trops files` marks the file with `not recorded any more`.
+- **It counts for this host and user,** in every workspace. Records of other hosts and users are not touched. It does not need `trops on`.
+- **It can be stopped at any point.** The next `trops remove` or `trops sync` finishes it, and `trops status` shows a warning until then.
+- **An AI uses it only when the user asks for it.** [The skill](human-and-ai.md#how-the-skill-reads-the-records-decided) says so.
+
+Versions up to 1.0.0-alpha.8 only know single files on the list. They still record files below a directory that was removed.
 
 ## Recording changes without the content
 
@@ -439,6 +457,7 @@ Sync:      last 2026-12-24 10:00, 4 records to send
 ```
 
 - `Tags` are those that new records get. `Old tags` is added if earlier records of the session have others.
+- `Sync` says `a deletion to send` if only [deleted records](#deleting-records) are left to send.
 - `Sending` is added until [the first send](sharing.md#before-the-first-send-decided) to this repository and branch was allowed.
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
 - Without a shared repository, `Shared` says so, and `Branch` and `Sync` are left out.

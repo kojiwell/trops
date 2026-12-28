@@ -10,6 +10,7 @@ use serde::Deserialize;
 use crate::add::{AddError, add_with};
 use crate::changes::{Changes, ChangesError, Key, rules_of};
 use crate::config::TropsDir;
+use crate::deletion;
 use crate::files::full_path;
 use crate::output::{self, OutputError};
 use crate::record::{Command, SessionId};
@@ -106,6 +107,13 @@ impl Work<'_> {
             // Then the last recorded version has to do.
             Err(ChangesError::NoBefore) => {
                 let rules = rules_of(self.dir, self.home.as_deref())?;
+                let lock = self.dir.recording_lock();
+                let _recording = deletion::recording(self.dir)
+                    .map_err(|source| ChangesError::Io { path: lock, source })?;
+                let removed = Removed::load(self.dir).map_err(ChangesError::from)?;
+                if removed.contains(&file) {
+                    return Ok(());
+                }
                 add_with(self.dir, self.session, &rules, cwd, &file)?;
                 Ok(())
             }

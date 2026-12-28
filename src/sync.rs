@@ -18,6 +18,7 @@ use nix::sys::signal::{Signal, killpg};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, ConfigError, TropsDir};
+use crate::deletion::{self, DeletionError};
 use crate::files::{self, FileError};
 use crate::git::{self, GitError, Repo};
 use crate::permission::{self, PermissionError, Target, Unsent};
@@ -60,6 +61,14 @@ pub enum SyncError {
     Log(#[from] LogError),
     #[error(transparent)]
     Permission(#[from] PermissionError),
+    #[error("cannot finish the deletion of records: {0}")]
+    Deletion(#[from] Box<DeletionError>),
+}
+
+impl From<DeletionError> for SyncError {
+    fn from(error: DeletionError) -> Self {
+        Self::Deletion(Box::new(error))
+    }
 }
 
 /// What a person said about sending records to this repository and branch.
@@ -215,7 +224,7 @@ pub fn send_later(dir: &TropsDir) -> Result<(), SyncError> {
     while let Some(rest) = rest_of(dir, pause) {
         std::thread::sleep(rest);
     }
-    if unsent(dir)? == 0 {
+    if unsent(dir)? == 0 && !deletion::is_unsent(dir)? {
         return Ok(());
     }
     mark_time(dir)?;
@@ -316,6 +325,8 @@ fn exchange(
 ) -> Result<Exchanged, SyncError> {
     // The caller holds the lock of the sync, so this does not change meanwhile.
     let target = Target::of(repo)?.ok_or(SyncError::NoRemote)?;
+    // Otherwise, the old copies of the logs could be sent.
+    deletion::finish(dir)?;
     let before = repo.upstream()?;
     let here = repo.head()?;
     let mut roots = own_roots(dir)?;
@@ -334,6 +345,7 @@ fn exchange(
         if let Some(upstream) = &upstream {
             check_purpose(repo, &repo.branch()?, upstream)?;
         }
+        deletion::clean_unsent(dir)?;
         let head = {
             let _lock = lock(dir)?;
             let taken: Vec<Root> = repo
@@ -390,7 +402,7 @@ fn exchange(
         permission::allow(dir, &target)?;
     }
     let is_sent = unsent.is_none();
-    let _lock = lock(dir)?;
+    let lock = lock(dir)?;
     repo.pack(LOOSE_OBJECTS)?;
     let mut exchanged = Exchanged {
         left_out,
@@ -410,6 +422,9 @@ fn exchange(
             exchanged.from.push(root);
         }
     }
+    drop(lock);
+    // The commits from before were still needed until here.
+    deletion::finish(dir)?;
     Ok(exchanged)
 }
 
@@ -435,15 +450,17 @@ pub fn is_taken(
 }
 
 /// Changes to another branch of the shared repository, or of another one. All
-/// records of this host are sent there with the next sync. The caller holds the
-/// lock of the repository, and that of the sync.
+/// records of this host are sent there with the next sync. The caller holds all
+/// locks.
 pub fn change_branch(
     dir: &TropsDir,
     url: &str,
     branch: &str,
     commit: Option<&str>,
 ) -> Result<(), SyncError> {
-    Repo::new(dir.repo()).change_branch(url, branch, commit, &own_roots(dir)?)?;
+    let filter = deletion::filter(dir)?;
+    let repo = Repo::new(dir.repo());
+    repo.change_branch(url, branch, commit, &own_roots(dir)?, filter.as_ref())?;
     // It says how the last sync of the old branch ended.
     State::default().save(dir)
 }
@@ -478,7 +495,9 @@ pub(crate) fn allow(dir: &TropsDir) -> Result<Option<Unsent>, SyncError> {
     if permission::is_allowed(dir, &repo, &target, &roots)? {
         return Ok(None);
     }
+    deletion::finish(dir)?;
     copy_logs(dir, &repo, &roots)?;
+    deletion::clean_unsent(dir)?;
     let (upstream, head) = (repo.upstream()?, repo.head()?);
     let unsent = Unsent::between(&repo, &target, true, upstream.as_deref(), &head, &roots)?;
     permission::allow(dir, &target)?;
@@ -503,7 +522,7 @@ pub fn unsent(dir: &TropsDir) -> Result<usize, SyncError> {
     };
     let roots = own_roots(dir)?;
     let mut records = 0;
-    for (path, place) in logs(dir)? {
+    for Log { path, place, .. } in logs(&dir.live())? {
         if !roots.iter().any(|root| place.starts_with(root.folder())) {
             continue;
         }
@@ -513,7 +532,10 @@ pub fn unsent(dir: &TropsDir) -> Result<usize, SyncError> {
             file.seek(SeekFrom::Start(from))?;
             let mut rest = Vec::new();
             file.read_to_end(&mut rest)?;
-            Ok(rest.iter().filter(|byte| **byte == b'\n').count())
+            let lines = rest.split_inclusive(|byte| *byte == b'\n');
+            // An empty one was a record that is deleted now.
+            let is_record = |line: &&[u8]| line.ends_with(b"\n") && !line.trim_ascii().is_empty();
+            Ok(lines.filter(is_record).count())
         };
         records += count().map_err(io_error(&path))?;
     }
@@ -521,7 +543,7 @@ pub fn unsent(dir: &TropsDir) -> Result<usize, SyncError> {
 }
 
 /// The roots of this host. Those of others are not checked out here.
-fn own_roots(dir: &TropsDir) -> Result<Vec<Root>, SyncError> {
+pub(crate) fn own_roots(dir: &TropsDir) -> Result<Vec<Root>, SyncError> {
     let repo = dir.repo();
     let mut roots = Vec::new();
     for entry in fs::read_dir(&repo).map_err(io_error(&repo))? {
@@ -538,12 +560,19 @@ fn own_roots(dir: &TropsDir) -> Result<Vec<Root>, SyncError> {
     Ok(roots)
 }
 
-/// Every log on this host, and its place in the repository.
-fn logs(dir: &TropsDir) -> Result<Vec<(PathBuf, PathBuf)>, SyncError> {
-    let live = dir.live();
+/// A log of this host.
+pub(crate) struct Log {
+    pub path: PathBuf,
+    pub root: Root,
+    /// In the repository.
+    pub place: PathBuf,
+}
+
+/// Every log in this directory.
+pub(crate) fn logs(directory: &Path) -> Result<Vec<Log>, SyncError> {
     let mut logs = Vec::new();
-    for entry in fs::read_dir(&live).map_err(io_error(&live))? {
-        let path = entry.map_err(io_error(&live))?.path();
+    for entry in fs::read_dir(directory).map_err(io_error(directory))? {
+        let path = entry.map_err(io_error(directory))?.path();
         // The first line of a log can be missing for a moment, or after a crash.
         let Ok((first, session)) = session_log::first(&path) else {
             continue;
@@ -562,7 +591,11 @@ fn logs(dir: &TropsDir) -> Result<Vec<(PathBuf, PathBuf)>, SyncError> {
         let month = first.time.strftime("%Y-%m").to_string();
         let name = format!("{}.jsonl", first.id.session);
         let place = Path::new(&root.folder()).join("logs").join(month);
-        logs.push((path, place.join(name)));
+        logs.push(Log {
+            path,
+            root,
+            place: place.join(name),
+        });
     }
     Ok(logs)
 }
@@ -570,14 +603,15 @@ fn logs(dir: &TropsDir) -> Result<Vec<(PathBuf, PathBuf)>, SyncError> {
 /// Commits what was added to the logs since the last sync.
 fn copy_logs(dir: &TropsDir, repo: &Repo, roots: &[Root]) -> Result<(), SyncError> {
     let _lock = lock(dir)?;
-    for (path, place) in logs(dir)? {
+    for Log { path, place, .. } in logs(&dir.live())? {
         // Its root was removed by hand.
         if !roots.iter().any(|root| place.starts_with(root.folder())) {
             continue;
         }
         let copy = dir.repo().join(&place);
         let size = |path: &Path| fs::metadata(path).map(|found| found.len()).ok();
-        // Lines are only added, so the size is enough.
+        // Lines are only added, so the size is enough. `trops remove` changes
+        // both files.
         if size(&path) == size(&copy) {
             continue;
         }

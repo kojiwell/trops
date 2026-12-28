@@ -70,6 +70,17 @@ impl TropsDir {
         self.0.join("state/repo.lock")
     }
 
+    /// Shared by all that record a file or an output, from the moment when they
+    /// look at what may be recorded. Held alone while records are deleted.
+    pub fn recording_lock(&self) -> PathBuf {
+        self.0.join("state/recording.lock")
+    }
+
+    /// What was deleted from the records, or is being deleted at the moment.
+    pub fn deleted(&self) -> PathBuf {
+        self.0.join("state/deleted.json")
+    }
+
     /// Held during a sync.
     pub fn sync_lock(&self) -> PathBuf {
         self.0.join("state/sync.lock")

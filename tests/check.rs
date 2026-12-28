@@ -268,7 +268,10 @@ fn the_options_choose_files_and_not_versions() {
 fn removed_files_and_other_workspaces_are_left_out() {
     let host = Host::new();
     host.setup(&["--workspace", "work"]);
-    host.shell("zsh", "trops on\necho 1 >f\necho 1 >g\ntrops remove f");
+    host.shell(
+        "zsh",
+        "trops on\necho 1 >f\necho 1 >g\ntrops remove --keep-records f",
+    );
     host.shell("zsh", "trops on work\necho 1 >w");
     for name in ["f", "w"] {
         fs::write(host.home.path().join(name), "2\n").unwrap();

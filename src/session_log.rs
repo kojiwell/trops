@@ -1,8 +1,12 @@
 //! The log file of one session: one record on each line, lines only added.
+//!
+//! The only exception is `trops remove`. It overwrites the line of a deleted
+//! record with spaces, so everything else stays at its place.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -139,12 +143,6 @@ impl SessionLog {
     /// Looks at the end of the file only, because a log can be long and this
     /// runs for every command.
     fn end_of(&self, file: &mut File) -> io::Result<End> {
-        /// Reads records of any kind, including ones from a newer version.
-        #[derive(Deserialize)]
-        struct OnlyId {
-            id: RecordId,
-        }
-
         let length = file.metadata()?.len();
         let mut size = TAIL;
         loop {
@@ -155,11 +153,19 @@ impl SessionLog {
 
             // The first piece may be the end of a longer line. Such a piece is
             // not valid JSON, so it is skipped like any other broken line.
-            let last_number = tail
-                .rsplit(|byte| *byte == b'\n')
-                .filter_map(|line| serde_json::from_slice::<OnlyId>(line).ok())
-                .find(|line| line.id.session == self.session)
-                .map(|line| line.id.number);
+            let mut deleted = 0;
+            let mut last_number = None;
+            for line in tail.rsplit(|byte| *byte == b'\n') {
+                if is_deleted(line) {
+                    // Its number must not be given to another record.
+                    deleted += 1;
+                } else if let Ok(line) = serde_json::from_slice::<OnlyId>(line)
+                    && line.id.session == self.session
+                {
+                    last_number = Some(line.id.number + deleted);
+                    break;
+                }
+            }
             if last_number.is_some() || start == 0 {
                 return Ok(End {
                     last_number,
@@ -176,6 +182,84 @@ impl SessionLog {
             source,
         }
     }
+}
+
+/// Reads records of any kind, including ones from a newer version.
+#[derive(Deserialize)]
+struct OnlyId {
+    id: RecordId,
+}
+
+/// Whether a record was here that is deleted now.
+fn is_deleted(line: &[u8]) -> bool {
+    !line.is_empty() && line.iter().all(|byte| *byte == b' ')
+}
+
+/// The lines of some records of one log: the number of each record, with the
+/// place of its line and the length.
+pub type Lines = BTreeMap<u64, (usize, usize)>;
+
+/// Where the lines of these records are.
+pub(crate) fn lines_of(text: &[u8], is_wanted: impl Fn(&Record) -> bool) -> Lines {
+    let lines = places(text).filter_map(|(start, line)| {
+        let record: Record = serde_json::from_slice(line).ok()?;
+        is_wanted(&record).then_some((record.id.number, (start, line.len())))
+    });
+    lines.collect()
+}
+
+fn places(text: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
+    let mut start = 0;
+    text.split(|byte| *byte == b'\n').map(move |line| {
+        let place = start;
+        start += line.len() + 1;
+        (place, line)
+    })
+}
+
+/// Those of the lines that are still in this text.
+fn remaining(text: &[u8], lines: &Lines) -> Vec<(usize, usize)> {
+    let known: BTreeMap<usize, usize> = lines.values().copied().collect();
+    let found = places(text).filter(|(start, line)| {
+        if line.is_empty() || is_deleted(line) {
+            return false;
+        }
+        match serde_json::from_slice::<OnlyId>(line) {
+            Ok(line) => lines.contains_key(&line.id.number),
+            // Only half of it was overwritten when the computer stopped.
+            Err(_) => known.get(start) == Some(&line.len()),
+        }
+    });
+    found.map(|(start, line)| (start, line.len())).collect()
+}
+
+/// The log without these records. Nothing if it has none of them.
+pub(crate) fn without(text: &[u8], lines: &Lines) -> Option<Vec<u8>> {
+    let found = remaining(text, lines);
+    let mut text = text.to_owned();
+    for (start, length) in &found {
+        text[*start..start + length].fill(b' ');
+    }
+    (!found.is_empty()).then_some(text)
+}
+
+/// Overwrites these records in a log. The file stays the same one, because
+/// other programs may have it open, and it is never shorter in between.
+pub(crate) fn delete(path: &Path, lines: &Lines) -> Result<(), LogError> {
+    let delete = || {
+        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+        file.lock()?;
+        let mut text = Vec::new();
+        file.read_to_end(&mut text)?;
+        for (start, length) in remaining(&text, lines) {
+            file.write_all_at(&vec![b' '; length], start as u64)?;
+        }
+        file.sync_all()
+    };
+    delete().map_err(|source| LogError::Io {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 struct End {
@@ -245,4 +329,72 @@ pub fn parse(bytes: &[u8]) -> Contents {
         }
     }
     contents
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::Note;
+
+    fn text(numbers: std::ops::RangeInclusive<u64>) -> String {
+        let line = |number| {
+            let text = "x".repeat(200);
+            format!(
+                r#"{{"v":1,"id":"k7m2q9x4-{number}","time":"2026-12-24T01:02:03Z","kind":"note","actor":{{"type":"human"}},"tags":[],"text":"{text}"}}"#
+            ) + "\n"
+        };
+        numbers.map(line).collect()
+    }
+
+    fn append(path: &Path) -> u64 {
+        let log = SessionLog::open(path, "k7m2q9x4".parse().unwrap());
+        let entry = Entry {
+            time: "2026-12-24T01:02:03Z".parse().unwrap(),
+            actor: Actor::Human,
+            tags: Vec::new(),
+            details: Details::Note(Note { text: "new".into() }),
+        };
+        log.append(entry).unwrap().number
+    }
+
+    #[test]
+    fn a_deleted_number_is_not_used_again() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("k7m2q9x4.jsonl");
+        // Much more than what is read first.
+        let before = text(1..=100);
+        fs::write(&path, &before).unwrap();
+        let lines = lines_of(before.as_bytes(), |record| record.id.number > 3);
+        assert_eq!(lines.len(), 97);
+        delete(&path, &lines).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), before.len() as u64);
+        assert_eq!(read(&path).unwrap().records.len(), 3);
+        assert_eq!(append(&path), 101);
+        assert_eq!(append(&path), 102);
+
+        // Again, also if the end of a line is missing.
+        let mut after = fs::read(&path).unwrap();
+        after.extend(b"{\"v\":1,\"id\"");
+        fs::write(&path, &after).unwrap();
+        delete(&path, &lines).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), after);
+        assert_eq!(append(&path), 103);
+        assert_eq!(read(&path).unwrap().records.len(), 6);
+    }
+
+    #[test]
+    fn a_half_deleted_line_is_finished() {
+        let text = text(1..=5).into_bytes();
+        let lines = lines_of(&text, |record| record.id.number == 2);
+        let expected = without(&text, &lines).unwrap();
+        assert_eq!(without(&expected, &lines), None);
+        let (start, length) = lines[&2];
+        for end in [1, 20, length - 1] {
+            let mut half = text.clone();
+            half[start..start + end].fill(b' ');
+            assert_eq!(without(&half, &lines).unwrap(), expected);
+        }
+        // An older copy has only a part of them.
+        assert_eq!(without(&text[..start], &lines), None);
+    }
 }

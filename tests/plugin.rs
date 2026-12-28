@@ -21,7 +21,10 @@ use trops::record::Details;
 /// change to the users only if the version is a new one.
 ///
 /// Add a line for each change. Do not change the lines of earlier versions.
-const VERSIONS: &[(&str, &str)] = &[("0.1.0", "4044b975075ecbab7f994b4972082891464414e8")];
+const VERSIONS: &[(&str, &str)] = &[
+    ("0.1.0", "4044b975075ecbab7f994b4972082891464414e8"),
+    ("0.1.1", "b5e575ede3fe1deeccd4423551f003a7a3db9c80"),
+];
 
 #[test]
 fn a_change_of_the_plugin_has_a_new_version() {

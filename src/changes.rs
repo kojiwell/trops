@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command_line::{Named, continues_a_job, may_name_files, named_files};
 use crate::config::{Config, ConfigError, TropsDir};
+use crate::deletion;
 use crate::files::{self, FileError, Found, FoundFile, Rules, Stat, Store};
 use crate::git;
 use crate::mask::mask;
@@ -283,6 +284,9 @@ impl Changes<'_> {
         if is_stopped {
             self.remember_for_later(&candidates)?;
         }
+        // From here on, nothing is deleted until the changes are recorded.
+        let lock = self.dir.recording_lock();
+        let _recording = deletion::recording(self.dir).map_err(io_error(&lock))?;
         // Only now, because this command may be the one that removes a file.
         let removed = Removed::load(self.dir)?;
         candidates.retain(|file| !removed.contains(&file.path));

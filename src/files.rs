@@ -209,7 +209,8 @@ impl<'a> Store<'a> {
     }
 
     /// Commits these files together. Those without content were deleted, so
-    /// their copy goes away. Earlier versions stay in the history.
+    /// their copy goes away. Earlier versions stay in the history. The caller
+    /// holds `deletion::recording`.
     pub fn save(&self, files: &[(&Path, Option<&[u8]>)]) -> Result<(), FileError> {
         let repo = self.dir.repo();
         let _lock = git::lock(self.dir).map_err(io_error(&self.dir.repo_lock()))?;
@@ -253,16 +254,20 @@ impl<'a> Store<'a> {
 
     /// `/etc/hosts` is kept in `host1/files/etc/hosts`.
     fn place_in_repo(&self, path: &Path) -> PathBuf {
-        let mut place = Path::new(&self.root.folder()).join("files");
-        for part in path.components() {
-            if let Component::Normal(name) = part {
-                // Git does not accept this name inside a repository.
-                let is_git = name.eq_ignore_ascii_case(".git");
-                place.push(if is_git { OsStr::new("_git") } else { name });
-            }
-        }
-        place
+        let place = Path::new(&self.root.folder()).join("files");
+        place.join(place_below_files(path))
     }
+}
+
+/// `etc/hosts` for `/etc/hosts`.
+pub(crate) fn place_below_files(path: &Path) -> PathBuf {
+    let names = path.components().filter_map(|part| match part {
+        // Git does not accept this name inside a repository.
+        Component::Normal(name) if name.eq_ignore_ascii_case(".git") => Some(OsStr::new("_git")),
+        Component::Normal(name) => Some(name),
+        _ => None,
+    });
+    names.collect()
 }
 
 impl FoundFile {

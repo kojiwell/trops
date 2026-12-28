@@ -7,6 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ConfigError, TropsDir};
+use crate::deletion;
 use crate::git::{self, GitError, Repo};
 use crate::network_disk;
 use crate::permission::Unsent;
@@ -141,6 +142,13 @@ pub fn setup(
     } else {
         None
     };
+    // In this order, because the other one is needed for each step in between.
+    let recording = if is_about_sharing && !is_new_directory {
+        deletion::finish(dir).map_err(|error| SetupError::Sync(error.into()))?;
+        Some(deletion::no_recording(dir).map_err(io_error(&dir.recording_lock()))?)
+    } else {
+        None
+    };
     let lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
     repo.init(&root.user, root.host.as_ref())?;
     if is_about_sharing {
@@ -191,6 +199,7 @@ pub fn setup(
     }
     repo.commit(&[&root_file], &format!("Set up {}", root.folder()))?;
     drop(lock);
+    drop(recording);
     let allowed = if yes {
         sync::allow(dir).map_err(SetupError::Sync)?
     } else {

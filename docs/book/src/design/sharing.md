@@ -28,7 +28,7 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 
 ## Logs and transport (Decided)
 
-- **Logs:** each session has its own append-only file under its root, on the same branch as the recorded files.
+- **Logs:** each session has its own file under its root, on the same branch as the recorded files. Lines are only added to it, except when [records are deleted](#deleted-records-decided).
 - **Transport:** sync with Git. The common repository is on a server, or in a folder that all hosts can reach, for example on NFS.
 - **When another host has pushed first:** trops fetches, rebases and pushes again automatically. Hosts write to different roots, so their files do not conflict.
 
@@ -41,11 +41,11 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 
 - **Recording goes on.** The repository is locked only for steps 1 and 3, which are short. It is never locked while trops waits for the network.
 - **It can be stopped at any point and run again.** Step 3 does not use `git rebase`, because commits that are made while a rebase is unfinished can be lost. Instead, trops builds the new commits first and then moves the branch in one step.
-- **Every commit is kept**, with its time and message. Only its ID changes.
+- **Every commit is kept**, with its time and message. Only its ID changes. The exception is what [`trops remove`](#deleted-records-decided) deletes.
 - **Folders of other hosts are not checked out.** They are in Git, but not in the working directory, because a file name from one system may not be possible on another. To read one by hand: `git -C ~/.local/share/trops/repo show HEAD:host2/files/etc/hosts`.
 - **If the shared repository was lost**, create an empty one at the same address. The next sync of each host fills it again.
 - **The shared branch is `main`, unless another one is chosen** with `trops setup --branch <name>`. Only this branch is fetched. trops refuses it if it has folders of another kind, such as source code. Files at the top, such as a `README.md`, are fine.
-- Many single objects are packed into one file after a sync. Nothing is removed from the repository.
+- Many single objects are packed into one file after a sync. Only `trops remove` removes something from the repository.
 
 ### Before the first send (Decided)
 
@@ -59,6 +59,18 @@ What has been sent to a shared repository is hard to take back. So trops shows w
 - **While trops waits for the answer,** it holds no lock, so recording and other syncs go on. Directly before the push, it compares what is to be sent with what was shown. If there is the content of another file, or if the repository or the branch was changed, it asks again. More records, and new versions of a file that was shown, are fine.
 - **Where it is kept:** `state/allowed.json`, as hashes, because an address can contain a password. It is written after the first push that worked, or by `trops setup --yes`.
 - **Hosts that shared before trops asked** have no such file. If the shared branch, as it was known at the last sync, has a folder that this host has written, it counts as allowed. To have only fetched the records of others does not count. This is looked at once, and then written down.
+
+### Deleted records (Decided)
+
+[`trops remove`](commands.md#deleting-records) deletes the records of files, and their content. What this means for Git depends on whether it was sent:
+
+- **Commits that were not sent yet** are replaced by copies without the deleted content. The time and the message stay, but a message with the name of a deleted file does not. Commits with nothing else in them are left out. Then everything that nothing leads to any more is removed from the repository on this host. Content that a record still mentions stays, also if no commit has it.
+- **Commits that were sent** are not changed. A new commit takes the files away, and empties the lines in the logs. The next sync sends it. So the history of the shared branch only goes forward, and no other host has a problem with it.
+- **If a push was stopped,** nobody knows whether it has arrived. Its commits count as sent until the next sync. If they are not there, they are replaced then.
+- **Another repository or branch** does not get what was deleted, although it is in the history of the earlier one. Before these commits are sent, trops takes it out. This works on the host where it was deleted. The history on other hosts still has it.
+- **What stays:** the history of the shared repository, and the copies of it on all hosts. trops does not change them.
+
+What is to be deleted is written to `state/deleted.json` first. Every step can be done again, so if trops is stopped, the next `trops remove` or sync finishes it. While it works, no sync runs, and commands that change files wait for it before they are recorded.
 
 ### Changing the branch (Decided)
 
