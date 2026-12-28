@@ -9,6 +9,7 @@ use jiff::{Timestamp, Unit};
 use crate::config::TropsDir;
 use crate::git;
 use crate::mask::mask;
+use crate::passed_on::PassedOn;
 use crate::record::{Actor, Command, Details, Note, RecordId, Session, SessionId};
 use crate::root::{Name, Root};
 use crate::session_log::{self, Entry, LogError, SessionLog};
@@ -54,15 +55,36 @@ pub fn start(
         Some(parent) => tags::current(dir, parent).map_err(tags_error)?,
         None => Vec::new(),
     };
+    create(dir, root, actor, tags, parent.cloned(), None)
+}
+
+/// Starts the session of a person whose login with SSH has passed something
+/// on. The other session is on another host, so it is not the parent.
+pub fn start_after_ssh(dir: &TropsDir, passed_on: PassedOn) -> Result<SessionId, SessionError> {
+    let root = existing_root(dir, None)?;
+    let tags = tags::names(passed_on.tags);
+    let from = Some(passed_on.session);
+    create(dir, root, Actor::Human, tags, None, from)
+}
+
+fn create(
+    dir: &TropsDir,
+    root: Root,
+    actor: Actor,
+    tags: Vec<String>,
+    parent: Option<SessionId>,
+    ssh_from: Option<SessionId>,
+) -> Result<SessionId, SessionError> {
     let id = SessionId::random()?;
     if !tags.is_empty() {
-        tags::write(dir, &id, &tags).map_err(tags_error)?;
+        tags::write(dir, &id, &tags).map_err(|error| SessionError::Tags(error.to_string()))?;
     }
     let session = Session {
         host: root.host.to_string(),
         workspace: root.workspace.map(String::from),
         user: root.user,
-        parent: parent.cloned(),
+        parent,
+        ssh_from,
     };
     SessionLog::create(dir.live_log(&id), id.clone(), now(), actor, tags, session)?;
     Ok(id)

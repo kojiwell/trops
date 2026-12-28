@@ -21,12 +21,18 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 
 | Kind | Adds |
 |---|---|
-| `session` | host, workspace, user, and the parent session if there is one; always the first line |
+| `session` | host, workspace, user, and the parent session if there is one; after a login with SSH, also the session on the other host (`ssh_from`); always the first line |
 | `command` | directory, command line, exit code, and the duration if it is known |
 | `file` | path, change, and the content ID, owner, group and mode before and after; without a command, also the directory (`cwd`) if it is known |
 | `output` | content ID, size, bytes left out, number of masked values |
 | `note` | text |
 | `tag` | tags added to an earlier record or session (`add`) or taken off (`remove`), and for a session the last record that this is about (`through`) |
+
+The `ssh_from` of a `session` record is the session that a login with SSH [came from](commands.md#after-a-login-with-ssh). It is on another host, and its log may not be here. A person works in both, so it is not the `parent`. The field is missing in all other sessions. Versions up to 1.0.0-alpha.9 can read records with the field and pass them on unchanged, but do not know it:
+
+```json
+{"v":1,"id":"m4t6r1zc-1","time":"2026-12-24T01:10:00Z","kind":"session","actor":{"type":"human"},"tags":["app#12"],"host":"host2","workspace":null,"user":"user1","parent":null,"ssh_from":"k7m2q9x4"}
+```
 
 The `change` of a `file` record is `created`, `modified` or `deleted`, or `added` for a file that was recorded with `trops add` for the first time.
 

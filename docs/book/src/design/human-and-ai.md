@@ -36,6 +36,7 @@ The commands are `trops capture -- <command>` and `trops capture --last`.
 AI work follows these rules:
 
 - **Session ID:** the AI has its own session ID, even when it is started from my terminal. The record also says which human session started it.
+- **On another host:** what [a login with SSH passes on](commands.md#after-a-login-with-ssh) belongs to the person, so the AI does not get it.
 - **Tag:** the AI inherits the tag that is set when it starts. Changing the tag in my terminal later does not affect the running AI; its tag has to be changed explicitly.
 - **Actor:** every record says who did the work, a human or an AI, and which AI tool it was. The hook fills this in for the records it makes, not the AI. Tags are not used for this, so they stay free for linking to tasks.
 - **Output:** the output of AI commands is not kept by default. The AI captures it only when it is worth keeping, on request, in the same way as I do. The command and its exit code are always recorded. A command captured this way must not be recorded twice.

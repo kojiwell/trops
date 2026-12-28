@@ -6,6 +6,7 @@
 
 - [Recording files inside an editor](editors.md)
 - [Recording an AI tool](ai-tools.md)
+- [Going on with a tag on another host](ssh.md)
 - [Sharing records between hosts](sharing-records.md)
 - [Reading a log by hand](reading-a-log.md)
 

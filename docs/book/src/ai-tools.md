@@ -76,6 +76,7 @@ Any tool works if it can run a program at these moments:
 
 - **If there are no calls before,** leave them out. Commands are then recorded without their files, and an edit is compared with the version that was last recorded. A longer line with `trops capture` in it gets [two records](design/commands.md#recording-the-commands-of-an-ai).
 - **If the tool gives no ID,** leave out `--tool-session`. Everything below one shell then goes to one session, so trops has to be on in that shell.
+- **Take `LC_TROPS` away from the tool.** It holds the session and the tags of the person who started it, and SSH may [pass it on](ssh.md). Another host would then record the AI as that person. Start the tool with `env -u LC_TROPS some-agent`, or let it run `unset LC_TROPS` before its commands.
 - **Never let trops stop the tool.** Some tools do not go on when a hook fails. End the hook with `|| true`.
 - **Secrets:** give the command through the input instead of an argument, so that other users of the host cannot see it: `printf '%s' "$command" | trops record-command …`.
 - **For `trops note` and `trops log` in the commands of the AI,** set `TROPS_SESSION` in its environment to what this prints: `trops on --by ai --tool <name> --tool-session <id> --print-session`.

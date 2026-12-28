@@ -487,6 +487,12 @@ fn tilde(word: Vec<Letter>, home: Option<&Path>) -> Vec<Letter> {
     }
 }
 
+/// The files that this pattern with `*`, `?` and `[...]` stands for.
+pub fn existing(pattern: &str, cwd: &Path) -> Vec<String> {
+    let letter = |c| Letter { c, quoted: false };
+    wildcards(&pattern.chars().map(letter).collect::<Vec<_>>(), cwd)
+}
+
 /// Replaces `*`, `?` and `[...]` by the names that exist. A word without them
 /// stays as it is.
 fn wildcards(word: &[Letter], cwd: &Path) -> Vec<String> {

@@ -148,6 +148,10 @@ pub struct Session {
     pub user: String,
     /// The session that started this one.
     pub parent: Option<SessionId>,
+    /// The session on the host that a login with SSH came from, if that login
+    /// turned trops on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_from: Option<SessionId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -415,6 +419,18 @@ mod tests {
         for text in ["k7m2q9x4", "k7m2q9x4-1", "k7m2q9x4-120"] {
             assert_eq!(text.parse::<Target>().unwrap().to_string(), text);
         }
+    }
+
+    #[test]
+    fn a_session_after_a_login_with_ssh() {
+        let line = r#"{"v":1,"id":"p3w8d5nh-1","time":"2026-12-24T01:02:03Z","kind":"session","actor":{"type":"human"},"tags":[],"host":"host2","workspace":null,"user":"user1","parent":null,"ssh_from":"k7m2q9x4"}"#;
+        let record: Record = serde_json::from_str(line).unwrap();
+        assert_eq!(serde_json::to_string(&record).unwrap(), line);
+
+        // Other sessions look as before.
+        let line = line.replace(r#","ssh_from":"k7m2q9x4""#, "");
+        let record: Record = serde_json::from_str(&line).unwrap();
+        assert_eq!(serde_json::to_string(&record).unwrap(), line);
     }
 
     #[test]

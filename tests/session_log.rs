@@ -33,6 +33,7 @@ fn session() -> Session {
         workspace: Some("work".into()),
         user: "user1".into(),
         parent: Some("p3w8d5nh".parse().unwrap()),
+        ssh_from: None,
     }
 }
 

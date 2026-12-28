@@ -24,6 +24,10 @@ function trops {
                 *) "$__trops_program" "$@" ;;
             esac
             ;;
+        tag)
+            # For a login with SSH that comes later in the same line.
+            "$__trops_program" "$@" && __trops_pass_on
+            ;;
         *) "$__trops_program" "$@" ;;
     esac
 }
@@ -40,14 +44,38 @@ function __trops_on {
         return 1
     fi
     if [ -n "${__trops_session-}" ]; then
+        # `trops on` in the startup file of the shell, after a login with SSH
+        # has turned it on.
+        if [ -n "${__trops_after_ssh-}" ] && [ "$#" = 0 ] &&
+            [ -z "${__trops_is_known-}" ] && [ "${__trops_count:-0}" = 0 ]; then
+            return 0
+        fi
         printf '%s\n' "trops: already on, session $__trops_session. Run trops off first to start another one." >&2
         return 1
     fi
+    local tags
+    __trops_start "$@" || return
+    printf '%s\n' "trops is on. Session: $__trops_session"
+}
+
+# Starts a session with these options, and records from now on. The caller has
+# the variable `tags`, which gets the tags of the session.
+function __trops_start {
     __trops_hooks_on || return
-    local id
-    if ! id=$("$__trops_program" on --print-session "$@"); then
+    local answer
+    if ! answer=$("$__trops_program" on --print-session --for-shell "$@"); then
         __trops_hooks_off
         return 1
+    fi
+    local id=${answer%%$'\n'*}
+    answer=${answer#*$'\n'}
+    tags=${answer%%$'\n'*}
+    __trops_tags_file=${answer#*$'\n'}
+    # Nothing is passed on if the SSH configuration of the user does not say so.
+    # A value from the login before must not stay either.
+    if [ "$__trops_tags_file" = - ]; then
+        __trops_tags_file=
+        unset LC_TROPS
     fi
     # Not exported, because a shell started from here does not record by itself.
     __trops_session=$id
@@ -58,7 +86,50 @@ function __trops_on {
     if [ -n "${CLAUDE_CODE_SESSION_ID-}" ]; then
         export TROPS_NOT_FROM=$CLAUDE_CODE_SESSION_ID
     fi
-    printf '%s\n' "trops is on. Session: $id"
+    __trops_pass_on
+}
+
+# Sets LC_TROPS to the session and its tags as they are now, if the user has set
+# up SSH to pass it on. trops on the other host reads it. The format is in
+# src/passed_on.rs.
+#
+# This runs before each command, because the tags can also be changed from
+# elsewhere. So it must not start a program.
+function __trops_pass_on {
+    [ -n "${__trops_tags_file-}" ] || return 0
+    local tags=
+    # The file has no line break at its end, so `read` reports a failure.
+    [ ! -r "$__trops_tags_file" ] || IFS= read -r tags <"$__trops_tags_file" || :
+    # Bash needs the space as a separator.
+    case "$tags" in
+        ''|*[[:space:]]*) tags='[]' ;;
+    esac
+    export LC_TROPS="$__trops_session:$tags"
+}
+
+# Whether this is the shell of a login with SSH, and not one below it.
+function __trops_is_login {
+    # A shell below one that records has the value from there, and it also has
+    # TROPS_SESSION. SSH does not pass that on, but sudo removes it.
+    [ -z "${TROPS_SESSION-}${SUDO_USER-}${CLAUDE_CODE_SESSION_ID-}" ] || return
+    # `-c` is for programs that only want to know the environment.
+    [ -z "${BASH_EXECUTION_STRING-}${ZSH_EXECUTION_STRING-}" ] || return
+    # In tmux and the like, the terminal is not the one of the login.
+    [ -n "${SSH_TTY-}" ] && [ "$(command tty 2>/dev/null)" = "$SSH_TTY" ]
+}
+
+# Turns trops on after a login with SSH that has passed something on. The value
+# is used only once, and a shell that does not record passes nothing on.
+function __trops_after_login {
+    # The startup file was read again. The value is from this shell.
+    [ -z "${__trops_session-}" ] || return 0
+    local tags
+    if ! __trops_is_login || ! __trops_start --after-ssh; then
+        unset LC_TROPS
+        return 0
+    fi
+    __trops_after_ssh=1
+    printf '%s\n' "trops is on after this login with SSH. Session: $__trops_session, ${tags:+tags: }${tags:-no tags}"
 }
 
 function __trops_off {
@@ -72,7 +143,8 @@ function __trops_off {
     fi
     __trops_hooks_off
     printf '%s\n' "trops is off. Session: $__trops_session"
-    unset __trops_session __trops_warned __trops_is_known TROPS_SESSION
+    unset __trops_session __trops_warned __trops_is_known \
+        __trops_tags_file __trops_after_ssh TROPS_SESSION LC_TROPS
 }
 
 # Keeps the files that a line names, as they are before it runs. A failure is
@@ -103,4 +175,10 @@ function __trops_record {
     fi
 }
 @HOOKS@
+
+if [ -n "${LC_TROPS-}" ]; then
+    case $- in
+        *i*) __trops_after_login ;;
+    esac
+fi
 fi
