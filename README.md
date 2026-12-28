@@ -117,6 +117,7 @@ trops show 5
 | `trops tag 'app#12'` | Tag the work from now on |
 | `trops tag --id <id> --remove 'app#12'` | Take a wrong tag off an earlier record or session. Without `--id`, from the work from now on |
 | `trops log` | Show the work with the current tag from all sessions as a table, also that of an AI. Without a tag, show this session |
+| `trops log -i` | Choose a row with the arrow keys, and press Enter to see its details. `/` searches, and `q` goes back or ends |
 | `trops log --this-session` | Show only this session, also when a tag is set |
 | `trops log --tag 'app#12'` | Show the work with this tag from all sessions, and from all hosts that share their records |
 | `trops log --since 2h` | Show the work of the last two hours from all sessions |

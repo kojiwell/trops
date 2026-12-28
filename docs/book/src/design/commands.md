@@ -73,6 +73,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops off` | Stop recording (alias: `offtrops`) |
 | `trops tag '<tag>'` | Tag the work from now on; `--remove '<tag>'` and `--clear` take tags off, `--id <id>` is for an earlier record or session |
 | `trops log` | Show this session as a table |
+| `trops log -i` | [Choose a row](#choosing-a-row-on-the-whole-screen-decided) on the whole screen, and see its details |
 | `trops files` | List the files that were recorded; `trops files .` those below this directory, `--host <host>` those of another host |
 | `trops files --check` | List the recorded files that are different now, or gone |
 | `trops log <file>` | Show the history of one file |
@@ -91,7 +92,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops record-file <file>` | Used by hooks and editors: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
-Options for `trops log`: `--tag`, `--session`, `--this-session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json` and `--unread`. `trops show` also takes `--json`.
+Options for `trops log`: `--tag`, `--session`, `--this-session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json`, `--unread` and `--interactive` (`-i`). `trops show` also takes `--json`.
 
 ## Keeping the output of a command
 
@@ -382,6 +383,40 @@ If an AI works on the task without its tag, `--tag` does not find that work. tro
 - **If such a session also has work with another tag,** the advice is to tag single records. `trops log --session <id>` shows their numbers.
 - **To tag work of another host,** trops must be on. The message says so if it is not.
 - Rows that are counted as rows of this session are not counted again. `trops log --unread` does not have this message.
+
+### Choosing a row on the whole screen (Decided)
+
+`trops log -i`, or `trops log --interactive`, opens the same rows as a list. There is no need to type an ID to see the details:
+
+```text
+  TIME      ID  EXIT  COMMAND AND FILES
+  10:02:03  2         sudo vim /etc/hosts  /etc/hosts
+> 10:03:10  4   1     some-tool status
+  10:04:12  5         systemctl restart some-tool
+
+↑↓ choose   Enter details   / search   q quit                             2 of 3
+```
+
+| Key | In the list | In the details |
+|---|---|---|
+| Up, Down, `k`, `j` | choose a row | scroll |
+| Page Up, Page Down | go one page | scroll one page, also with Space |
+| Home, End, `g`, `G` | go to the first or last row | go to the start or end |
+| Enter | show the details | |
+| `/` | search; Enter keeps the result, and Esc ends the search | |
+| `q` | end | go back to the list |
+| Esc | end the search | go back to the list |
+| Ctrl-C, Ctrl-Z | end at once, or stop until `fg` | the same |
+
+- **The list** starts at the newest row. Which rows it has, and in which order, is the same as without `-i`, and the other options work too, such as `trops log -i --tag 'app#12' --by ai`. What `trops log` says below the table comes after the end.
+- **The details** are what `trops show --output` shows, so an output that was kept is there too. They are only read when a row is opened.
+- **The search** looks at everything in the row, also at what does not fit on the screen, and at the tags, the host and who did the work. Small and capital letters are the same.
+- **It only shows records.** Tags cannot be changed here, and nothing can be deleted.
+- **With `--unread`,** the list starts at the oldest row. All rows count as read when it is closed with `q`, but not after Ctrl-C.
+- **It needs a terminal** for the keyboard and the screen. Without one, or if `TERM` is `dumb`, there is an error. `--json`, `--markdown` and the history of a file cannot be used with it.
+- **The terminal is as before afterwards,** also after an error or a signal. What was on the screen comes back.
+- **Nothing in a record can control the terminal.** Control characters are shown, such as `^[`. Those that change the direction of a text are replaced.
+- **No library:** trops does this with what it already uses. A library would not take care of the signals either.
 
 ### Using the result elsewhere
 
