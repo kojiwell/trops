@@ -359,3 +359,48 @@ fn programs_do_not_warn_about_the_name() {
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "1");
     }
 }
+
+#[test]
+fn status_and_setup_say_whether_a_login_turns_trops_on() {
+    const ADVICE: &str = "add SendEnv LC_TROPS to ~/.ssh/config";
+    let setup = |host: &Host| {
+        let output = host.command(TROPS).arg("setup").output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let line = |out: &str| {
+        let found = out.lines().find_map(|line| line.split_once("SSH:       "));
+        found.unwrap_or_else(|| panic!("{out}")).1.to_owned()
+    };
+    for shell in SHELLS {
+        let host = Host::new();
+        assert_contains(&setup(&host), ADVICE);
+        let mut screen = terminal(&host, shell);
+        let mut status = |before: &str| {
+            screen.type_keys(&format!("{before}trops status; echo end=$?\r"));
+            let shown = screen.wait_for("end=0");
+            screen.wait_for("ready> ");
+            line(&shown)
+        };
+        let missing = "a login does not turn trops on there. Add SendEnv LC_TROPS to ~/.ssh/config";
+        assert_eq!(status("").trim_end(), missing, "{shell}");
+        // trops is still on from before.
+        set_up_ssh(&host, "Host *\n  SendEnv LC_TROPS\n");
+        assert_contains(&status(""), "yet. Run trops off, then trops on");
+        let works = "a login turns trops on there, with the same tags";
+        assert_eq!(status("trops off; trops on; ").trim_end(), works);
+        assert_eq!(status("").trim_end(), works);
+        assert_eq!(status("trops off; ").trim_end(), works);
+        assert!(!setup(&host).contains(ADVICE));
+    }
+
+    // Nothing is passed on for an AI, so there is nothing to say.
+    let host = Host::new();
+    let mut on = host.command(TROPS);
+    on.args(["on", "--by", "ai", "--tool", "some-agent"]);
+    let id = on.arg("--print-session").output().unwrap().stdout;
+    let mut status = host.command(TROPS);
+    status.env("TROPS_SESSION", String::from_utf8(id).unwrap().trim());
+    let shown = String::from_utf8(status.arg("status").output().unwrap().stdout).unwrap();
+    assert_contains(&shown, "By:        AI (some-agent)");
+    assert!(!shown.contains("SSH:"), "{shown}");
+}

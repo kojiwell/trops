@@ -41,7 +41,7 @@ eval "$(trops shell-init bash)"   # in ~/.bashrc
 
 If trops is on in a shell, a login with a plain `ssh host2` turns trops on there, with the same tags. [Going on with a tag on another host](../ssh.md) describes the setup.
 
-- **The user turns it on in SSH:** `SendEnv LC_TROPS` in the user's own `~/.ssh/config` is the only switch. trops has no setting for it, on neither host. Without this line, nothing is passed on. The name starts with `LC_`, because many SSH servers accept `LC_*` without a change.
+- **The user turns it on in SSH:** `SendEnv LC_TROPS` in the user's own `~/.ssh/config` is the only switch. trops has no setting for it, on neither host. Without this line, nothing is passed on, and `trops setup` and `trops status` say so. trops does not change the file itself, because every host that the user logs in to can then get the value. The name starts with `LC_`, because many SSH servers accept `LC_*` without a change.
 - **The value** is the session ID, a colon, and the tags as a JSON array, such as `k7m2q9x4:["app#12"]`.
 - **Why trops looks for the line itself:** many systems have `SendEnv LC_*` in `/etc/ssh/ssh_config`, so SSH alone would send the tags to every server, also for people who have set up nothing. `trops on` therefore reads `~/.ssh/config` and the files that it includes. Only a `SendEnv` with the name `LC_TROPS` counts, and not `LC_*`. If there is none, or the file cannot be read, the variable does not exist at all. trops does not look at `Host` and `Match`: [which hosts get the value](../ssh.md#only-for-some-hosts) is up to SSH.
 - **In the local shell:** with this line, the setup exports `LC_TROPS` while trops is on, and removes it with `trops off`. It reads the tags again before each command, because `trops tag --id` can change them from elsewhere. For this, it reads the small file that holds them, and starts no program. A script that changes the tags and then runs `ssh` itself still passes on the earlier ones.
@@ -559,9 +559,11 @@ Directory: /home/user1/.local/share/trops/host1
 Shared:    git@host9:records.git
 Branch:    main
 Sync:      last 2026-12-24 10:00, 4 records to send
+SSH:       a login turns trops on there, with the same tags
 ```
 
 - `Tags` are those that new records get. `Old tags` is added if earlier records of the session have others.
+- `SSH` says whether [a login with SSH](#after-a-login-with-ssh) turns trops on on the other host. If not, it says what to do: add the line to `~/.ssh/config`, or turn trops off and on again if the line was added later. It only knows about this side, and not whether the other host has trops. It is left out for an AI, because nothing is passed on for it.
 - `SSH from` is added after [a login with SSH](#after-a-login-with-ssh) that turned trops on. It is the session on the other host.
 - `Sync` says `a deletion to send` if only [deleted records](#deleting-records) are left to send.
 - `Sending` is added until [the first send](sharing.md#before-the-first-send-decided) to this repository and branch was allowed.
