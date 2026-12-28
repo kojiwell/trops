@@ -39,8 +39,9 @@ function __trops_precmd {
     emulate -L zsh
     [[ -n $__trops_line ]] || return $code
     local line=$__trops_line
-    local -i ms=$(( (EPOCHREALTIME - __trops_started) * 1000 ))
+    local -F now=$EPOCHREALTIME
+    local -i ms=$(( (now - __trops_started) * 1000 )) ended=$(( now * 1000000 ))
     __trops_line=
-    __trops_record "$line" "$__trops_cwd" "$code" "$ms"
+    __trops_record "$line" "$__trops_cwd" "$code" "$ms" "$ended"
     return $code
 }

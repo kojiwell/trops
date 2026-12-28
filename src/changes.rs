@@ -504,6 +504,12 @@ impl Changes<'_> {
         }
     }
 
+    /// When the hook before this command was called, since 1970.
+    pub fn called_at(&self) -> Option<Duration> {
+        let about = fs::metadata(self.place().join("cwd")).ok()?;
+        about.modified().ok()?.duration_since(UNIX_EPOCH).ok()
+    }
+
     pub fn clean_up(&self) -> Result<(), ChangesError> {
         let place = self.place();
         match fs::remove_dir_all(&place) {

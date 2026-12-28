@@ -2,6 +2,9 @@
 
 mod common;
 
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use common::{Host, SHELLS, TROPS, assert_contains, lines, terminal};
@@ -109,6 +112,73 @@ fn a_line_that_is_not_recorded() {
     let outputs = outputs(&host);
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0].0, "trops capture -- echo c");
+}
+
+/// On a busy computer, it can take long until trops starts. Here, each start is
+/// late once the script has ended.
+#[test]
+fn a_late_recording_keeps_the_output_of_a_script() {
+    for shell in SHELLS {
+        let host = Host::new();
+        let home = host.home.path();
+        let late = home.join("late");
+        program(
+            &late,
+            &format!("[ -e ended ] && sleep 1\nexec '{TROPS}' \"$@\""),
+        );
+        program(
+            &home.join("script"),
+            &format!("'{TROPS}' capture -- echo a\n: >ended"),
+        );
+        let init = trops(&host, &["shell-init", shell]).replace(TROPS, late.to_str().unwrap());
+        std::fs::write(home.join("init"), init).unwrap();
+        host.shell(shell, ". ./init\ntrops on\n./script");
+        let outputs = outputs(&host);
+        assert_eq!(outputs.len(), 1, "{shell}");
+        assert_eq!(outputs[0].0, "./script");
+    }
+}
+
+/// The hook before the command tells when it started.
+#[test]
+fn a_late_hook_keeps_the_output_of_a_script() {
+    let host = Host::new();
+    let id = trops(
+        &host,
+        &[
+            "on",
+            "--by",
+            "ai",
+            "--tool",
+            "some-agent",
+            "--print-session",
+        ],
+    );
+    let run = |args: &[&str]| {
+        let mut command = host.command(TROPS);
+        let output = command.env("TROPS_SESSION", id.trim()).args(args).output();
+        assert!(output.unwrap().status.success(), "{args:?}");
+    };
+    run(&["record-command", "--before", "--", "./script"]);
+    run(&["capture", "--", "echo", "a"]);
+    std::thread::sleep(Duration::from_secs(1));
+    run(&[
+        "record-command",
+        "--exit",
+        "0",
+        "--ms",
+        "10",
+        "--",
+        "./script",
+    ]);
+    let outputs = outputs(&host);
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0].0, "./script");
+}
+
+fn program(path: &Path, text: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+    std::fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
