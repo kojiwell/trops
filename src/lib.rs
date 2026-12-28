@@ -21,6 +21,7 @@ pub mod hooked;
 pub mod mask;
 pub mod network_disk;
 pub mod no_content;
+pub mod not_recorded;
 pub mod other_host;
 pub mod output;
 pub mod passed_on;

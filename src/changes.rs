@@ -24,6 +24,7 @@ use crate::git;
 use crate::mask::mask;
 use crate::network_disk;
 use crate::no_content::{NoContent, NoContentError};
+use crate::not_recorded;
 use crate::record::{Actor, Change, Details, FileChange, RecordId, SessionId, Skipped};
 use crate::removed::{Removed, RemovedError};
 use crate::secret_files::{self, InvalidPattern, SecretFiles};
@@ -290,7 +291,8 @@ impl Changes<'_> {
         let _recording = deletion::recording(self.dir).map_err(io_error(&lock))?;
         // Only now, because this command may be the one that removes a file.
         let removed = Removed::load(self.dir)?;
-        candidates.retain(|file| !removed.contains(&file.path));
+        // `trops show` tells about the ones that a command changes.
+        candidates.retain(|file| command.is_some() || !removed.contains(&file.path));
         candidates.retain(|file| match known.get(&file.path) {
             // Some files of the system always have the size 0.
             Some((_, Found::File(old))) => {
@@ -300,6 +302,7 @@ impl Changes<'_> {
         });
 
         let mut changes = Vec::new();
+        let mut left_out = Vec::new();
         let mut is_closed_to_root = false;
         for (Named { path, sudo }, new) in self.look_at(candidates)? {
             let old = match known.remove(&path) {
@@ -321,7 +324,12 @@ impl Changes<'_> {
                 &new,
                 Found::File(file) if file.skipped == Some(Skipped::Unreadable)
             );
+            let is_removed = removed.contains(&path);
             let change = compare(path, old, new, before.start);
+            if is_removed {
+                left_out.extend(change.map(|change| change.path));
+                continue;
+            }
             // Nobody can tell whether an unknown file changed.
             is_closed_to_root |= sudo && (is_unknown || (is_unreadable && change.is_some()));
             if let Some(change) = change {
@@ -329,6 +337,10 @@ impl Changes<'_> {
             }
         }
         self.record(&changes, actor, command, cwd)?;
+        if let Some(command) = command {
+            let place = self.dir.not_recorded(self.session);
+            not_recorded::remember(self.dir, command, &left_out).map_err(io_error(&place))?;
+        }
         self.clean_up()?;
         Ok(is_closed_to_root.then(root_cannot_run_trops).flatten())
     }

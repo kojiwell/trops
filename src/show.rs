@@ -11,10 +11,12 @@ use crate::config::TropsDir;
 use crate::diff;
 use crate::files::{self, Found};
 use crate::git::{GitError, Repo};
+use crate::not_recorded;
 use crate::record::{Actor, Change, Details, FileChange, FileState, Output, RecordId, Skipped};
+use crate::removed::RemovedError;
 use crate::root::{Name, Root};
 use crate::session_log::LogError;
-use crate::table::File;
+use crate::table::{File, clean};
 use crate::versions::History;
 use crate::view::Row;
 
@@ -52,6 +54,8 @@ pub enum ShowError {
     Log(#[from] LogError),
     #[error(transparent)]
     Changes(#[from] ChangesError),
+    #[error(transparent)]
+    Removed(#[from] RemovedError),
 }
 
 /// How to show it.
@@ -90,11 +94,12 @@ impl Style {
 /// Every field of the record, and what changed in its files.
 pub fn record(
     row: &Row,
-    repo: &Repo,
+    dir: &TropsDir,
     style: &Style,
     with_output: bool,
 ) -> Result<String, ShowError> {
     let (record, session) = (row.record, row.session);
+    let repo = &Repo::new(dir.repo());
     let mut fields = vec![
         ("Record", record.id.to_string()),
         ("Time", style.time(record.time)),
@@ -156,6 +161,18 @@ pub fn record(
         // Further lines start below the first one.
         let value = style.text(&value).replace('\n', "\n           ");
         text += &format!("{:<11}{value}\n", format!("{name}:"));
+    }
+    if let Details::Command(command) = &record.details {
+        let files = not_recorded::changed_by(dir, &record.id, Path::new(&command.cwd))?;
+        if !files.is_empty() {
+            text.push('\n');
+        }
+        for file in files {
+            text += &format!(
+                "{} changed, but is not recorded any more (trops add)\n",
+                clean(&file)
+            );
+        }
     }
     for (_, file) in &row.files {
         let shown = File::new(file);

@@ -1860,9 +1860,9 @@ fn print_rows(
         }
         Form::Markdown => print(&export::markdown(rows, &zone))?,
         Form::Interactive { from_first } => {
-            let (repo, show_style) = (Repo::new(trops_dir()?.repo()), show_style());
+            let (dir, show_style) = (trops_dir()?, show_style());
             let details = |row: usize| {
-                let text = show::record(&rows[row], &repo, &show_style, true);
+                let text = show::record(&rows[row], &dir, &show_style, true);
                 text.unwrap_or_else(|error| format!("trops: {error}"))
             };
             let lines = lines_to_choose(rows, &style(zone)?);
@@ -1898,7 +1898,7 @@ fn run_show(record: &str, output: bool, json: bool) -> Result<(), Box<dyn Error>
         let text = |of: &Output| output.then(|| show::output_text(of, &repo)).transpose();
         export::json(&[row], |file| show::file_diff(file, &repo).map(Some), text)?
     } else {
-        show::record(&row, &repo, &show_style(), output)?
+        show::record(&row, &dir, &show_style(), output)?
     };
     print(&text)?;
     Ok(())
