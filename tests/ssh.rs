@@ -202,6 +202,8 @@ fn commands_without_an_interactive_shell_are_left_alone() {
     for shell in SHELLS {
         for option in ["-c", "-ic"] {
             let host = Host::new();
+            // Without any startup file, zsh asks a new user questions on Linux.
+            fs::write(host.home.path().join(".zshrc"), "").unwrap();
             let init = format!("eval \"$('{TROPS}' shell-init {shell})\"; echo done");
             let mut command = host.command("sh");
             let env = from_ssh(PASSED_ON);
