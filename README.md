@@ -140,6 +140,7 @@ trops show 5
 - A file that you open **inside an editor** is not on the command line either. For Vim, [one line of setup](docs/book/src/editors.md) records these files too.
 - A line that your shell keeps out of its history is not recorded. In many setups, this is a line that starts with a space.
 - Secrets are masked by their form. A password that is typed as a plain argument is not recognized.
+- After a login with SSH, trops can turn itself on with the same tags. This needs [one line in `~/.ssh/config`](docs/book/src/ssh.md).
 - Each shell records only after `trops on`. To record always, add `trops on` after the line in `~/.zshrc` or `~/.bashrc`.
 
 The [Commands](docs/book/src/design/commands.md) chapter has the details, and [Log format](docs/book/src/design/log-format.md) lists the files whose content is left out.

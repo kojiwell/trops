@@ -27,6 +27,7 @@ use trops::hook::{ClaudeCode, Work};
 use trops::mask::mask;
 use trops::no_content::{self, NoContent};
 use trops::other_host;
+use trops::passed_on::{self, InvalidPassedOn};
 use trops::permission::Unsent;
 use trops::plugin::Plugin;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
@@ -71,6 +72,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Start recording in this shell (alias: ontrops)
+    ///
+    /// With `SendEnv LC_TROPS` in ~/.ssh/config, a login with SSH from this shell
+    /// also turns trops on there, with the same tags.
     On {
         /// Use the records of this workspace
         workspace: Option<Name>,
@@ -88,6 +92,13 @@ enum Command {
         /// setup
         #[arg(long)]
         print_session: bool,
+        /// Used by the shell setup: also print the tags, and the file that they
+        /// are in from now on
+        #[arg(long, hide = true, requires = "print_session")]
+        for_shell: bool,
+        /// Used by the shell setup: take the tags from LC_TROPS
+        #[arg(long, hide = true, requires = "for_shell", conflicts_with_all = ["workspace", "tool"])]
+        after_ssh: bool,
     },
     /// Stop recording in this shell (alias: offtrops)
     Off,
@@ -524,9 +535,13 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             tool,
             tool_session,
             print_session: true,
+            for_shell,
+            after_ssh,
         } => {
             let (dir, parent) = (trops_dir()?, shell_session()?);
             let id = match (by, tool, tool_session) {
+                (By::Human, None, _) if after_ssh => start_after_ssh(&dir)
+                    .map_err(|error| format!("not turned on after this login with SSH: {error}"))?,
                 (By::Ai, Some(tool), Some(id)) => {
                     session::of_tool(&dir, workspace, &tool, &id, parent.as_ref())?
                 }
@@ -537,6 +552,10 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 _ => return Err("--tool is only for --by ai".into()),
             };
             outln!("{id}");
+            if for_shell {
+                outln!("{}", tags::current(&dir, &id)?.join(", "));
+                outln!("{}", dir.tags(&id).display());
+            }
         }
         // A program cannot change the shell that started it, so these two are
         // handled by the shell setup.
@@ -895,6 +914,11 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn start_after_ssh(dir: &TropsDir) -> Result<SessionId, Box<dyn Error>> {
+    let value = env::var(passed_on::VARIABLE).map_err(|_| InvalidPassedOn)?;
+    Ok(session::start_after_ssh(dir, value.parse()?)?)
+}
+
 /// The session for the work of an AI tool, or of whoever works in the current
 /// session.
 fn session_of(dir: &TropsDir, who: &Who) -> Result<SessionId, Box<dyn Error>> {
@@ -982,6 +1006,9 @@ fn claude_code_hook() {
             if let Some(path) = env::var_os("CLAUDE_ENV_FILE") {
                 let mut file = OpenOptions::new().append(true).create(true).open(path)?;
                 writeln!(file, "export TROPS_SESSION={session}")?;
+                // It belongs to the person who started the AI. The next host
+                // must not take the AI for that person.
+                writeln!(file, "unset {}", passed_on::VARIABLE)?;
             }
             Ok(())
         };

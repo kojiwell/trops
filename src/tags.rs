@@ -373,7 +373,7 @@ pub fn change(
 }
 
 /// Without repeated ones.
-fn names(tags: Vec<TagName>) -> Vec<String> {
+pub fn names(tags: Vec<TagName>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for TagName(name) in tags {
         if !names.contains(&name) {

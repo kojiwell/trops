@@ -37,6 +37,20 @@ eval "$(trops shell-init bash)"   # in ~/.bashrc
 - If trops cannot record a command, it says so once, and the shell goes on as usual.
 - If the older trops is active in the shell, the new one does not start, and says why.
 
+### After a login with SSH
+
+If trops is on in a shell, a login with a plain `ssh host2` turns trops on there, with the same tags. [Going on with a tag on another host](../ssh.md) describes the setup.
+
+- **The user turns it on in SSH:** `SendEnv LC_TROPS` in `~/.ssh/config` is the only switch. trops has no setting for it, on neither host. The name starts with `LC_`, because many SSH servers accept `LC_*` without a change.
+- **The value** is the session ID, a colon, and the tags as a JSON array, such as `k7m2q9x4:["app#12"]`.
+- **In the local shell:** the setup exports `LC_TROPS` while trops is on, and removes it with `trops off`. It reads the tags again before each command, because `trops tag --id` can change them from elsewhere. For this, it reads the small file that holds them, and starts no program. A script that changes the tags and then runs `ssh` itself still passes on the earlier ones.
+- **On the other host:** the setup turns trops on only in the shell of the login. That is an interactive shell whose terminal is the one in `SSH_TTY`, without `TROPS_SESSION`. Shells below it, tmux, `sudo`, the terminal of an editor, and `bash -ic '...'` inherit such variables too, but are not the login. The setup removes `LC_TROPS` in each interactive shell that does not record, so the value is used once.
+- **The value comes from outside.** trops accepts only a session ID and valid tags, up to 4096 bytes. Control characters are refused, and so are the characters that change the direction of a text. The value is never run as a command, and the message about a bad value does not show it.
+- **If it does not work,** for example because `trops setup` was not run there, one message says so, and the login goes on.
+- **The session** on the other host is a new one, and the session that the login came from is [in its first record](log-format.md#one-log-line).
+- **An AI** must not look like a person on the other host. The hook of Claude Code removes `LC_TROPS` for the commands of the AI. trops cannot do this for a tool without such a hook, and the other host cannot tell the two apart.
+- **There is no command** such as `trops ssh host2` for now. It can be added for servers that do not accept the variable.
+
 ## How file changes are found
 
 trops looks at the files that a command line names, before the command starts and after it ends. If a file is different, it stores both versions and writes a `file` record.

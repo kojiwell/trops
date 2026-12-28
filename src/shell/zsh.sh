@@ -19,6 +19,7 @@ function __trops_prompt_lines {
 }
 
 function __trops_preexec {
+    __trops_pass_on
     # What the shell keeps out of its history is not recorded either.
     if [[ -o hist_ignore_space && $1 == ' '* ]]; then
         __trops_line=

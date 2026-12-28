@@ -258,7 +258,10 @@ fn the_ai_works_in_its_own_session() {
     };
     assert_eq!(session.parent.as_ref().unwrap().to_string(), human);
     let env = std::fs::read_to_string(tool.host.home.path().join("env")).unwrap();
-    let export = format!("export TROPS_SESSION={}\n", records[0].id.session);
+    let export = format!(
+        "export TROPS_SESSION={}\nunset LC_TROPS\n",
+        records[0].id.session
+    );
     assert_eq!(env, export.repeat(2));
     // A person who is not in a session sees the own work first.
     let log = tool.host.command(TROPS).arg("log").output().unwrap();
