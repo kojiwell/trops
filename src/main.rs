@@ -39,15 +39,15 @@ use trops::shell::Shell;
 use trops::show::{self, ShowError, Versions};
 use trops::since::Since;
 use trops::sync::Answer;
-use trops::table::{Style, table};
+use trops::table::{Style, lines_to_choose, table};
 use trops::tags::{self, Edit, TagName};
 use trops::unread::State;
 use trops::untagged;
 use trops::versions::{self, Diffs, History};
 use trops::view::{self, By, Filter, Row};
 use trops::{
-    capture, check, command_line, diff, export, file_list, history, hooked, output, session,
-    session_log, setup, shell, ssh_config, sync, tmux,
+    browse, capture, check, command_line, diff, export, file_list, history, hooked, output,
+    session, session_log, setup, shell, ssh_config, sync, terminal, tmux,
 };
 
 /// Like `println!`, but it is fine if the reader stops early, such as `head`. The
@@ -435,6 +435,12 @@ struct LogOptions {
     /// Show what each change of the file was
     #[arg(long, requires = "file")]
     diff: bool,
+    /// Choose a row on the whole screen, and see its details as trops show does
+    ///
+    /// Up and down, or k and j, choose a row, and Enter opens it. / searches,
+    /// and q goes back or ends.
+    #[arg(short, long, conflicts_with_all = ["file", "diff", "markdown", "json"])]
+    interactive: bool,
     /// Only work with this tag
     #[arg(long)]
     tag: Option<TagName>,
@@ -1380,6 +1386,12 @@ fn what_stays(plan: &Plan) -> String {
 const ROWS_OF_CURRENT_TAGS: usize = 50;
 
 fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
+    if options.interactive
+        && let Some(problem) = terminal::problem()
+    {
+        return Err(format!("the log cannot be opened with -i, because {problem}").into());
+    }
+    let form = Form::of(&options);
     // The log on this host can be shown in any case. `trops status` says why
     // a sync did not work.
     if let Err(error) = sync::start(&trops_dir()?) {
@@ -1442,7 +1454,7 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         all: options.all,
     };
     let view = view::select(&logs, &filter);
-    print_rows(&logs, &view.rows, zone, options.json, options.markdown)?;
+    print_rows(&logs, &view.rows, zone, form)?;
     if is_by_current_tags {
         let names = filter.tags.join(" or ");
         errln!("This is the work with {names} from all sessions.");
@@ -1750,6 +1762,7 @@ fn current_root(dir: &TropsDir) -> Result<Root, Box<dyn Error>> {
 }
 
 fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
+    let form = Form::of(&options);
     let dir = trops_dir()?;
     let session = required_session()?;
     let tags = match options.tag {
@@ -1771,13 +1784,7 @@ fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
     let mut state = State::load(&dir, &session)?;
     let limit = options.limit.map(NonZeroUsize::get);
     let left = state.read(&logs, &mut rows, &tags, limit);
-    print_rows(
-        &logs,
-        &rows,
-        TimeZone::system(),
-        options.json,
-        options.markdown,
-    )?;
+    print_rows(&logs, &rows, TimeZone::system(), form)?;
     // Only now, so that nothing is lost if it could not be printed.
     state.save(&dir, &session)?;
     match left {
@@ -1791,28 +1798,65 @@ fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// How the rows of the log are shown.
+#[derive(Debug, Clone, Copy)]
+enum Form {
+    Table,
+    Json,
+    Markdown,
+    Interactive { from_first: bool },
+}
+
+impl Form {
+    fn of(options: &LogOptions) -> Self {
+        match options {
+            LogOptions { json: true, .. } => Self::Json,
+            LogOptions { markdown: true, .. } => Self::Markdown,
+            // What is unread is read from the oldest one on.
+            LogOptions {
+                interactive: true, ..
+            } => Self::Interactive {
+                from_first: options.unread,
+            },
+            _ => Self::Table,
+        }
+    }
+}
+
 fn print_rows(
     logs: &[Log],
     rows: &[Row],
     zone: TimeZone,
-    is_json: bool,
-    is_markdown: bool,
+    form: Form,
 ) -> Result<(), Box<dyn Error>> {
     if rows.is_empty() {
         errln!("Nothing to show.");
-    } else if is_json {
-        let no_diff = |_: &_| Ok::<_, serde_json::Error>(None);
-        print(&export::json(rows, no_diff, |_| Ok(None))?)?;
-    } else if is_markdown {
-        print(&export::markdown(rows, &zone))?;
-    } else {
-        let style = Style {
+        return Ok(());
+    }
+    let style = |zone| -> Result<Style, Box<dyn Error>> {
+        Ok(Style {
             width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
             zone,
             now: session::now(),
             near: current_session()?.or_else(|| history::newest(logs)),
-        };
-        print(&table(rows, &style))?;
+        })
+    };
+    match form {
+        Form::Table => print(&table(rows, &style(zone)?))?,
+        Form::Json => {
+            let no_diff = |_: &_| Ok::<_, serde_json::Error>(None);
+            print(&export::json(rows, no_diff, |_| Ok(None))?)?;
+        }
+        Form::Markdown => print(&export::markdown(rows, &zone))?,
+        Form::Interactive { from_first } => {
+            let (repo, show_style) = (Repo::new(trops_dir()?.repo()), show_style());
+            let details = |row: usize| {
+                let text = show::record(&rows[row], &repo, &show_style, true);
+                text.unwrap_or_else(|error| format!("trops: {error}"))
+            };
+            let lines = lines_to_choose(rows, &style(zone)?);
+            browse::browse(lines, from_first, show_style.colours, details)?;
+        }
     }
     Ok(())
 }

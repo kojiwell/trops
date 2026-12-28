@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::libc;
 use nix::pty::{Winsize, openpty};
+use nix::sys::termios::{Termios, tcgetattr};
 use tempfile::TempDir;
 use trops::config::Config;
 use trops::record::{Details, Record};
@@ -159,7 +160,7 @@ pub const SHELLS: [&str; 2] = ["zsh", "bash"];
 pub struct Screen {
     keyboard: File,
     /// Kept open, because the last output can get lost otherwise.
-    _inside: OwnedFd,
+    inside: OwnedFd,
     output: mpsc::Receiver<Vec<u8>>,
     seen: String,
     pub child: std::process::Child,
@@ -205,7 +206,7 @@ impl Screen {
         });
         Self {
             keyboard: File::from(master),
-            _inside: pair.slave,
+            inside: pair.slave,
             output,
             seen: String::new(),
             child,
@@ -225,6 +226,41 @@ impl Screen {
         // prints this when it stops reading keys.
         self.wait_for("\x1b[?2004l");
         self.wait_for("ready> ")
+    }
+
+    pub fn settings(&self) -> Termios {
+        tcgetattr(&self.inside).unwrap()
+    }
+
+    pub fn resize(&self, columns: u16, lines: u16) {
+        let size = Winsize {
+            ws_row: lines,
+            ws_col: columns,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let terminal = std::os::fd::AsRawFd::as_raw_fd(&self.inside);
+        // SAFETY: `size` is what this request reads.
+        let result = unsafe { libc::ioctl(terminal, libc::TIOCSWINSZ as _, &size) };
+        assert_eq!(result, 0);
+    }
+
+    /// Waits until everything that appeared after what was waited for before is
+    /// as wanted. Later waits start with the same text.
+    #[track_caller]
+    pub fn wait_until(&mut self, is_wanted: impl Fn(&str) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !is_wanted(&self.seen) {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.output.recv_timeout(left) {
+                Ok(part) => self.seen += &String::from_utf8_lossy(&part),
+                Err(_) => panic!("this is not as wanted: {:?}", self.seen),
+            }
+        }
+    }
+
+    pub fn seen(&self) -> &str {
+        &self.seen
     }
 
     /// Waits until the text appears after what was waited for before.

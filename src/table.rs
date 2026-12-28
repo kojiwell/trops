@@ -13,7 +13,7 @@ const WIDE: usize = 80;
 /// Before a file that is shown below its command.
 const INDENT: &str = "  ";
 /// A column that has to be cut keeps at least this much.
-const NARROW: usize = 12;
+pub(crate) const NARROW: usize = 12;
 
 #[derive(Debug, Clone)]
 pub struct Style {
@@ -26,14 +26,63 @@ pub struct Style {
     pub near: Option<SessionId>,
 }
 
-pub fn table(rows: &[Row], style: &Style) -> String {
+/// Each row in one line, for a list where the user chooses one.
+#[derive(Debug)]
+pub struct Lines {
+    pub head: String,
+    /// Up to the command, and the files behind it. Not cut.
+    pub rows: Vec<(String, String)>,
+    /// What a search should find too, although it is not shown.
+    pub more: Vec<String>,
+}
+
+pub fn lines_to_choose(rows: &[Row], style: &Style) -> Lines {
+    let (heads, cells) = first_columns(rows, style);
+    let widths: Vec<usize> = heads
+        .iter()
+        .zip(&cells)
+        .map(|(h, c)| widest(h, c))
+        .collect();
+    let line = |cells: &[&str], last: &str| {
+        let mut line = String::new();
+        for (cell, width) in cells.iter().zip(&widths) {
+            line.push_str(cell);
+            let space = width.saturating_sub(cell.width()) + GAP;
+            line.extend(std::iter::repeat_n(' ', space));
+        }
+        line + last
+    };
+    let files = |row: &Row| {
+        let paths = row.files.iter().map(|(_, file)| clean(&file.path));
+        paths.collect::<Vec<_>>().join("  ")
+    };
+    let head = match rows.iter().any(|row| !row.files.is_empty()) {
+        true => "COMMAND AND FILES",
+        false => "COMMAND",
+    };
+    let shown = rows.iter().enumerate().map(|(index, row)| {
+        let cells: Vec<&str> = cells.iter().map(|column| column[index].as_str()).collect();
+        (line(&cells, &clean(&what(row))), files(row))
+    });
+    let more = |row: &Row| {
+        let (host, who) = (&row.session.host, who(&row.record.actor));
+        format!("{}\n{host}\n{who}", row.tags.join("\n"))
+    };
+    Lines {
+        head: line(&heads, head),
+        rows: shown.collect(),
+        more: rows.iter().map(more).collect(),
+    }
+}
+
+/// All columns but the last one, which can hold several lines.
+fn first_columns(rows: &[Row], style: &Style) -> (Vec<&'static str>, Vec<Vec<String>>) {
     let all_times: Vec<Timestamp> = rows.iter().map(|row| row.record.time).collect();
     let times = Times::new(&all_times, style);
     let hosts = needs_hosts(rows);
     let actors = differs(rows, |row| row.record.actor.clone());
     let tags = differs(rows, |row| row.tags.clone());
 
-    // All columns but the last one, which holds several lines.
     let mut heads = vec!["TIME"];
     let mut cells: Vec<Vec<String>> =
         vec![all_times.iter().map(|time| times.show(*time)).collect()];
@@ -68,6 +117,11 @@ pub fn table(rows: &[Row], style: &Style) -> String {
         Details::Command(command) if command.exit != 0 => command.exit.to_string(),
         _ => String::new(),
     });
+    (heads, cells)
+}
+
+pub fn table(rows: &[Row], style: &Style) -> String {
+    let (mut heads, mut cells) = first_columns(rows, style);
     let fixed: usize = heads
         .iter()
         .zip(&cells)
@@ -210,7 +264,8 @@ impl File {
         }
         Self {
             path: clean(&file.path),
-            about: format!("({about})"),
+            // The names come from the record too.
+            about: clean(&format!("({about})")),
         }
     }
 
@@ -306,7 +361,7 @@ pub(crate) fn cut_end(text: &str, width: Option<usize>) -> String {
     }
 }
 
-fn cut_start(text: &str, width: Option<usize>) -> String {
+pub(crate) fn cut_start(text: &str, width: Option<usize>) -> String {
     match width {
         Some(width) if text.width() > width => {
             let end = fitting(text.chars().rev(), width - 1);

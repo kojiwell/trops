@@ -1,6 +1,7 @@
 //! The parts of trops that do not depend on the command line.
 
 pub mod add;
+pub mod browse;
 pub mod capture;
 pub mod changes;
 pub mod check;
@@ -39,6 +40,7 @@ pub mod ssh_config;
 pub mod sync;
 pub mod table;
 pub mod tags;
+pub mod terminal;
 pub mod tmux;
 pub mod unread;
 pub mod untagged;

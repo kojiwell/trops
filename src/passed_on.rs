@@ -52,7 +52,7 @@ impl FromStr for PassedOn {
 
 /// These invisible characters make a terminal show a text in another order.
 /// Control characters are not allowed in any tag.
-fn changes_direction(c: char) -> bool {
+pub(crate) fn changes_direction(c: char) -> bool {
     matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
