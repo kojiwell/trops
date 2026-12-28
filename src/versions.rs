@@ -486,7 +486,7 @@ pub fn details(
         let row = view::find(logs, entry.shown_id());
         let row = row.or_else(|| view::find(logs, &entry.record.id));
         let row = row.ok_or_else(|| ShowError::NotFound(entry.record.id.clone()))?;
-        return show::record_of_file(&row, &entry.record.id, dir, style);
+        return show::record_of_file(logs, &row, &entry.record.id, dir, style);
     };
 
     let when = |entry: &Entry| {

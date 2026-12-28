@@ -25,6 +25,10 @@ pub struct Log {
 }
 
 impl Log {
+    pub fn id(&self) -> &SessionId {
+        &self.records[0].id.session
+    }
+
     /// Nothing if the first record does not describe a session.
     pub fn new(records: Vec<Record>, unreadable: Vec<UnreadableLine>) -> Option<Self> {
         let Details::Session(session) = &records.first()?.details else {

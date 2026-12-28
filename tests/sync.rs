@@ -1136,3 +1136,76 @@ fn a_content_id_must_be_one() {
         assert_contains(&error, "not a valid content ID");
     }
 }
+
+/// A login with SSH from one host to another, and to a third one.
+#[test]
+fn work_that_ssh_connects() {
+    let shared = Shared::new();
+    let hosts = ["host1", "host2", "host3"].map(|name| Host::named(name, &shared.path()));
+    let ids: Vec<String> = hosts
+        .iter()
+        .scan(None::<String>, |before, host| {
+            let mut on = host.command(TROPS);
+            on.args(["on", "--print-session", "--for-shell"]);
+            if let Some(before) = before {
+                on.arg("--after-ssh")
+                    .env("LC_TROPS", format!("{before}:[]"));
+            }
+            let output = on.output().unwrap();
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let id = text(&output.stdout).lines().next().unwrap().to_owned();
+            let mut record = host.command(TROPS);
+            record.env("TROPS_SESSION", &id);
+            record.args(["note", &format!("work of {id}")]);
+            assert!(record.status().unwrap().success());
+            *before = Some(id.clone());
+            Some(id)
+        })
+        .collect();
+    // Other work on the first host.
+    hosts[0].shell("bash", "trops on\necho something-else");
+
+    // Before a sync, the other hosts are not known.
+    let run = |host: &Host, args: &[&str]| {
+        let output = trops(host, args);
+        assert!(output.status.success(), "{args:?} {}", text(&output.stderr));
+        text(&output.stdout) + &text(&output.stderr)
+    };
+    let shown = run(&hosts[1], &["show", &format!("{}-2", ids[1])]);
+    let line = format!(
+        "SSH from:  {} on another host. Its records are not here\n",
+        ids[0]
+    );
+    assert_contains(&shown, &line);
+    let log = run(&hosts[1], &["log", "--ssh"]);
+    assert_contains(&log, &format!("The records of session {}, where", ids[0]));
+    let alone = run(&hosts[0], &["log", "--ssh", "--session", &ids[0]]);
+    assert_contains(&alone, "No login with SSH belongs to this session");
+
+    hosts.iter().chain(&hosts).for_each(|host| drop(sync(host)));
+    for host in &hosts {
+        for id in &ids {
+            let log = run(host, &["log", "--ssh", "--session", id]);
+            assert_contains(log.lines().next().unwrap(), "HOST");
+            for id in &ids {
+                assert_contains(&log, &format!("work of {id}"));
+            }
+            assert!(!log.contains("something-else"), "{log}");
+            assert!(!log.contains("are not here"), "{log}");
+        }
+    }
+    // Without the option, nothing is different.
+    let log = run(&hosts[0], &["log", "--session", &ids[0]]);
+    assert!(!log.contains(&ids[1]), "{log}");
+
+    let line = format!("SSH from:  {} on host1\n", ids[0]);
+    let shown = run(&hosts[2], &["show", &format!("{}-2", ids[1])]);
+    assert_contains(&shown, &line);
+    let first = run(&hosts[2], &["show", &format!("{}-2", ids[0])]);
+    assert!(!first.contains("SSH from"), "{first}");
+    let mut status = hosts[1].command(TROPS);
+    status
+        .args(["status", "--on"])
+        .env("TROPS_SESSION", &ids[1]);
+    assert_contains(&text(&status.output().unwrap().stdout), &line);
+}

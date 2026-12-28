@@ -39,6 +39,7 @@ pub mod shell;
 pub mod show;
 pub mod since;
 pub mod ssh_config;
+pub mod ssh_sessions;
 pub mod sync;
 pub mod table;
 pub mod tags;

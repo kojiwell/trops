@@ -35,6 +35,17 @@ To see what arrives, run `ssh host2 'echo $LC_TROPS'` while trops is on. If it i
 
 The line has to name `LC_TROPS` itself, in your own `~/.ssh/config` or in a file that it includes. The setting of your system does not count: on macOS, Debian and Ubuntu, for example, `/etc/ssh/ssh_config` has `SendEnv LANG LC_*`. You did not choose that, so trops sets nothing because of it.
 
+## Seeing both together
+
+The session on the other host is a new one, and it knows where it came from. If the hosts [share their records](sharing-records.md), one command shows the work of both, on either of them:
+
+```sh
+trops log --ssh                       # this session, and what belongs to it through SSH
+trops log --ssh --session p3w8d5nh    # the same for another session
+```
+
+`trops show` and `trops status` name the session that the login came from.
+
 ## Only for some hosts
 
 trops looks for the line, but not for which hosts it is. So the variable exists as soon as the line is anywhere in the file, and SSH decides who gets it. Look at what your system does:
