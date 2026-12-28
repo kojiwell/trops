@@ -202,14 +202,16 @@ fn commands_without_an_interactive_shell_are_left_alone() {
     for shell in SHELLS {
         for option in ["-c", "-ic"] {
             let host = Host::new();
-            // Without any startup file, zsh asks a new user questions on Linux.
+            // On Linux, zsh can ask questions at its start: without any startup
+            // file, and in the file for all users, which `-d` leaves out.
             fs::write(host.home.path().join(".zshrc"), "").unwrap();
             let init = format!("eval \"$('{TROPS}' shell-init {shell})\"; echo done");
+            let start = if shell == "zsh" { "zsh -d" } else { shell };
             let mut command = host.command("sh");
             let env = from_ssh(PASSED_ON);
             command.args([
                 "-c",
-                &format!("tty=$(tty); {env} exec {shell} {option} \"$1\""),
+                &format!("tty=$(tty); {env} exec {start} {option} \"$1\""),
                 "sh",
             ]);
             command.arg(init).env("ZDOTDIR", host.home.path());
