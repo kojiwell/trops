@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use sha1::{Digest, Sha1};
 
+use crate::commit_message;
 use crate::config::TropsDir;
 use crate::files::place_below_files;
 use crate::mask::mask;
@@ -123,7 +124,7 @@ impl Filter {
             let Some(file) = rest.and_then(|rest| rest.strip_prefix("/files/")) else {
                 return false;
             };
-            self.files.contains(file) || self.directories.iter().any(|name| is_below(file, name))
+            self.has_file(file)
         })
     }
 
@@ -138,14 +139,34 @@ impl Filter {
     }
 
     /// Whether the message of a commit has the name of a deleted file.
-    fn hides(&self, message: &[u8]) -> bool {
-        let message = String::from_utf8_lossy(message);
-        let Some(path) = message.trim_end().strip_prefix("Record /") else {
+    fn hides(&self, commit: &Commit) -> bool {
+        let message = String::from_utf8_lossy(&commit.message);
+        let Some(paths) = commit_message::paths(&message) else {
             return false;
         };
-        let file = place_below_files(&Path::new("/").join(path));
-        let file = file.to_string_lossy();
-        self.files.contains(&*file) || self.directories.iter().any(|name| is_below(&file, name))
+        let files = paths.map(|path| {
+            let file = place_below_files(Path::new(path));
+            file.to_string_lossy().into_owned()
+        });
+        // The end of a path can look like tags. The commit has the file.
+        let is_in_commit = |file: &&String| {
+            commit.changes.iter().any(|change| {
+                let place = String::from_utf8_lossy(&change.place);
+                place.split_once("/files/").map(|(_, file)| file) == Some(file)
+            })
+        };
+        match files.iter().find(is_in_commit) {
+            Some(file) => self.has_file(file),
+            // Git may have changed the spaces in it.
+            None => {
+                files.iter().any(|file| self.has_file(file))
+                    || commit.changes.iter().any(|change| self.has(&change.place))
+            }
+        }
+    }
+
+    fn has_file(&self, file: &str) -> bool {
+        self.files.contains(file) || self.directories.iter().any(|name| is_below(file, name))
     }
 }
 
@@ -1033,7 +1054,7 @@ impl Repo {
                     return Ok(true);
                 }
             }
-            Ok(filter.hides(&commit.message))
+            Ok(filter.hides(commit))
         };
         let mut first = commits.len();
         for (index, commit) in commits.iter().enumerate() {
@@ -1106,8 +1127,8 @@ impl Repo {
             if deleted.is_empty() {
                 continue;
             }
-            let message: &[u8] = match filter.hides(&commit.message) {
-                true => b"Record a file",
+            let message: &[u8] = match filter.hides(commit) {
+                true => commit_message::WITHOUT_NAME.as_bytes(),
                 false => &commit.message,
             };
             add_commit([&commit.author, &commit.committer, message], &deleted);

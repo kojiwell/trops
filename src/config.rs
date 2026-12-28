@@ -212,6 +212,8 @@ pub struct Config {
     pub output: OutputSettings,
     #[serde(default)]
     pub sync: SyncSettings,
+    #[serde(default)]
+    pub tags: TagSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -245,6 +247,20 @@ impl Default for SyncSettings {
             automatic: true,
             seconds: None,
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TagSettings {
+    /// Add them to the messages of the commits with changed files, so that a
+    /// Git server can link these to its issues.
+    pub in_commits: bool,
+}
+
+impl Default for TagSettings {
+    fn default() -> Self {
+        Self { in_commits: true }
     }
 }
 
@@ -297,6 +313,12 @@ automatic = true
 # After commands, at most once in this many seconds. Without this line, it is
 # 300, or 5 if the shared repository is a folder, for example on NFS.
 # seconds = 300
+
+# The tags are added to the messages of the commits with changed files, so that
+# a Git server can link them to its issues. To turn this off, remove the # in
+# front of both lines. Versions up to 1.0.0-alpha.9 do not know them.
+# [tags]
+# in_commits = false
 "#
         )
     }

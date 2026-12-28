@@ -23,7 +23,7 @@ Each session has its own trops ID. When several terminals are open, for example 
 
 ### Tags link related work
 
-A tag can refer to a GitHub issue or a Backlog.md task ID. Work done in different sessions, or on different hosts, can then be looked up together by the same tag.
+A tag can refer to a GitHub issue or a Backlog.md task ID. Work done in different sessions, or on different hosts, can then be looked up together by the same tag. If the records are shared through a Git server, it can also [link the changed files to the issue](commands.md#tags-and-the-issues-of-a-git-server-decided).
 
 ## What was unsatisfying in trops
 
