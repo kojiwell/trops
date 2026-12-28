@@ -233,6 +233,6 @@ This shows what was recorded, and not the files as they are on `host2` now. [Mor
 - Before you shut down a host, run `trops sync` to send the last records at once. Otherwise they are sent the next time that you use trops there.
 - A sync in the background cannot ask for a password. Use an SSH key with an agent, or a credential helper of Git.
 - To sync only by hand, set `automatic = false` below `[sync]` in `config.toml`.
-- Everyone who can read the repository can read the records of every host. Once sent, a secret is hard to remove. See [Secrets](design/secrets.md) for what trops leaves out.
+- Everyone who can read the repository can read the records of every host. Once sent, a secret is hard to remove: [`trops remove`](design/commands.md#deleting-records) takes a file out of the newest state, but not out of the history. See [Secrets](design/secrets.md) for what trops leaves out.
 
 How it works is described in [the design](design/sharing.md#how-trops-sync-works).

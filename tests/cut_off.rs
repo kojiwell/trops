@@ -144,9 +144,11 @@ fn every_command_ends_quietly() {
             &["no-content", "add", "src"],
             &["no-content", "list"],
             &["no-content", "remove", "src"],
-            &["remove", "one.conf"],
-            &["remove", "one.conf"],
+            &["remove", "--keep-records", "one.conf"],
             &["log", "one.conf"],
+            &["remove", "--dry-run", "one.conf"],
+            &["remove", "--yes", "one.conf", "src"],
+            &["remove", "one.conf"],
             &["sync", "--dry-run"],
             &["sync"],
             &["tag", "--clear"],
@@ -159,7 +161,7 @@ fn every_command_ends_quietly() {
         // Mistakes still count as mistakes.
         work.check(&["off"], "", both, 1);
         work.check(&["add", "missing.conf"], "", both, 1);
-        work.check(&["remove", "src"], "", both, 1);
+        work.check(&["remove", "missing.conf"], "", both, 1);
         work.check(&["no-content", "remove", "/missing"], "", both, 1);
         work.check(&["unknown"], "", both, 2);
     }
@@ -172,7 +174,8 @@ fn the_work_is_complete() {
     assert_eq!(work.recorded(), ["one.conf", "two.conf"]);
     work.check(&["no-content", "add", "src", "lib"], "", false, 0);
     assert_eq!(work.out(&["no-content", "list"]).lines().count(), 2);
-    work.check(&["remove", "one.conf", "two.conf"], "", false, 0);
+    work.check(&["remove", "--yes", "one.conf", "two.conf"], "", false, 0);
+    assert!(work.recorded().is_empty());
     for name in ["one.conf", "two.conf"] {
         assert_contains(&work.out(&["remove", name]), "was already removed");
     }

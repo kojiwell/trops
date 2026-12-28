@@ -19,6 +19,7 @@ use jiff::tz::TimeZone;
 use trops::add::add;
 use trops::changes::{Changes, ChangesError, Key, answer_look, rules_for_one};
 use trops::config::{Config, TropsDir};
+use trops::deletion::{self, Plan};
 use trops::files::full_path;
 use trops::git::Repo;
 use trops::history::Log;
@@ -29,7 +30,7 @@ use trops::other_host;
 use trops::permission::Unsent;
 use trops::plugin::Plugin;
 use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Target};
-use trops::removed::{self, Removed};
+use trops::removed::{self, Item, Removed, place_of};
 use trops::root::{Name, Root};
 use trops::running;
 use trops::session::SessionError;
@@ -219,18 +220,35 @@ enum Command {
     ///
     /// Use this for files that changed without being named on a command line,
     /// for example by a script. Run it without sudo, which hides the session of
-    /// your shell from trops.
+    /// your shell from trops. After trops remove, files are recorded again from
+    /// then on, and so is a directory.
     Add {
         #[arg(value_name = "FILE", required = true)]
         files: Vec<PathBuf>,
     },
-    /// Stop recording files
+    /// Delete the records of files, and stop recording them
     ///
-    /// Later changes of these files are not recorded. What was recorded until
-    /// now stays. To record a file again, use trops add.
+    /// This is for files that were recorded by mistake. It deletes their records
+    /// and their recorded content, and asks before it does. The files themselves
+    /// stay. For a directory, it does the same for everything below it, and files
+    /// that are created there later are not recorded either. The commands stay,
+    /// also if they contain the name of such a file.
+    ///
+    /// What was already sent to a shared repository stays in its Git history. To
+    /// record a file or a directory again, use trops add.
     Remove {
-        #[arg(value_name = "FILE", required = true)]
+        /// Files or directories. They do not have to exist any more
+        #[arg(value_name = "PATH", required = true)]
         files: Vec<PathBuf>,
+        /// Only stop recording. The earlier records stay
+        #[arg(long, conflicts_with = "dry_run")]
+        keep_records: bool,
+        /// Only show what would be deleted
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not ask
+        #[arg(long)]
+        yes: bool,
     },
     /// Record changes in some directories without the content
     ///
@@ -606,7 +624,19 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             }
         }
         Command::Add { files } => run_add(&files)?,
-        Command::Remove { files } => run_remove(&files)?,
+        Command::Remove {
+            files,
+            keep_records,
+            dry_run,
+            yes,
+        } => {
+            let options = RemoveOptions {
+                keep_records,
+                dry_run,
+                yes,
+            };
+            run_remove(&files, options)?;
+        }
         Command::NoContent { action } => run_no_content(action)?,
         Command::Log(options) => run_log(options)?,
         Command::Show {
@@ -1027,6 +1057,15 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     let cwd = env::current_dir().ok();
     let mut failed = 0;
     for file in files {
+        if file.is_dir()
+            && let Some(path) = record_again(&dir, file)?
+        {
+            outln!(
+                "Changes below {} are recorded again from now on.",
+                path.display()
+            );
+            continue;
+        }
         let added = match add(&dir, &session, home().as_deref(), cwd.as_deref(), file) {
             Ok(added) => added,
             Err(error) => {
@@ -1048,7 +1087,7 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
         if is_content_kept && NoContent::load(&dir)?.covers(&added.path)? {
             outln!("Its later changes are recorded without the content, as for its directory.");
         }
-        if removed::set(&dir, &added.path, false)? {
+        if removed::set(&dir, &[Item::File(added.path)], false)?.contains(&true) {
             outln!("From now on, its changes are recorded again.");
         }
     }
@@ -1057,6 +1096,14 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
         1 => Err("one file was not recorded".into()),
         _ => Err(format!("{failed} files were not recorded").into()),
     }
+}
+
+/// Takes a directory off the list of `trops remove`. Nothing if it was not on it.
+fn record_again(dir: &TropsDir, directory: &Path) -> Result<Option<PathBuf>, Box<dyn Error>> {
+    let path: PathBuf = full_path(directory)?.components().collect();
+    let items = [Item::Directory(path.clone())];
+    let was_removed = removed::set(dir, &items, false)?.contains(&true);
+    Ok(was_removed.then_some(path))
 }
 
 fn run_no_content(action: NoContentAction) -> Result<(), Box<dyn Error>> {
@@ -1125,42 +1172,169 @@ fn run_no_content(action: NoContentAction) -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn run_remove(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
+/// What `trops remove` was asked to do.
+struct RemoveOptions {
+    keep_records: bool,
+    dry_run: bool,
+    yes: bool,
+}
+
+fn run_remove(paths: &[PathBuf], options: RemoveOptions) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
     // Finds out whether trops is set up.
     setup::host(&dir)?;
     let logs = history::logs(&dir)?;
+    let recorded: HashSet<&Path> = logs
+        .iter()
+        .flat_map(|log| &log.records)
+        .filter_map(|record| match &record.details {
+            Details::File(file) => Some(Path::new(&file.path)),
+            _ => None,
+        })
+        .collect();
     let mut failed = false;
-    for file in files {
-        let path = full_path(file).unwrap_or_else(|_| file.clone());
-        let was_recorded = logs.iter().flat_map(|log| &log.records).any(|record| {
-            matches!(&record.details, Details::File(file) if Path::new(&file.path) == path)
-        });
-        if path.is_dir() && !was_recorded {
-            errln!(
-                "trops: {} is a directory. Name the files in it",
-                path.display()
-            );
-            failed = true;
-        } else if !path.exists() && !was_recorded {
+    let mut items: Vec<Item> = Vec::new();
+    for path in paths {
+        let path = full_path(path).unwrap_or_else(|_| path.clone());
+        // Without a `/` at the end.
+        let path: PathBuf = path.components().collect();
+        let is_below = |file: &&Path| **file != *path && file.starts_with(&path);
+        let was_recorded = recorded.contains(&*path);
+        // It may be gone, but it was a directory if there were files in it.
+        let item = if path.is_dir() || (!path.exists() && recorded.iter().any(is_below)) {
+            Item::Directory(path)
+        } else if path.exists() || was_recorded || Removed::load(&dir)?.contains(&path) {
+            Item::File(path)
+        } else {
             errln!(
                 "trops: {} does not exist, and was never recorded",
                 path.display()
             );
             failed = true;
-        } else if removed::set(&dir, &path, true)? {
-            outln!(
-                "{} is not recorded from now on. Earlier records stay. To record it again: trops add",
-                path.display()
-            );
-        } else {
-            outln!("{} was already removed.", path.display());
+            continue;
+        };
+        // A directory can have several names, such as `/tmp` on macOS. Otherwise,
+        // the records with another name would stay without a word.
+        let others = recorded.iter().filter(|file| match &item {
+            Item::File(path) if !options.keep_records => {
+                **file != *path
+                    && file.file_name() == path.file_name()
+                    && place_of(file) == place_of(path)
+            }
+            _ => false,
+        });
+        let others: Vec<Item> = others.map(|file| Item::File(file.to_path_buf())).collect();
+        for item in [item].into_iter().chain(others) {
+            if !items.contains(&item) {
+                items.push(item);
+            }
         }
     }
-    match failed {
+    let result = || match failed {
         true => Err("not every file was removed".into()),
         false => Ok(()),
+    };
+    if items.is_empty() {
+        return result();
     }
+    if options.keep_records {
+        let is_new = removed::set(&dir, &items, true)?;
+        print_removed(&items, &is_new, " Earlier records stay.");
+        return result();
+    }
+
+    let plan = deletion::plan(&dir, &items)?;
+    if options.dry_run {
+        if plan.records == 0 {
+            outln!("There are no records to delete.");
+        } else {
+            print(&deletion_list(&plan, &items, None))?;
+            outln!("Nothing was deleted.");
+        }
+        return result();
+    }
+    let is_terminal = std::io::stdin().is_terminal();
+    if plan.records > 0 && !options.yes {
+        // Next to the question, wherever the output goes.
+        print_to(io::stderr(), &deletion_list(&plan, &items, Some(10)))?;
+        if !is_terminal {
+            return Err("nothing was deleted, because there is no terminal to ask in. A person can run trops remove in a terminal, or allow it with --yes. To only stop recording: --keep-records".into());
+        }
+        if !ask("Delete these records? They cannot be brought back.")? {
+            outln!("Nothing was deleted, and nothing else has changed.");
+            return Ok(());
+        }
+    }
+    let done = deletion::delete(&dir, &items)?;
+    if done.plan.records > 0 {
+        outln!("Deleted {}.", records_of_files(&done.plan));
+        if options.yes {
+            print(&what_stays(&done.plan))?;
+        }
+    }
+    print_removed(&items, &done.is_new, "");
+    // The other hosts lose them with their next sync after this one.
+    if done.plan.is_sent {
+        let _ = sync::start_sending(&dir);
+    }
+    result()
+}
+
+fn print_removed(items: &[Item], is_new: &[bool], more: &str) {
+    for (item, is_new) in items.iter().zip(is_new) {
+        let path = item.path().display();
+        match item {
+            _ if !is_new => outln!("{path} was already removed."),
+            Item::File(_) => {
+                outln!("{path} is not recorded from now on.{more} To record it again: trops add")
+            }
+            Item::Directory(_) => outln!(
+                "Files below {path} are not recorded from now on, and neither are new ones.{more} To record them again: trops add {path}"
+            ),
+        }
+    }
+}
+
+fn records_of_files(plan: &Plan) -> String {
+    let files = match plan.files.len() {
+        1 => "1 file".to_owned(),
+        count => format!("{count} files"),
+    };
+    format!("{} of {files}", records(plan.records))
+}
+
+/// What is about to be deleted, with the names of some files or of all.
+fn deletion_list(plan: &Plan, items: &[Item], limit: Option<usize>) -> String {
+    let mut text = format!(
+        "To delete: {}, with the recorded content\n",
+        records_of_files(plan)
+    );
+    let limit = limit.unwrap_or(usize::MAX);
+    for (path, count) in plan.files.iter().take(limit) {
+        text += &format!("  {} ({})\n", diff::visible(path), records(*count));
+    }
+    if let Some(more @ 1..) = plan.files.len().checked_sub(limit) {
+        text += &format!("  and {more} more. To see all of them: --dry-run\n");
+    }
+    let is_directory = |item: &Item| matches!(item, Item::Directory(_));
+    if plan.is_everything && items.iter().any(is_directory) {
+        text += "These are all files that were recorded here.\n";
+    }
+    text += "The files themselves are not touched.\n";
+    text + &what_stays(plan)
+}
+
+/// What a person may not expect after a deletion.
+fn what_stays(plan: &Plan) -> String {
+    let mut text = match plan.commands {
+        0 => String::new(),
+        1 => "1 command that contains the name of a deleted file stays.\n".to_owned(),
+        count => format!("{count} commands that contain the name of a deleted file stay.\n"),
+    };
+    if plan.is_sent {
+        text += "Some of this was already sent. After the next sync, no host shows it any more, but it stays in the Git history of the shared repository and in the copies of other hosts. If one of these files had a password in it, change the password.\n";
+    }
+    text
 }
 
 /// How many rows `trops log` shows of the work with the tags of the session.
@@ -1770,6 +1944,11 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
         outln!("{:<11}{value}", format!("{name}:"));
     }
     warn_of_other_host(&dir)?;
+    if deletion::is_unfinished(&dir)? {
+        errln!(
+            "trops: warning: the deletion of some records was stopped. To finish it, run the same trops remove again."
+        );
+    }
     if let Some(problem) = Plugin::load(&dir).and_then(|plugin| plugin.problem()) {
         errln!("trops: warning: {problem}");
     }
@@ -2120,6 +2299,7 @@ fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Err
         None => "never".to_owned(),
     };
     let unsent = match sync::unsent(dir)? {
+        0 if deletion::is_unsent(dir)? => "a deletion to send".to_owned(),
         0 => "nothing to send".to_owned(),
         1 => "1 record to send".to_owned(),
         count => format!("{count} records to send"),

@@ -9,6 +9,8 @@ Records spread to every host and are hard to remove from Git history, so secrets
 
 None of this is complete. Masking can miss a secret, and a secret inside an ordinary configuration file is still recorded.
 
+If that happened, `trops remove <file>` [deletes the records of the file](commands.md#deleting-records) with their content. That is complete only for what was not sent yet. What was sent stays in the history of the shared repository, so change the password or the key. A secret in a command line or in kept output is not deleted.
+
 ## What is masked
 
 Command lines, captured output and notes go through the same step. It replaces each secret with `[masked]`, and counts them. The rest of the text stays as it is.

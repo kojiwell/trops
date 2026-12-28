@@ -1,6 +1,6 @@
 //! Runs Git in the repository of trops.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -9,15 +9,27 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use sha1::{Digest, Sha1};
 
 use crate::config::TropsDir;
+use crate::files::place_below_files;
 use crate::mask::mask;
 use crate::root::Root;
+use crate::session_log::{self, Lines};
 
 /// The shared branch, as this host saw it last. It has this name whatever the
 /// branch is called in the shared repository.
 const UPSTREAM: &str = "refs/remotes/origin/main";
+/// A commit that was being sent when the last sync was stopped or failed. It is
+/// not known whether the shared repository has it.
+const PUSHING: &str = "refs/trops/pushing";
+/// What was sent to a repository that was used before this one.
+const SENT: &str = "refs/trops/sent";
+/// Commits that were copied, before the branch moves to them.
+const REBASED: &str = "refs/trops/rebased";
+/// Content that no commit has, while the rest is tidied up.
+const USED: &str = "refs/trops/used";
 /// A branch that is looked at before this host changes to it.
 const NEXT: &str = "refs/trops/next";
 /// The branch that is shared if no other one was chosen.
@@ -35,6 +47,8 @@ pub enum GitError {
     Settings(io::Error),
     #[error("cannot choose the folders to check out: {0}")]
     Folders(io::Error),
+    #[error("cannot tidy up the repository: {0}")]
+    Tidy(io::Error),
     #[error("not a valid content ID in the records: {0:?}")]
     NotAnId(String),
     #[error("git {command} failed: {message}")]
@@ -79,6 +93,95 @@ pub fn is_branch_name(name: &str) -> Result<bool, GitError> {
 /// branch, for each root.
 fn left(root: &Root) -> String {
     format!("refs/trops/left/{}", root.folder())
+}
+
+/// What does not belong into the history any more.
+#[derive(Debug, Default)]
+pub struct Filter {
+    /// The folders of the roots whose records were deleted.
+    pub folders: Vec<String>,
+    /// Below the folder with the files, such as `etc/hosts`.
+    pub files: HashSet<String>,
+    /// Everything below these. An empty one is for all files.
+    pub directories: Vec<String>,
+    /// Versions that a remaining record needs: the place and the ID.
+    pub used: HashSet<(String, String)>,
+    /// The deleted records of each session.
+    pub lines: BTreeMap<String, Lines>,
+}
+
+impl Filter {
+    fn is_deleted(&self, place: &str, blob: &str) -> bool {
+        self.has(place.as_bytes()) && !self.used.contains(&(place.to_owned(), blob.to_owned()))
+    }
+
+    /// Whether this is the place of a deleted file.
+    fn has(&self, place: &[u8]) -> bool {
+        let place = String::from_utf8_lossy(place);
+        self.folders.iter().any(|folder| {
+            let rest = place.strip_prefix(folder.as_str());
+            let Some(file) = rest.and_then(|rest| rest.strip_prefix("/files/")) else {
+                return false;
+            };
+            self.files.contains(file) || self.directories.iter().any(|name| is_below(file, name))
+        })
+    }
+
+    fn lines_of(&self, place: &str) -> Option<&Lines> {
+        let folder = |folder: &String| {
+            let rest = place.strip_prefix(folder.as_str());
+            rest.is_some_and(|rest| rest.starts_with("/logs/"))
+        };
+        let name = place.rsplit('/').next()?.strip_suffix(".jsonl")?;
+        let is_own = self.folders.iter().any(folder);
+        is_own.then(|| self.lines.get(name)).flatten()
+    }
+
+    /// Whether the message of a commit has the name of a deleted file.
+    fn hides(&self, message: &[u8]) -> bool {
+        let message = String::from_utf8_lossy(message);
+        let Some(path) = message.trim_end().strip_prefix("Record /") else {
+            return false;
+        };
+        let file = place_below_files(&Path::new("/").join(path));
+        let file = file.to_string_lossy();
+        self.files.contains(&*file) || self.directories.iter().any(|name| is_below(&file, name))
+    }
+}
+
+/// Also if it is the same.
+fn is_below(place: &str, directory: &str) -> bool {
+    let rest = place.strip_prefix(directory);
+    directory.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+struct Commit {
+    parent: Option<String>,
+    author: Vec<u8>,
+    committer: Vec<u8>,
+    message: Vec<u8>,
+    changes: Vec<FileOfCommit>,
+}
+
+struct FileOfCommit {
+    mode: String,
+    /// Nothing if it was deleted.
+    blob: Option<String>,
+    place: Vec<u8>,
+}
+
+/// As `git fast-import` reads it, whatever the name is.
+fn quoted(place: &[u8]) -> Vec<u8> {
+    let mut text = vec![b'"'];
+    for byte in place {
+        match byte {
+            b'"' | b'\\' => text.extend([b'\\', *byte]),
+            b' '..=b'~' => text.push(*byte),
+            _ => text.extend(format!("\\{byte:03o}").into_bytes()),
+        }
+    }
+    text.push(b'"');
+    text
 }
 
 #[derive(Debug, Clone)]
@@ -205,8 +308,13 @@ impl Repo {
 
     pub fn set_remote(&self, url: &str) -> Result<(), GitError> {
         if self.remote()?.is_some_and(|before| before != url) {
+            // Tells later, in the other repository, what is from this host.
+            for commit in self.sent()? {
+                self.run(["update-ref", &format!("{SENT}/{commit}"), &commit])?;
+            }
             // What the other repository had says nothing about this one.
             self.run(["update-ref", "-d", UPSTREAM])?;
+            self.run(["update-ref", "-d", PUSHING])?;
         }
         self.share(url, &self.branch()?)
     }
@@ -223,11 +331,13 @@ impl Repo {
         branch: &str,
         commit: Option<&str>,
         own: &[Root],
+        filter: Option<&Filter>,
     ) -> Result<(), GitError> {
         if self.remote()?.is_some() {
-            self.leave_others(own)?;
+            self.leave_others(own, filter)?;
         }
         self.run(["update-ref", "-d", UPSTREAM])?;
+        self.run(["update-ref", "-d", PUSHING])?;
         self.share(url, branch)?;
         if let Some(commit) = commit {
             self.run(["update-ref", UPSTREAM, commit])?;
@@ -257,20 +367,26 @@ impl Repo {
     }
 
     /// Makes a history that has only the folders of this host, with all of its
-    /// commits. What other hosts sent to one branch must not get into another.
-    fn leave_others(&self, own: &[Root]) -> Result<(), GitError> {
+    /// commits. What other hosts sent to one branch must not get into another,
+    /// and neither must what was deleted here after it was sent.
+    fn leave_others(&self, own: &[Root], filter: Option<&Filter>) -> Result<(), GitError> {
         let Some(head) = self.id_of("refs/heads/main")? else {
             return Ok(());
         };
         // Tells later that the folders in the old branch are from this host.
-        for root in own {
-            let name = format!("{}/{head}", left(root));
-            self.run(["update-ref", &name, &head])?;
+        if let Some(sent) = self.newest_sent(&head)? {
+            for root in own {
+                let name = format!("{}/{sent}", left(root));
+                self.run(["update-ref", &name, &sent])?;
+            }
         }
-        let new = if own.is_empty() {
-            None
-        } else {
-            self.replay(None, &head, own)?
+        let clean = match filter {
+            Some(filter) => self.rewrite(&head, &[], filter, &[])?,
+            None => Some(head.clone()),
+        };
+        let new = match clean {
+            Some(clean) if !own.is_empty() => self.replay(None, &clean, own)?,
+            _ => None,
         };
         // First the branch and then the files, unlike in `rebase`. Otherwise,
         // the next commit could take away the folders of the other hosts.
@@ -305,7 +421,53 @@ impl Repo {
 
     /// Changes nothing that recording uses, so no lock is needed.
     pub fn fetch(&self) -> Result<(), GitError> {
-        self.fetch_branch("origin", &self.branch()?, UPSTREAM)
+        self.fetch_branch("origin", &self.branch()?, UPSTREAM)?;
+        // Now it is known what the shared repository has.
+        self.run(["update-ref", "-d", PUSHING])?;
+        Ok(())
+    }
+
+    /// The commits that the shared repository has, or may have.
+    pub fn sent(&self) -> Result<Vec<String>, GitError> {
+        let commits = [self.id_of(UPSTREAM)?, self.id_of(PUSHING)?];
+        Ok(commits.into_iter().flatten().collect())
+    }
+
+    /// The same, and those that other repositories and branches have.
+    pub fn sent_anywhere(&self) -> Result<Vec<String>, GitError> {
+        let mut commits = self.sent()?;
+        let format = "--format=%(objectname)";
+        let list = self.text(["for-each-ref", format, SENT, "refs/trops/left"])?;
+        commits.extend(list.lines().map(str::to_owned));
+        commits.sort();
+        commits.dedup();
+        Ok(commits)
+    }
+
+    /// The newest commit in this history that was sent.
+    fn newest_sent(&self, head: &str) -> Result<Option<String>, GitError> {
+        let mut commits = self.sent()?;
+        let list = self.text(["for-each-ref", "--format=%(objectname)", SENT])?;
+        commits.extend(list.lines().map(str::to_owned));
+        if commits.is_empty() {
+            return Ok(None);
+        }
+        let start = ["rev-list", "--first-parent", "--parents", head, "--not"];
+        let args = start.into_iter().chain(commits.iter().map(String::as_str));
+        let unsent = self.text(args)?;
+        Ok(match unsent.lines().last() {
+            None => Some(head.to_owned()),
+            Some(oldest) => oldest.split(' ').nth(1).map(str::to_owned),
+        })
+    }
+
+    /// Whether this host has commits that the shared repository does not have.
+    pub fn has_unsent_commits(&self) -> Result<bool, GitError> {
+        let head = self.head()?;
+        let mut args = vec!["rev-list", "--max-count=1", &head];
+        let upstream = self.upstream()?;
+        args.extend(upstream.iter().flat_map(|upstream| ["--not", upstream]));
+        Ok(!self.text(args)?.is_empty())
     }
 
     /// Fetches a branch that this host does not use yet, and returns its newest
@@ -357,6 +519,8 @@ impl Repo {
 
     /// Fails if another host has pushed since the last fetch.
     pub fn push(&self, commit: &str) -> Result<(), GitError> {
+        // If this is stopped, nobody knows whether the commit has arrived.
+        self.run(["update-ref", PUSHING, commit])?;
         let branch = format!("{commit}:refs/heads/{}", self.branch()?);
         let options = ["--quiet", "--no-recurse-submodules"];
         self.run(
@@ -365,6 +529,7 @@ impl Repo {
                 .chain(options)
                 .chain(["origin", &branch]),
         )?;
+        self.run(["update-ref", "-d", PUSHING])?;
         Ok(())
     }
 
@@ -428,14 +593,15 @@ impl Repo {
     }
 
     /// Whether the folder in the shared branch is as this host left it, when it
-    /// changed to another branch.
+    /// changed to another branch or repository.
     fn was_sent(
         &self,
         root: &Root,
         theirs: &Option<String>,
         upstream: &str,
     ) -> Result<bool, GitError> {
-        let heads = self.text(["for-each-ref", "--format=%(objectname)", &left(root)])?;
+        let format = "--format=%(objectname)";
+        let heads = self.text(["for-each-ref", format, &left(root), SENT])?;
         for head in heads.lines() {
             if let Some(base) = self.base(head, upstream)?
                 && self.find(&base, [root.folder()].into_iter())?.first() == Some(theirs)
@@ -443,7 +609,23 @@ impl Repo {
                 return Ok(true);
             }
         }
-        Ok(false)
+        // Another host may have copied the commits, if something was deleted
+        // before it sent them to another repository. A log of this host cannot
+        // come from another machine, so the whole folder is from here.
+        let Some(head) = self.id_of("refs/heads/main")? else {
+            return Ok(false);
+        };
+        let folder = root.folder();
+        let commits = self.text([
+            "log",
+            "--format=%H",
+            "--no-show-signature",
+            &head,
+            "--",
+            &folder,
+        ])?;
+        let trees = commits.lines().map(|commit| format!("{commit}:{folder}"));
+        Ok(self.ids(trees)?.contains(theirs))
     }
 
     /// The newest commit that both have in their history.
@@ -513,14 +695,13 @@ impl Repo {
             return Ok(None);
         }
 
-        const NEW: &str = "refs/trops/rebased";
         let mut script = Vec::new();
         for (index, commit) in commits.iter().enumerate() {
             let [_, author, committer, message] = commit else {
                 unreachable!("each has four fields")
             };
             let mut add = |parts: &[&[u8]]| parts.iter().for_each(|part| script.extend(*part));
-            add(&[b"commit ", NEW.as_bytes(), b"\nauthor ", author]);
+            add(&[b"commit ", REBASED.as_bytes(), b"\nauthor ", author]);
             add(&[b"\ncommitter ", committer]);
             add(&[format!("\ndata {}\n", message.len()).as_bytes(), message]);
             if index == 0
@@ -538,7 +719,7 @@ impl Repo {
             add(&[b"\n\n"]);
         }
         self.run_with_input(["fast-import", "--quiet", "--force"], &script)?;
-        Ok(Some(self.text(["rev-parse", NEW])?.trim().to_owned()))
+        Ok(Some(self.text(["rev-parse", REBASED])?.trim().to_owned()))
     }
 
     /// How many of the first commits the shared branch has already, with other
@@ -732,8 +913,11 @@ impl Repo {
             let start = format!("{folder}/");
             let lines = list.lines().filter_map(|line| {
                 let mut fields = line.split('\t');
-                let count: usize = fields.next()?.parse().ok()?;
-                fields.nth(1)?.starts_with(&start).then_some(count)
+                let added: usize = fields.next()?.parse().ok()?;
+                let removed: usize = fields.next()?.parse().ok()?;
+                // The line of a deleted record is empty, but still there.
+                let count = added.saturating_sub(removed);
+                fields.next()?.starts_with(&start).then_some(count)
             });
             match lines.sum() {
                 0 => {}
@@ -781,6 +965,382 @@ impl Repo {
         if count.is_some_and(|count: usize| count > limit) {
             self.run(["repack", "-d", "-l", "-q"])?;
         }
+        Ok(())
+    }
+
+    /// Whether a commit has a file that the filter deletes.
+    pub fn has_files_of(&self, commit: &str, filter: &Filter) -> Result<bool, GitError> {
+        let places = self.places(commit, &filter.folders)?;
+        Ok(places.iter().any(|(place, _)| filter.has(place)))
+    }
+
+    /// The heads that were kept because another machine uses the name of a root.
+    /// They were never sent.
+    pub fn kept(&self) -> Result<Vec<(String, String)>, GitError> {
+        let format = "--format=%(refname) %(objectname)";
+        let list = self.text(["for-each-ref", format, "refs/trops/kept"])?;
+        let kept = list.lines().filter_map(|line| line.split_once(' '));
+        Ok(kept
+            .map(|(name, id)| (name.to_owned(), id.to_owned()))
+            .collect())
+    }
+
+    /// Lets the branch and the files here be as in this commit, which has the
+    /// same history without what was deleted. The caller holds the lock.
+    pub fn move_to(&self, new: &str, filter: &Filter) -> Result<(), GitError> {
+        let head = self.head()?;
+        // In this order as in `rebase`. If this is stopped in between, the same
+        // is done again.
+        self.run(["read-tree", "--reset", "-u", new])?;
+        self.run(["update-ref", "refs/heads/main", new, &head])?;
+        // Written, but not committed when trops was stopped.
+        let others = self.text(["ls-files", "--others", "-z"])?;
+        for place in others.split('\0').filter(|place| !place.is_empty()) {
+            if filter.is_deleted(place, "") {
+                let path = self.path.join(place);
+                fs::remove_file(path).map_err(GitError::Tidy)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves a kept head.
+    pub fn move_kept(&self, name: &str, new: Option<&str>) -> Result<(), GitError> {
+        match new {
+            Some(new) => self.run(["update-ref", name, new])?,
+            None => self.run(["update-ref", "-d", name])?,
+        };
+        Ok(())
+    }
+
+    /// Copies the commits after those in `sent`, without what the filter
+    /// deletes, and returns the newest commit. The others stay as they are, and
+    /// so does everything if nothing is to be deleted. If the newest commit of
+    /// `sent` has files of the `newest` folders that are deleted, one more commit
+    /// takes them away. No branch is changed.
+    pub fn rewrite(
+        &self,
+        head: &str,
+        sent: &[String],
+        filter: &Filter,
+        newest: &[String],
+    ) -> Result<Option<String>, GitError> {
+        let mut logs = HashMap::new();
+        let commits = self.commits(head, sent)?;
+        let is_changed = |commit: &Commit, logs: &mut _| -> Result<bool, GitError> {
+            for change in &commit.changes {
+                if change.blob.is_some() && self.filtered(change, filter, logs)? != Some(None) {
+                    return Ok(true);
+                }
+            }
+            Ok(filter.hides(&commit.message))
+        };
+        let mut first = commits.len();
+        for (index, commit) in commits.iter().enumerate() {
+            if is_changed(commit, &mut logs)? {
+                first = index;
+                break;
+            }
+        }
+        let base = match commits.get(first) {
+            Some(commit) => commit.parent.clone(),
+            None => Some(head.to_owned()),
+        };
+
+        // Which of the deleted files are there, and which version of each log.
+        let mut present: HashMap<Vec<u8>, String> = HashMap::new();
+        let folders: Vec<String> = filter.folders.iter().chain(newest).cloned().collect();
+        if let Some(base) = &base {
+            for (place, blob) in self.places(base, &folders)? {
+                present.insert(place, blob);
+            }
+        }
+        let mut script = Vec::new();
+        let mut is_empty = true;
+        let mut add_commit = |about: [&[u8]; 3], changes: &[u8]| {
+            let [author, committer, message] = about;
+            let mut add = |parts: &[&[u8]]| parts.iter().for_each(|part| script.extend(*part));
+            add(&[b"commit ", REBASED.as_bytes(), b"\nauthor ", author]);
+            add(&[b"\ncommitter ", committer]);
+            add(&[
+                format!("\ndata {}\n", message.len()).as_bytes(),
+                message,
+                b"\n",
+            ]);
+            if is_empty && let Some(base) = &base {
+                add(&[b"from ", base.as_bytes(), b"\n"]);
+            }
+            add(&[changes, b"\n"]);
+            is_empty = false;
+        };
+        for commit in &commits[first..] {
+            let (mut deleted, mut written) = (Vec::new(), Vec::new());
+            for change in &commit.changes {
+                let place = quoted(&change.place);
+                let Some(blob) = &change.blob else {
+                    // It may not have got there in the first place.
+                    if present.remove(&change.place).is_some() || !filter.has(&change.place) {
+                        deleted.extend([b"D ".as_slice(), &place, b"\n"].concat());
+                    }
+                    continue;
+                };
+                let Some(text) = self.filtered(change, filter, &mut logs)? else {
+                    continue;
+                };
+                written.extend(match text {
+                    None => format!("M {} {blob} ", change.mode).into_bytes(),
+                    Some(_) => format!("M {} inline ", change.mode).into_bytes(),
+                });
+                written.extend([&place, b"\n".as_slice()].concat());
+                let mut blob = blob.clone();
+                if let Some(text) = text {
+                    blob = blob_id(&text);
+                    logs.insert(blob.clone(), None);
+                    written.extend(format!("data {}\n", text.len()).into_bytes());
+                    written.extend(text);
+                    written.push(b'\n');
+                }
+                present.insert(change.place.clone(), blob);
+            }
+            deleted.extend(written);
+            if deleted.is_empty() {
+                continue;
+            }
+            let message: &[u8] = match filter.hides(&commit.message) {
+                true => b"Record a file",
+                false => &commit.message,
+            };
+            add_commit([&commit.author, &commit.committer, message], &deleted);
+        }
+
+        let mut changes = Vec::new();
+        let mut places: Vec<_> = present.into_iter().collect();
+        places.sort();
+        for (place, blob) in places {
+            let name = String::from_utf8_lossy(&place);
+            if !newest.iter().any(|folder| is_below(&name, folder)) {
+                continue;
+            }
+            let change = FileOfCommit {
+                mode: "100644".to_owned(),
+                blob: Some(blob.clone()),
+                place,
+            };
+            let quoted = quoted(&change.place);
+            match self.filtered(&change, filter, &mut logs)? {
+                None => changes.extend([b"D ".as_slice(), &quoted, b"\n"].concat()),
+                Some(Some(text)) => {
+                    let data = format!("\ndata {}\n", text.len()).into_bytes();
+                    let parts = [b"M 100644 inline ", quoted.as_slice(), &data, &text, b"\n"];
+                    changes.extend(parts.concat());
+                }
+                Some(None) => {}
+            }
+        }
+        if !changes.is_empty() {
+            let who = self.run(["var", "GIT_COMMITTER_IDENT"])?;
+            let who = who.trim_ascii_end();
+            add_commit([who, who, b"Delete records"], &changes);
+        }
+        if is_empty {
+            return Ok(base);
+        }
+        self.run_with_input(["fast-import", "--quiet", "--force"], &script)?;
+        Ok(Some(self.text(["rev-parse", REBASED])?.trim().to_owned()))
+    }
+
+    /// Nothing if this version is deleted. Otherwise the new content, if it is
+    /// not the same as before. `logs` has what was found out earlier.
+    fn filtered(
+        &self,
+        change: &FileOfCommit,
+        filter: &Filter,
+        logs: &mut HashMap<String, Option<Vec<u8>>>,
+    ) -> Result<Option<Option<Vec<u8>>>, GitError> {
+        let place = String::from_utf8_lossy(&change.place);
+        let blob = change.blob.as_deref().unwrap_or_default();
+        if filter.is_deleted(&place, blob) {
+            return Ok(None);
+        }
+        let Some(lines) = filter.lines_of(&place) else {
+            return Ok(Some(None));
+        };
+        if let Some(known) = logs.get(blob) {
+            return Ok(Some(known.clone()));
+        }
+        let text = session_log::without(&self.content(blob)?, lines);
+        logs.insert(blob.to_owned(), text.clone());
+        Ok(Some(text))
+    }
+
+    /// Whether `rewrite` would change anything in the commits after `sent`.
+    pub fn has_deleted(
+        &self,
+        head: &str,
+        sent: &[String],
+        filter: &Filter,
+    ) -> Result<bool, GitError> {
+        let mut logs = HashMap::new();
+        for commit in self.commits(head, sent)? {
+            for change in &commit.changes {
+                if change.blob.is_some() && self.filtered(change, filter, &mut logs)? != Some(None)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The commits after those in `sent`, the oldest first, with the files that
+    /// each one changed.
+    fn commits(&self, head: &str, sent: &[String]) -> Result<Vec<Commit>, GitError> {
+        let options = [
+            "log",
+            "-z",
+            "--first-parent",
+            "--reverse",
+            "--topo-order",
+            "--no-color",
+            "--no-show-signature",
+            "--no-patch",
+            "--date=raw",
+            "--format=tformat:%H%x00%P%x00%an <%ae> %ad%x00%cn <%ce> %cd%x00%B",
+            head,
+            "--not",
+        ];
+        let args = options.into_iter().chain(sent.iter().map(String::as_str));
+        let list = self.run(args)?;
+        let fields: Vec<&[u8]> = list.split(|byte| *byte == 0).collect();
+        let mut commits = Vec::new();
+        let mut pairs = String::new();
+        let mut index = HashMap::new();
+        for field in fields.chunks_exact(5) {
+            let id = String::from_utf8_lossy(field[0]).into_owned();
+            let parents = String::from_utf8_lossy(field[1]).into_owned();
+            let parent = parents.split(' ').next().filter(|id| !id.is_empty());
+            pairs += &match parent {
+                Some(parent) => format!("{id} {parent}\n"),
+                None => format!("{id}\n"),
+            };
+            index.insert(id, commits.len());
+            commits.push(Commit {
+                parent: parent.map(str::to_owned),
+                author: field[2].to_owned(),
+                committer: field[3].to_owned(),
+                message: field[4].to_owned(),
+                changes: Vec::new(),
+            });
+        }
+        if commits.is_empty() {
+            return Ok(commits);
+        }
+        let options = [
+            "diff-tree",
+            "--stdin",
+            "-r",
+            "-z",
+            "--root",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+        ];
+        let list = self.run_with_input(options, pairs.as_bytes())?;
+        let mut parts = list.split(|byte| *byte == 0);
+        let mut current = 0;
+        while let Some(part) = parts.next() {
+            let about = String::from_utf8_lossy(part);
+            let Some(about) = about.strip_prefix(':') else {
+                if let Some(index) = index.get(about.trim()) {
+                    current = *index;
+                }
+                continue;
+            };
+            let fields: Vec<&str> = about.split(' ').collect();
+            let (&[_, mode, _, blob, kind], Some(place)) = (fields.as_slice(), parts.next()) else {
+                return Err(GitError::Failed {
+                    command: "diff-tree".to_owned(),
+                    message: format!("cannot understand {about}"),
+                });
+            };
+            commits[current].changes.push(FileOfCommit {
+                mode: mode.to_owned(),
+                blob: (kind != "D").then(|| blob.to_owned()),
+                place: place.to_owned(),
+            });
+        }
+        Ok(commits)
+    }
+
+    /// All files below these folders in a commit, with their IDs. The names are
+    /// bytes, because they can be anything.
+    fn places(&self, commit: &str, folders: &[String]) -> Result<Vec<(Vec<u8>, String)>, GitError> {
+        if folders.is_empty() {
+            return Ok(Vec::new());
+        }
+        let args = ["ls-tree", "-r", "-z", commit, "--"].map(str::to_owned);
+        let list = self.run(args.into_iter().chain(folders.iter().cloned()))?;
+        let files = list.split(|byte| *byte == 0).filter_map(|line| {
+            let end = line.iter().position(|byte| *byte == b'\t')?;
+            let about = String::from_utf8_lossy(&line[..end]);
+            Some((
+                line[end + 1..].to_owned(),
+                about.split(' ').next_back()?.to_owned(),
+            ))
+        });
+        Ok(files.collect())
+    }
+
+    /// Removes everything that nothing leads to any more. `used` has IDs that
+    /// may be content without a commit, which stays. The caller makes sure that
+    /// nothing is recorded or fetched at the same time. `locks` are the files that
+    /// keep the others out.
+    pub fn tidy_up(&self, used: &BTreeSet<String>, locks: [&File; 2]) -> Result<(), GitError> {
+        for name in [REBASED, NEXT] {
+            self.run(["update-ref", "-d", name])?;
+        }
+        let ids: String = used.iter().map(|id| format!("{id}\n")).collect();
+        let format = "--batch-check=%(objecttype) %(objectname)";
+        let found = self.run_with_input(["cat-file", format], ids.as_bytes())?;
+        let found = String::from_utf8_lossy(&found);
+        let blobs = found.lines().filter_map(|line| line.strip_prefix("blob "));
+        let list: String = blobs
+            .map(|id| format!("100644 blob {id}\t{id}\n"))
+            .collect();
+        let tree = self.run_with_input(["mktree"], list.as_bytes())?;
+        let tree = String::from_utf8_lossy(&tree).trim().to_owned();
+        self.run(["update-ref", USED, &tree])?;
+
+        // The names of files are in the messages of these, too.
+        self.run([
+            "reflog",
+            "expire",
+            "--expire=now",
+            "--expire-unreachable=now",
+            "--all",
+        ])?;
+        for name in ["COMMIT_EDITMSG", "ORIG_HEAD"] {
+            match fs::remove_file(self.path.join(".git").join(name)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(GitError::Tidy(error));
+                }
+                _ => {}
+            }
+        }
+        // Git goes on if trops is stopped, and would then remove what others are
+        // just writing. So it holds the locks, too.
+        let share = |flag| {
+            let mut files = locks.iter();
+            files.try_for_each(|file| fcntl(file, FcntlArg::F_SETFD(flag)).map(drop))
+        };
+        share(FdFlag::empty()).map_err(|error| GitError::Tidy(error.into()))?;
+        // Both keep what a branch, another ref or the index leads to.
+        let result = self
+            .run(["repack", "-a", "-d", "-q"])
+            .and_then(|_| self.run(["prune", "--expire=now"]));
+        share(FdFlag::FD_CLOEXEC).map_err(|error| GitError::Tidy(error.into()))?;
+        result?;
+        self.run(["update-ref", "-d", USED])?;
         Ok(())
     }
 

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::changes::{ChangesError, rules_for_one};
 use crate::config::TropsDir;
+use crate::deletion;
 use crate::files::{FileError, Rules, Store, full_path};
 use crate::history;
 use crate::record::{Change, Details, FileChange, SessionId, Skipped};
@@ -44,10 +45,16 @@ pub fn add(
     cwd: Option<&Path>,
     path: &Path,
 ) -> Result<Added, AddError> {
-    add_with(dir, session, &rules_for_one(dir, home)?, cwd, path)
+    let rules = rules_for_one(dir, home)?;
+    let _recording = deletion::recording(dir).map_err(|source| FileError::Io {
+        path: dir.recording_lock(),
+        source,
+    })?;
+    add_with(dir, session, &rules, cwd, path)
 }
 
-/// Also for a file that nobody asked for. Then the rules say more.
+/// Also for a file that nobody asked for. Then the rules say more. The caller
+/// holds `deletion::recording`.
 pub fn add_with(
     dir: &TropsDir,
     session: &SessionId,

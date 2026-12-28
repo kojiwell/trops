@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capture::Copy;
 use crate::config::TropsDir;
+use crate::deletion;
 use crate::files::{FileError, Store};
 use crate::git::{GitError, Repo};
 use crate::mask::mask;
@@ -243,6 +244,7 @@ pub fn record(
     output: Text,
 ) -> Result<(), OutputError> {
     let session = &command.session;
+    let _recording = deletion::recording(dir).map_err(io_error(&dir.recording_lock()))?;
     // First, so that the record never points to something that is missing. The
     // file is committed later, because its name is the ID of the record.
     let blob = Repo::new(dir.repo()).store(output.text.as_bytes())?;

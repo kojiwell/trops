@@ -6,6 +6,7 @@ pub mod changes;
 pub mod check;
 pub mod command_line;
 pub mod config;
+pub mod deletion;
 pub mod diff;
 pub mod export;
 pub mod file_list;

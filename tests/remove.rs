@@ -49,10 +49,13 @@ fn a_removed_file_is_left_alone_until_it_is_added_again() {
         let host = Host::new();
         let run = host.shell(
             shell,
-            "trops on\necho 1 >f\necho 1 >g\ntrops remove f\necho 2 >f\necho 2 >g\nrm f\necho 3 >f",
+            "trops on\necho 1 >f\necho 1 >g\ntrops remove --keep-records f\necho 2 >f\necho 2 >g\nrm f\necho 3 >f",
         );
         assert!(!run.err.contains("trops:"), "{}", run.err);
-        assert_contains(&run.out, "/f is not recorded from now on.");
+        assert_contains(
+            &run.out,
+            "/f is not recorded from now on. Earlier records stay.",
+        );
         let (f, g) = ("f".to_owned(), "g".to_owned());
         let first = [(f.clone(), Created), (g.clone(), Created), (g, Modified)];
         assert_eq!(changes(&host), first, "{shell}");
@@ -90,7 +93,10 @@ fn a_removed_file_is_left_alone_until_it_is_added_again() {
 #[test]
 fn lines_that_do_both() {
     let host = Host::new();
-    host.shell("bash", "trops on\necho 1 >f\necho 2 >f; trops remove f");
+    host.shell(
+        "bash",
+        "trops on\necho 1 >f\necho 2 >f; trops remove --keep-records f",
+    );
     assert_eq!(changes(&host).len(), 1);
     next_second();
     host.shell("bash", "trops on\necho 3 >f; trops add f");
@@ -132,7 +138,11 @@ fn edits_without_a_command() {
     };
     edit("2", true);
     assert_eq!(changes(&host).len(), 1);
-    assert!(trops(&host, &["remove", "f"]).status.success());
+    assert!(
+        trops(&host, &["remove", "--keep-records", "f"])
+            .status
+            .success()
+    );
     edit("three", true);
     edit("four", false);
     assert_eq!(changes(&host).len(), 1);
@@ -144,15 +154,18 @@ fn what_can_be_removed() {
     fs::create_dir(host.home.path().join("dir")).unwrap();
     host.shell("bash", "trops on\necho 1 >gone\nrm gone");
 
-    let output = trops(&host, &["remove", "dir", "nothing", "gone"]);
+    let remove = |args: &[&str]| trops(&host, &[&["remove", "--keep-records"], args].concat());
+    let output = remove(&["dir/", "nothing", "gone"]);
     assert!(!output.status.success());
     let message = text(&output.stderr);
-    assert_contains(&message, "/dir is a directory.");
     assert_contains(&message, "/nothing does not exist, and was never recorded");
     // One of them does not stop the others.
-    assert_contains(&text(&output.stdout), "/gone is not recorded from now on.");
-    let output = trops(&host, &["remove", "gone"]);
+    let message = text(&output.stdout);
+    assert_contains(&message, "/gone is not recorded from now on.");
+    assert_contains(&message, "/dir are not recorded from now on");
+    let output = remove(&["gone", "dir"]);
     assert_contains(&text(&output.stdout), "/gone was already removed.");
-    host.shell("bash", "trops on\necho 2 >gone");
+    assert_contains(&text(&output.stdout), "/dir was already removed.");
+    host.shell("bash", "trops on\necho 2 >gone\necho 1 >dir/f");
     assert_eq!(changes(&host).len(), 2);
 }
