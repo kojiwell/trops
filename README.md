@@ -182,7 +182,8 @@ eval "$(target/debug/trops shell-init zsh)"
 
 ## Documentation
 
-- **Book:** the design, in [`docs/book`](docs/book/src/SUMMARY.md). With [mdBook](https://rust-lang.github.io/mdBook/) installed, run `mdbook serve docs/book --open`.
+- **Website:** <https://kojiwell.github.io/trops/>, with the book. The front page is `docs/site/index.html`, one file written by hand. Each change on `main` is published after the checks pass.
+- **Book:** the design, also [on the website](https://kojiwell.github.io/trops/book/). Its source is in [`docs/book`](docs/book/src/SUMMARY.md). With [mdBook](https://rust-lang.github.io/mdBook/) installed, run `mdbook serve docs/book --open`.
 - **Slides:** the same decisions in short form. Open `docs/deck/index.html` in a browser.
 - **Sample log:** [`docs/examples/k7m2q9x4.jsonl`](docs/examples/k7m2q9x4.jsonl), to try with `jq`.
 

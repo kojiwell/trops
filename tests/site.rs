@@ -1,0 +1,44 @@
+//! The front page of the website, and what it shares with the README.
+
+use std::fs;
+use std::path::Path;
+
+/// The front page. It is not in the package on crates.io, so there is nothing
+/// to check there.
+fn front_page() -> Option<String> {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+    if !docs.join("book").exists() {
+        return None;
+    }
+    Some(fs::read_to_string(docs.join("site/index.html")).unwrap())
+}
+
+/// The versions in the lines that install trops.
+fn versions(text: &str) -> Vec<&str> {
+    text.split("cargo install trops --version ")
+        .skip(1)
+        .map(|rest| rest.split([' ', '<', '\n']).next().unwrap())
+        .collect()
+}
+
+#[test]
+fn install_commands_have_the_current_version() {
+    let page = front_page();
+    let texts = [Some(include_str!("../README.md")), page.as_deref()];
+    for text in texts.into_iter().flatten() {
+        let found = versions(text);
+        assert!(!found.is_empty());
+        for version in found {
+            assert_eq!(version, env!("CARGO_PKG_VERSION"));
+        }
+    }
+}
+
+#[test]
+fn front_page_loads_nothing_from_other_sites() {
+    let Some(page) = front_page() else { return };
+    // Links may lead to other sites, but nothing may be loaded from there.
+    for loads in ["src=", "url(", "@import", "fetch(", "stylesheet"] {
+        assert!(!page.contains(loads), "{loads} is on the front page");
+    }
+}
