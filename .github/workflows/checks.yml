@@ -62,8 +62,7 @@ jobs:
         run: '"$RUNNER_TEMP/mdbook" build docs/book'
       - name: Put the front page and the book together
         run: |
-          mkdir site
-          cp docs/site/index.html site/
+          cp -R docs/site site
           cp -R docs/book/build site/book
           # The pages of the book that the front page links to.
           grep -oE 'href="book/[^"#]*' docs/site/index.html | cut -d'"' -f2 | while read -r page; do
