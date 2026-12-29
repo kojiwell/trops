@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trops: look back at what was done on your hosts</title>
+<meta name="description" content="trops records the commands you run and the files you change. Later, you can look back at what was done, when, on which host, and for which task.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b6650'/%3E%3Cpath d='M4 5l3 3-3 3M8.5 11H12' stroke='%23fff' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<style>
+  /* The colors of the slides. Green is a person, orange is an AI. */
+  :root {
+    --ink: #14231f; --soft: #4d5f59; --paper: #f2f5f3; --card: #fff; --line: #c6d2cd;
+    --human: #0b6650; --ai: #a8430a; --on-human: #fff;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --sans: "Avenir Next", "Segoe UI", "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+    /* The terminal is dark in both themes. */
+    --t-bg: #0f1a17; --t-line: #263a34; --t-ink: #dbe6e1; --t-soft: #8fa39c;
+    --t-human: #6fd3b3; --t-ai: #f2a66e; --t-bad: #ff8f84; --t-on: #1b2d28;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e4ece9; --soft: #9db0a9; --paper: #131e1b; --card: #1a2824; --line: #2f433d;
+      --human: #6fd3b3; --ai: #f2a66e; --on-human: #0f1a17; --t-bg: #0b1311;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 18px/1.55 var(--sans); color: var(--ink); background: var(--paper); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  a { color: var(--human); text-underline-offset: 3px; }
+  code, pre, .term { font-family: var(--mono); font-variant-ligatures: none; }
+  :focus-visible { outline: 2px solid var(--human); outline-offset: 3px; }
+
+  header { display: flex; justify-content: space-between; align-items: baseline; padding: 24px 0; }
+  header b { font: 700 20px var(--mono); }
+  nav { display: flex; gap: 24px; font-size: 16px; }
+
+  .hero { padding: 64px 0 48px; }
+  h1 { font-size: clamp(38px, 6.4vw, 68px); line-height: 1.04; letter-spacing: -0.03em; max-width: 15ch; text-wrap: balance; }
+  .lead { font-size: 21px; color: var(--soft); max-width: 58ch; margin: 24px 0 32px; }
+  .cmd { display: flex; align-items: stretch; width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--card); overflow: hidden; }
+  .cmd code { padding: 13px 16px; font-size: 15px; overflow-x: auto; white-space: nowrap; }
+  .cmd button { flex: none; min-width: 84px; border: 0; background: var(--human); color: var(--on-human); font: 600 15px var(--sans); cursor: pointer; }
+  .cmd button:focus-visible { outline-offset: -5px; outline-color: var(--on-human); }
+  .small { font-size: 16px; color: var(--soft); margin-top: 14px; max-width: 80ch; }
+
+  .term { background: var(--t-bg); color: var(--t-ink); border-radius: 8px; font-size: 14.5px; line-height: 1.6; overflow: hidden; border: 1px solid var(--t-line); }
+  .term pre { font-size: inherit; padding: 18px 20px; overflow-x: auto; }
+  .p { color: var(--t-soft); } .h { color: var(--t-human); } .a { color: var(--t-ai); } .bad { color: var(--t-bad); }
+
+  /* The log: one button for each row, and its details next to it. */
+  .log { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+  .rows { padding: 18px 0; border-right: 1px solid var(--t-line); min-width: 0; }
+  .rows .p { padding: 0 20px; }
+  .row { display: grid; grid-template-columns: 5.8em 7.4em minmax(0, 1fr); width: 100%; padding: 7px 20px 7px 17px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; text-align: left; cursor: pointer; }
+  .row span:last-child { overflow-wrap: anywhere; }
+  .row:hover { background: var(--t-on); }
+  .row[aria-pressed=true] { background: var(--t-on); border-left-color: currentColor; }
+  .row:focus-visible { outline-color: var(--t-ink); outline-offset: -2px; }
+  .head { cursor: default; color: var(--t-soft); margin-top: 10px; }
+  .head:hover { background: none; }
+  .detail { min-height: 23.5em; }
+  .cap { font-size: 16px; color: var(--soft); margin: 14px 0 0; }
+
+  .feat { padding: 88px 0 24px; }
+  h2 { font-size: 34px; line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; }
+  .feat section { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 20px 40px; align-items: start; padding: 40px 0; border-top: 1px solid var(--line); }
+  h3 { font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; margin-bottom: 10px; text-wrap: balance; }
+  .feat p { color: var(--soft); max-width: 46ch; }
+  .feat p + p { margin-top: 12px; }
+
+  .start { padding: 48px 0 88px; border-top: 1px solid var(--line); }
+  .start ol { list-style: none; padding: 0; margin-top: 32px; display: grid; gap: 24px; }
+  .start li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px 40px; align-items: center; }
+  .start .cmd { width: 100%; justify-content: space-between; }
+  .start .more { margin-top: 32px; }
+
+  footer { border-top: 1px solid var(--line); padding: 28px 0 48px; font-size: 16px; color: var(--soft); display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+
+  @media (max-width: 820px) {
+    body { font-size: 17px; }
+    .hero { padding: 32px 0 40px; }
+    .log, .feat section, .start li { grid-template-columns: minmax(0, 1fr); }
+    .rows { border-right: 0; border-bottom: 1px solid var(--t-line); }
+    .term { font-size: 13px; }
+    .cmd code { font-size: 14px; padding: 13px 14px; }
+    .cmd button { min-width: 68px; }
+    .row { grid-template-columns: 5.4em minmax(0, 1fr); }
+    .row span:nth-child(2) { display: none; }
+    .feat { padding-top: 56px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <b>trops</b>
+    <nav><a href="book/index.html">Docs</a> <a href="https://github.com/kojiwell/trops">GitHub</a></nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <h1>Look back at what was done on your hosts.</h1>
+      <p class="lead">trops records the commands you run and the files you change, while you work in your shell as always. Later, you can see what was done, when, on which host, and for which task.</p>
+      <div class="cmd"><code>cargo install trops --version 1.0.0-alpha.13 --locked</code><button type="button" data-copy>Copy</button></div>
+      <p class="small">For macOS and Linux, with zsh or bash. This is an alpha version: it works, but it is early.</p>
+    </div>
+
+    <div class="term log">
+      <div class="rows">
+        <div class="p">$ trops log --tag 'app#12'</div>
+        <div class="row head"><span>TIME</span><span>BY</span><span>COMMAND</span></div>
+        <button type="button" class="row h" data-show="r1" aria-pressed="false"><span>10:02:03</span><span>human</span><span>appctl login --password [masked]</span></button>
+        <button type="button" class="row h" data-show="r2" aria-pressed="false"><span>10:02:41</span><span>human</span><span>sed -i.bak s/8080/9090/ app.conf</span></button>
+        <button type="button" class="row h" data-show="r3" aria-pressed="false"><span>10:02:50</span><span>human</span><span>appctl restart <span class="bad">(exit 1)</span></span></button>
+        <button type="button" class="row h" data-show="r4" aria-pressed="false"><span>10:03:22</span><span>human</span><span>(note) Port 9090 is taken too</span></button>
+        <button type="button" class="row a" data-show="r5" aria-pressed="true"><span>10:05:14</span><span>some-agent</span><span>sed -i.bak s/9090/9191/ app.conf</span></button>
+        <button type="button" class="row a" data-show="r6" aria-pressed="false"><span>10:05:19</span><span>some-agent</span><span>appctl restart</span></button>
+      </div>
+      <div class="detail" aria-live="polite">
+<pre id="r1" hidden><span class="p">$ trops show ty2fdcza-3</span>
+
+By:        <span class="h">human</span>
+Host:      host1
+Tags:      app#12
+Directory: /home/user1/app
+Command:   appctl login --password [masked]
+Exit code: 0
+Duration:  224 ms</pre>
+<pre id="r2" hidden><span class="p">$ trops show ty2fdcza-4</span>
+
+By:        <span class="h">human</span>
+Host:      host1
+Tags:      app#12
+Directory: /home/user1/app
+Command:   sed -i.bak s/8080/9090/ app.conf
+Exit code: 0
+
+/home/user1/app/app.conf (modified, …)
+@@ -1,3 +1,3 @@
+<span class="bad">-port = 8080</span>
+<span class="h">+port = 9090</span>
+ workers = 2
+ log = info</pre>
+<pre id="r3" hidden><span class="p">$ trops show ty2fdcza-6</span>
+
+By:        <span class="h">human</span>
+Host:      host1
+Tags:      app#12
+Directory: /home/user1/app
+Command:   appctl restart
+Exit code: <span class="bad">1</span>
+Duration:  13 ms</pre>
+<pre id="r4" hidden><span class="p">$ trops show ty2fdcza-7</span>
+
+By:        <span class="h">human</span>
+Host:      host1
+Tags:      app#12
+Note:      Port 9090 is taken too</pre>
+<pre id="r5"><span class="p">$ trops show 70fkuj9s-3</span>
+
+By:        <span class="a">AI (some-agent)</span>
+Host:      host1
+Tags:      app#12
+Directory: /home/user1/app
+Command:   sed -i.bak s/9090/9191/ app.conf
+Exit code: 0
+
+/home/user1/app/app.conf (modified, …)
+@@ -1,3 +1,3 @@
+<span class="bad">-port = 9090</span>
+<span class="h">+port = 9191</span>
+ workers = 2
+ log = info</pre>
+<pre id="r6" hidden><span class="p">$ trops show 70fkuj9s-5</span>
+
+By:        <span class="a">AI (some-agent)</span>
+Host:      host1
+Tags:      app#12
+Directory: /home/user1/app
+Command:   appctl restart
+Exit code: 0
+Duration:  12 ms</pre>
+      </div>
+    </div>
+    <p class="cap">A person got stuck, and an AI finished the task. Choose a row to see its details. In your terminal, <code>trops log -i</code> does this.</p>
+
+    <div class="feat">
+      <section>
+        <div>
+          <h3>One tag brings the work together</h3>
+          <p>Every terminal has its own log, so parallel work does not get mixed up. Tag it with an issue or a task, and look it up across all of them.</p>
+        </div>
+        <div class="term"><pre><span class="p">$</span> trops tag 'app#12'
+<span class="p">$</span> trops log --tag 'app#12'
+<span class="p">$</span> trops log --tag 'app#12' --markdown   <span class="p"># for the issue</span></pre></div>
+      </section>
+      <section>
+        <div>
+          <h3>Every change of a file, and the command behind it</h3>
+          <p>See who changed a configuration file, when, and with which command. Then compare it with any earlier version.</p>
+          <p>For files that a script changes, run <code>trops add</code> before and after it.</p>
+        </div>
+        <div class="term"><pre><span class="p">$</span> trops log app.conf
+<span class="p">TIME      VERSION  BY          COMMAND</span>
+10:02:41  ced0378  <span class="h">human</span>       sed -i.bak s/8080/9090/ app.conf
+10:05:14  f8201a1  <span class="a">some-agent</span>  sed -i.bak s/9090/9191/ app.conf
+
+<span class="p">$</span> trops diff app.conf ced0378</pre></div>
+      </section>
+      <section>
+        <div>
+          <h3>You and your AI, in one log</h3>
+          <p>With the plugin for Claude Code, its commands and edits are recorded next to yours. It can also read what you found, and go on from there.</p>
+          <p><a href="book/ai-tools.html">Recording an AI tool</a></p>
+        </div>
+        <div class="term"><pre><span class="p">$</span> claude plugin marketplace add kojiwell/trops
+<span class="p">$</span> claude plugin install trops@trops
+<span class="p">$</span> trops log --by ai</pre></div>
+      </section>
+      <section>
+        <div>
+          <h3>Your records stay yours</h3>
+          <p>They are plain files on your host. Known forms of passwords and tokens are masked before anything is written. This cannot catch everything.</p>
+          <p>To see the work of several hosts in one place, share the records through a Git repository of your own. Nothing is sent before you allow it.</p>
+          <p><a href="book/sharing-records.html">Sharing records between hosts</a></p>
+        </div>
+        <div class="term"><pre><span class="p">$</span> appctl login --password hunter2
+<span class="p">$</span> trops log
+<span class="p">TIME      COMMAND</span>
+10:02:03  appctl login --password <span class="h">[masked]</span></pre></div>
+      </section>
+    </div>
+
+    <div class="start">
+      <h2>Start recording</h2>
+      <ol>
+        <li><span>Install the program. This needs Git and <a href="https://www.rust-lang.org/tools/install">Rust</a>.</span><div class="cmd"><code>cargo install trops --version 1.0.0-alpha.13 --locked</code><button type="button" data-copy>Copy</button></div></li>
+        <li><span>Create the directory for your records.</span><div class="cmd"><code>trops setup</code><button type="button" data-copy>Copy</button></div></li>
+        <li><span>Add this line to the end of <code>~/.zshrc</code>, and open a new terminal. For bash, write <code>bash</code> and use <code>~/.bashrc</code>.</span><div class="cmd"><code>eval "$(trops shell-init zsh)"</code><button type="button" data-copy>Copy</button></div></li>
+        <li><span>Turn it on in this shell. <code>trops off</code> stops it.</span><div class="cmd"><code>trops on</code><button type="button" data-copy>Copy</button></div></li>
+      </ol>
+      <p class="more"><a href="https://github.com/kojiwell/trops#a-first-session">Try a first session</a>, or see <a href="https://github.com/kojiwell/trops#everyday-use">the commands for everyday use</a>.</p>
+    </div>
+  </main>
+
+  <footer><span>trops is free software under the MIT license.</span><span>Examples: real output, shortened, with other names and times.</span></footer>
+</div>
+<script>
+  for (const row of document.querySelectorAll('[data-show]')) {
+    row.addEventListener('click', () => {
+      for (const other of document.querySelectorAll('[data-show]')) {
+        other.setAttribute('aria-pressed', other === row);
+        document.getElementById(other.dataset.show).hidden = other !== row;
+      }
+    });
+  }
+  for (const button of document.querySelectorAll('[data-copy]')) {
+    button.addEventListener('click', async () => {
+      const code = button.previousElementSibling;
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        button.textContent = 'Copied';
+      } catch {
+        getSelection().selectAllChildren(code);
+        button.textContent = 'Selected';
+      }
+      setTimeout(() => { button.textContent = 'Copy'; }, 1600);
+    });
+  }
+</script>
+</body>
+</html>
