@@ -569,7 +569,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             outln!("{id}");
             if for_shell {
                 outln!("{}", tags::current(&dir, &id)?.join(", "));
-                match home().is_some_and(|home| ssh_config::passes_on(&home)) {
+                match passes_on() {
                     true => outln!("{}", dir.tags(&id).display()),
                     false => outln!("-"),
                 }
@@ -2054,7 +2054,8 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
         Some(Ok(Actor::Ai { tool })) => Some(tool),
         _ => None,
     };
-    if let (true, Some(session)) = (on || ai.is_some(), &session) {
+    let is_ai = ai.is_some();
+    if let (true, Some(session)) = (on || is_ai, &session) {
         let contents = session_log::read(&dir.live_log(session))?;
         let first = contents.records.first().ok_or("the log is empty")?;
         let start = first.time.to_zoned_datetime(TimeZone::system());
@@ -2102,6 +2103,10 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     }
     fields.push(("Directory", dir.path().display().to_string()));
     fields.extend(sync_state(&dir)?);
+    // Nothing is passed on for an AI.
+    if !is_ai {
+        fields.push(("SSH", ssh_state(on).to_owned()));
+    }
     for (name, value) in fields {
         outln!("{:<11}{value}", format!("{name}:"));
     }
@@ -2446,6 +2451,23 @@ fn unsent_list(unsent: &Unsent) -> String {
     text
 }
 
+fn passes_on() -> bool {
+    home().is_some_and(|home| ssh_config::passes_on(&home))
+}
+
+/// Whether a login with SSH from this shell turns trops on on the other host.
+fn ssh_state(is_on: bool) -> &'static str {
+    // The shell setup sets it, if the line was there at `trops on`.
+    let is_set = env::var_os(passed_on::VARIABLE).is_some();
+    match passes_on() {
+        false => "a login does not turn trops on there. Add SendEnv LC_TROPS to ~/.ssh/config",
+        true if is_on && !is_set => {
+            "a login does not turn trops on there yet. Run trops off, then trops on"
+        }
+        true => "a login turns trops on there, with the same tags",
+    }
+}
+
 /// Where the records are shared, and whether all of them are.
 fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Error>> {
     let repo = Repo::new(dir.repo());
@@ -2518,6 +2540,11 @@ fn run_setup(
         outln!("The next trops sync sends this without a question.");
     } else if repo.is_shared() && !sync::is_allowed(&dir)? {
         outln!("Nothing is sent yet. trops sync shows what it would send, and asks first.");
+    }
+    if !passes_on() {
+        outln!(
+            "A login with SSH does not turn trops on on the other host. If you want that, add SendEnv LC_TROPS to ~/.ssh/config. The hosts that you log in to then get the ID of your session and its tags."
+        );
     }
     warn_of_other_host(&dir)?;
     if let Some(reason) = done.unchecked {

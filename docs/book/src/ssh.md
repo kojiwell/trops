@@ -25,7 +25,7 @@ trops is on after this login with SSH. Session: p3w8d5nh, tags: app#12
 
 That is all. trops has no setting of its own for this. If the line is there, it keeps the session and its tags in the variable `LC_TROPS`. SSH passes that on, and trops on the other host reads it. Without the line, the variable does not exist.
 
-**If nothing happens,** the SSH server may not accept the variable. Many accept all names that start with `LC_`. For the others, an administrator has to add this to `/etc/ssh/sshd_config` and reload the server:
+**If nothing happens,** look at the line `SSH` of `trops status` on the first host. It says what is missing there. If it says that a login turns trops on, the SSH server may not accept the variable. Many accept all names that start with `LC_`. For the others, an administrator has to add this to `/etc/ssh/sshd_config` and reload the server:
 
 ```text
 AcceptEnv LC_TROPS
