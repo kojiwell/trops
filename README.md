@@ -8,17 +8,13 @@ trops is for handing over work, working together and looking back. It is not mad
 
 ## What it does
 
+- **Put your work and that of your AI in one log.** An AI can read what you did and continue from there, and you can see [what the AI did](docs/book/src/ai-tools.md).
 - **Keep parallel work apart.** Each terminal session has its own ID and its own log.
 - **Bring related work together.** Tag your work with an issue or task ID, then look it up across sessions.
 - **Show what changed in a file.** Each change is recorded with a diff, the owner and the mode.
 - **Mask secrets before writing.** Passwords and tokens are masked, and files such as private keys are left out. This cannot catch everything.
-
 - **Keep output when you ask for it.** Command output is not recorded unless you want it.
-
-Planned:
-
-- **Put human and AI work in one log.** An AI can read what you did and continue from there, and you can see what the AI did.
-- **Share between hosts.** Records are shared through a Git repository, on a server or in a folder on NFS.
+- **Look up the work on all your hosts in one place.** Records can be [shared](docs/book/src/sharing-records.md) through a Git repository, on a server or in a folder on NFS.
 
 ## Install
 
