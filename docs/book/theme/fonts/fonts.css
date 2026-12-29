@@ -1,0 +1,3 @@
+/* The font of the front page. Its license is in docs/site/fonts. This file
+   replaces the fonts that mdBook brings along. */
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; src: url("{{ resource "fonts/jetbrains-mono.woff2" }}") format("woff2"); }

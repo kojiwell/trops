@@ -9,3 +9,6 @@ src = "src"
 build-dir = "build"
 # Fail when SUMMARY.md lists a page that does not exist.
 create-missing = false
+
+[output.html]
+additional-css = ["theme/book.css"]

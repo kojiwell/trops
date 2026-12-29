@@ -1,0 +1,16 @@
+/* One font for the text and the code, as on the front page. */
+:root {
+  --mono-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  /* This font is wide. */
+  --content-max-width: 820px;
+}
+html { font-family: var(--mono-font); font-variant-ligatures: none; }
+.content main { font-size: 1.5rem; }
+.content p, .content ol, .content ul { line-height: 1.65; }
+.content h1 { font-size: 2.8rem; letter-spacing: -0.03em; }
+.content h2 { font-size: 2.2rem; letter-spacing: -0.03em; }
+.content h3 { font-size: 1.8rem; letter-spacing: -0.02em; }
+.content h4 { font-size: 1.6rem; }
+.content table { font-size: 1.35rem; line-height: 1.55; }
+.sidebar { font-size: 1.3rem; }
+.menu-title { font-size: 2rem; font-weight: 700; }

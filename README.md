@@ -180,7 +180,7 @@ eval "$(target/debug/trops shell-init zsh)"
 
 ## Documentation
 
-- **Website:** <https://kojiwell.github.io/trops/>, with the book. The front page is `docs/site/index.html`, written by hand. Its font, JetBrains Mono, has [its own license](docs/site/fonts/LICENSE). Each change on `main` is published after the checks pass.
+- **Website:** <https://kojiwell.github.io/trops/>, with the book. The front page is `docs/site/index.html`, written by hand. Its font, JetBrains Mono, has [its own license](docs/site/fonts/LICENSE). The book uses the same file. Each change on `main` is published after the checks pass.
 - **Book:** the design, also [on the website](https://kojiwell.github.io/trops/book/). Its source is in [`docs/book`](docs/book/src/SUMMARY.md). With [mdBook](https://rust-lang.github.io/mdBook/) installed, run `mdbook serve docs/book --open`.
 - **Slides:** the same decisions in short form. Open `docs/deck/index.html` in a browser.
 - **Sample log:** [`docs/examples/k7m2q9x4.jsonl`](docs/examples/k7m2q9x4.jsonl), to try with `jq`.
