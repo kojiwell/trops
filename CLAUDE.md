@@ -29,8 +29,10 @@ This repository is public. Do not include the names of products, customers, orga
 3. Create a branch from the latest `main`.
 4. Make the change, with tests, and run the checks listed in `README.md`.
 5. Commit, push, and open a pull request that says `Closes #N`.
-6. Wait for the automated checks, and report the result. They run on Linux only for now (#96), so also run the checks of step 4 on a Mac before opening the pull request.
+6. Wait for the automated checks, and report the result. They run on Linux only, so also run the checks of step 4 on a Mac before opening the pull request.
 7. Stop there. **A person decides when to merge.**
+
+For a new version, name the branch `release/<version>`. The checks then also run on macOS (#96). Do not merge or publish the version until they pass there too. If no Mac was free, run the failed check again on GitHub.
 
 ## One host first
 

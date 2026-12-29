@@ -13,9 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is left out for now, because it often waits too long for a
-        # free computer. See issue #96.
-        os: [ubuntu-latest]
+        # macOS only on the branch of a new version, release/…, because it often
+        # waits long for a free computer. See issue #96.
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/heads/release/') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       # Linux has no zsh and maybe no Vim, the bash of macOS is too old, and macOS has no tmux.
