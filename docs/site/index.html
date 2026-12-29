@@ -7,13 +7,16 @@
 <meta name="description" content="trops records what you and your AI do in the shell: the commands, and the files that change. Later, you can both look back at it, and go on from there.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b6650'/%3E%3Cpath d='M4 5l3 3-3 3M8.5 11H12' stroke='%23fff' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+  /* Only the Latin letters. The license is next to the file. */
+  @font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; src: url("fonts/jetbrains-mono.woff2") format("woff2"); }
+
   /* The colors of the slides. Green is a person, orange is an AI. */
   :root {
     --ink: #14231f; --soft: #4d5f59; --paper: #f2f5f3; --card: #fff; --line: #c6d2cd;
     --human: #0b6650; --ai: #a8430a; --on-human: #fff;
-    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
-    --sans: "Avenir Next", "Segoe UI", "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
     /* The terminal is dark in both themes. */
     --t-bg: #0f1a17; --t-line: #263a34; --t-ink: #dbe6e1; --t-soft: #8fa39c;
     --t-human: #6fd3b3; --t-ai: #f2a66e; --t-bad: #ff8f84; --t-on: #1b2d28;
@@ -25,26 +28,28 @@
     }
   }
   * { box-sizing: border-box; margin: 0; }
-  body { font: 18px/1.55 var(--sans); color: var(--ink); background: var(--paper); }
+  body { font: 16px/1.65 var(--mono); font-variant-ligatures: none; color: var(--ink); background: var(--paper); }
   .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
   a { color: var(--human); text-underline-offset: 3px; }
-  code, pre, .term { font-family: var(--mono); font-variant-ligatures: none; }
+  code, pre { font-family: inherit; }
+  /* The text has the same font, so a command in it needs a frame. */
+  p code, li span code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--ink); white-space: nowrap; }
   :focus-visible { outline: 2px solid var(--human); outline-offset: 3px; }
 
   header { display: flex; justify-content: space-between; align-items: baseline; padding: 24px 0; }
-  header b { font: 700 20px var(--mono); }
-  nav { display: flex; gap: 24px; font-size: 16px; }
+  header b { font-size: 20px; }
+  nav { display: flex; gap: 24px; font-size: 15px; }
 
   .hero { padding: 64px 0 48px; }
-  h1 { font-size: clamp(38px, 6.4vw, 68px); line-height: 1.04; letter-spacing: -0.03em; max-width: 15ch; text-wrap: balance; }
-  .lead { font-size: 21px; color: var(--soft); max-width: 58ch; margin: 24px 0 32px; }
+  h1 { font-size: clamp(30px, 5.2vw, 56px); line-height: 1.12; letter-spacing: -0.04em; max-width: 22ch; text-wrap: balance; }
+  .lead { font-size: 18px; color: var(--soft); max-width: 62ch; margin: 24px 0 32px; }
   .cmd { display: flex; align-items: stretch; width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--card); overflow: hidden; }
   .cmd code { padding: 13px 16px; font-size: 15px; overflow-x: auto; white-space: nowrap; }
-  .cmd button { flex: none; min-width: 84px; border: 0; background: var(--human); color: var(--on-human); font: 600 15px var(--sans); cursor: pointer; }
+  .cmd button { flex: none; min-width: 84px; border: 0; background: var(--human); color: var(--on-human); font: 600 14px var(--mono); cursor: pointer; }
   .cmd button:focus-visible { outline-offset: -5px; outline-color: var(--on-human); }
-  .small { font-size: 16px; color: var(--soft); margin-top: 14px; max-width: 80ch; }
+  .small { font-size: 14px; color: var(--soft); margin-top: 14px; }
 
-  .term { background: var(--t-bg); color: var(--t-ink); border-radius: 8px; font-size: 14.5px; line-height: 1.6; overflow: hidden; border: 1px solid var(--t-line); }
+  .term { background: var(--t-bg); color: var(--t-ink); border-radius: 8px; font-size: 14px; line-height: 1.6; overflow: hidden; border: 1px solid var(--t-line); }
   .term pre { font-size: inherit; padding: 18px 20px; overflow-x: auto; }
   .p { color: var(--t-soft); } .h { color: var(--t-human); } .a { color: var(--t-ai); } .bad { color: var(--t-bad); }
 
@@ -60,13 +65,13 @@
   .head { cursor: default; color: var(--t-soft); margin-top: 10px; }
   .head:hover { background: none; }
   .detail { min-height: 23.5em; }
-  .cap { font-size: 16px; color: var(--soft); margin: 14px 0 0; }
+  .cap { font-size: 14px; color: var(--soft); margin: 14px 0 0; max-width: 88ch; text-wrap: pretty; }
 
   .feat { padding: 88px 0 24px; }
-  h2 { font-size: 34px; line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; }
+  h2 { font-size: 30px; line-height: 1.15; letter-spacing: -0.03em; text-wrap: balance; }
   .feat section { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 20px 40px; align-items: start; padding: 40px 0; border-top: 1px solid var(--line); }
-  h3 { font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; margin-bottom: 10px; text-wrap: balance; }
-  .feat p { color: var(--soft); max-width: 46ch; }
+  h3 { font-size: 20px; line-height: 1.35; letter-spacing: -0.02em; margin-bottom: 10px; text-wrap: balance; }
+  .feat p { color: var(--soft); }
   .feat p + p { margin-top: 12px; }
 
   .start { padding: 48px 0 88px; border-top: 1px solid var(--line); }
@@ -75,14 +80,17 @@
   .start .cmd { width: 100%; justify-content: space-between; }
   .start .more { margin-top: 32px; }
 
-  footer { border-top: 1px solid var(--line); padding: 28px 0 48px; font-size: 16px; color: var(--soft); display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 48px; font-size: 14px; color: var(--soft); display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
 
   @media (max-width: 820px) {
-    body { font-size: 17px; }
+    body { font-size: 15px; }
+    .lead { font-size: 16px; }
+    h2 { font-size: 25px; }
+    h3 { font-size: 18px; }
     .hero { padding: 32px 0 40px; }
     .log, .feat section, .start li { grid-template-columns: minmax(0, 1fr); }
     .rows { border-right: 0; border-bottom: 1px solid var(--t-line); }
-    .term { font-size: 13px; }
+    .term { font-size: 12.5px; }
     .cmd code { font-size: 14px; padding: 13px 14px; }
     .cmd button { min-width: 68px; }
     .row { grid-template-columns: 5.4em minmax(0, 1fr); }

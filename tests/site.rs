@@ -38,7 +38,18 @@ fn install_commands_have_the_current_version() {
 fn front_page_loads_nothing_from_other_sites() {
     let Some(page) = front_page() else { return };
     // Links may lead to other sites, but nothing may be loaded from there.
-    for loads in ["src=", "url(", "@import", "fetch(", "stylesheet"] {
+    for loads in ["src=", "@import", "fetch(", "stylesheet"] {
         assert!(!page.contains(loads), "{loads} is on the front page");
     }
+    // The font is a file of this website.
+    let font = "fonts/jetbrains-mono.woff2";
+    let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/site");
+    assert!(site.join(font).exists());
+    assert!(site.join("fonts/LICENSE").exists());
+    for start in ["url(\"", "rel=\"preload\" href=\""] {
+        let found: Vec<_> = page.split(start).skip(1).collect();
+        assert_eq!(found.len(), 1, "{start}");
+        assert!(found[0].starts_with(&format!("{font}\"")), "{start}");
+    }
+    assert_eq!(page.matches("url(").count(), 1);
 }
