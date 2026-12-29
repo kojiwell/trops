@@ -2,6 +2,8 @@
 
 trops records the commands you run and the files you change, without you having to think about it. Later, you can look back at what was done, when, on which host, and for which task.
 
+trops is for handing over work, working together and looking back. It is not made for audits or for watching people: you decide when it records, and what you share.
+
 > **Status:** early work. Recording and looking back works on one host. Working with AI works too. Records can be [shared between hosts](docs/book/src/sharing-records.md) through a Git repository, on a server or in a folder on NFS.
 
 ## What it does
