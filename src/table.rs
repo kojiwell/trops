@@ -3,7 +3,7 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::record::{Actor, Details, FileChange, FileState, SessionId, Skipped};
+use crate::record::{Actor, Details, FileChange, FileState, Session, SessionId, Skipped};
 use crate::view::Row;
 
 /// Between two columns.
@@ -72,7 +72,8 @@ fn first_columns(rows: &[Row], style: &Style) -> (Vec<&'static str>, Vec<Vec<Str
     let all_times: Vec<Timestamp> = rows.iter().map(|row| row.record.time).collect();
     let times = Times::new(&all_times, style);
     let hosts = needs_hosts(rows);
-    let actors = differs(rows, |row| row.record.actor.clone());
+    let users = has_users(rows.iter().map(|row| row.session));
+    let actors = users || differs(rows, |row| row.record.actor.clone());
     let tags = differs(rows, |row| row.tags.clone());
 
     let mut heads = vec!["TIME"];
@@ -100,7 +101,7 @@ fn first_columns(rows: &[Row], style: &Style) -> (Vec<&'static str>, Vec<Vec<Str
         add("HOST", &|row| row.session.host.clone());
     }
     if actors {
-        add("BY", &|row| who(&row.record.actor).to_owned());
+        add("BY", &|row| name(&row.record.actor, row.session, users));
     }
     if tags {
         add("TAGS", &|row| row.tags.join(","));
@@ -185,6 +186,22 @@ pub(crate) fn who(actor: &Actor) -> &str {
     match actor {
         Actor::Human => "human",
         Actor::Ai { tool } => tool,
+    }
+}
+
+/// Whether the rows are from different users, so that they have to be named.
+pub(crate) fn has_users<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> bool {
+    let mut users = sessions.into_iter().map(|session| &session.user);
+    let first = users.next();
+    users.any(|user| Some(user) != first)
+}
+
+/// Such as `human`. With different users, such as `root` or `some-agent (root)`.
+pub(crate) fn name(actor: &Actor, session: &Session, has_users: bool) -> String {
+    match actor {
+        _ if !has_users => who(actor).to_owned(),
+        Actor::Human => session.user.clone(),
+        Actor::Ai { tool } => format!("{tool} ({})", session.user),
     }
 }
 
@@ -511,5 +528,36 @@ mod tests {
             let table = show(log, None, TODAY, true);
             assert!(table.starts_with("TIME      ID  COMMAND"), "{table}");
         }
+    }
+
+    #[test]
+    fn different_users_are_named() {
+        let by = |user: &str, session: &str, actor: &str| {
+            sample(|line| {
+                line.replace("k7m2q9x4", session)
+                    .replace(r#""user":"user1""#, &format!(r#""user":"{user}""#))
+                    .replace(r#"{"type":"human"}"#, actor)
+            })
+        };
+        let human = r#"{"type":"human"}"#;
+        let ai = r#"{"type":"ai","tool":"some-agent"}"#;
+        let logs = [
+            by("user1", "k7m2q9x4", human),
+            by("root", "r9t4c2vb", human),
+            by("root", "p3w8d5nh", ai),
+        ];
+        let table = show(&logs, None, TODAY, true);
+        for row in [
+            "TIME      ID          BY                 COMMAND",
+            "k7m2q9x4-2  user1              sudo",
+            "r9t4c2vb-2  root               sudo",
+            "p3w8d5nh-2  some-agent (root)  sudo",
+        ] {
+            assert!(table.contains(row), "{table}");
+        }
+        // With one user, only the kind is said.
+        let table = show(&logs[1..], None, TODAY, true);
+        assert!(table.contains("r9t4c2vb-2  human       sudo"), "{table}");
+        assert!(table.contains("p3w8d5nh-2  some-agent  sudo"), "{table}");
     }
 }

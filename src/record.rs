@@ -254,7 +254,7 @@ impl fmt::Display for Skipped {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FileState {
     /// The Git blob ID of the content. Missing when the content was skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]

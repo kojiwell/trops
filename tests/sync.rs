@@ -1125,6 +1125,134 @@ fn files_of_another_host_with_workspaces() {
     assert_contains(&out, "It was also recorded by host2, but not as recently.");
 }
 
+/// Two users on one host. The test runs as one user, so the logs of the other
+/// one get their name in the shared repository.
+#[test]
+fn a_file_that_two_users_change() {
+    let shared = Shared::new();
+    let place = TempDir::new().unwrap();
+    let conf = place.path().canonicalize().unwrap().join("conf");
+    fs::write(&conf, "port = 1\n").unwrap();
+    let conf = conf.to_str().unwrap();
+    let [user, root] = ["user", "root"].map(|_| Host::named("host1", &shared.path()));
+    let next_second = || std::thread::sleep(Duration::from_millis(1100));
+    let run = |args: &[&str]| {
+        let output = trops(&user, args);
+        assert!(output.status.success(), "{args:?} {}", text(&output.stderr));
+        text(&output.stdout)
+    };
+
+    user.shell(
+        "zsh",
+        &format!("trops on\ntrops tag 'app#12'\nsed -i.bak s/1/2/ {conf}"),
+    );
+    sync(&user);
+    root.setup(&["--workspace", "root"]);
+    next_second();
+    let ai = "trops on root --by ai --tool some-agent";
+    root.shell(
+        "zsh",
+        &format!("trops on root\ntrops tag 'app#12'\nsed -i.bak s/2/3/ {conf}"),
+    );
+    next_second();
+    root.shell("zsh", &format!("{ai}\nsed -i.bak s/3/4/ {conf}"));
+    next_second();
+    user.shell("zsh", &format!("trops on\nsed -i.bak s/4/5/ {conf}"));
+
+    // As long as the records of the other one are not here, nothing changes.
+    let table = run(&["log", conf]);
+    assert_contains(&table, "(changed outside trops)");
+    assert!(!table.contains(" BY "), "{table}");
+
+    sync(&root);
+    let clone = TempDir::new().unwrap();
+    git(
+        clone.path(),
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "main",
+            shared.path().to_str().unwrap(),
+            ".",
+        ],
+    );
+    let logs = git(clone.path(), &["ls-files", "host1+root/logs"]);
+    assert_eq!(logs.lines().count(), 2);
+    let name = trops::users::user_name(trops::users::current_id());
+    for log in logs.lines() {
+        let log = clone.path().join(log);
+        let old = fs::read_to_string(&log).unwrap();
+        let new = old.replace(&format!(r#""user":"{name}""#), r#""user":"admin""#);
+        assert_ne!(old, new);
+        fs::write(log, new).unwrap();
+    }
+    let who = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+    git(
+        clone.path(),
+        &[&who[..], &["commit", "-qam", "Rename"]].concat(),
+    );
+    git(clone.path(), &["push", "-q"]);
+    sync(&user);
+
+    let table = run(&["log", conf]);
+    let changes: Vec<Vec<&str>> = table
+        .lines()
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    let ends = |line: usize, end: &str| {
+        let line = changes[line].join(" ");
+        assert!(line.ends_with(end), "{line} | {end}");
+    };
+    assert_eq!(changes.len(), 6, "{table}");
+    ends(1, "(before the first record)");
+    ends(2, &format!("modified {name} sed -i.bak s/1/2/ {conf}"));
+    ends(3, &format!("modified admin sed -i.bak s/2/3/ {conf}"));
+    ends(
+        4,
+        &format!("modified some-agent (admin) sed -i.bak s/3/4/ {conf}"),
+    );
+    ends(5, &format!("modified {name} sed -i.bak s/4/5/ {conf}"));
+    assert_contains(&run(&["log", conf, "--diff"]), "-port = 2\n+port = 3\n");
+    assert_eq!(run(&["log", conf, "--json"]).lines().count(), 4);
+
+    // The versions of the other one can be compared, with their content.
+    let version = |line: usize| changes[line][2];
+    let diff = run(&["diff", conf, version(3)]);
+    assert_contains(&diff, "-port = 3\n+port = 5\n");
+    let diff = run(&["diff", conf, version(3), version(4)]);
+    assert_contains(&diff, "-port = 3\n+port = 4\n");
+    // The last change is still that of this user.
+    assert_contains(&run(&["diff", conf]), "-port = 4\n+port = 5\n");
+    run(&["files", "--check"]);
+
+    // With another host, each workspace has a table of its own.
+    let table = run(&["log", conf, "--host", "host1"]);
+    assert_contains(&table, "Records of host1:\n");
+    assert_contains(&table, "Records of host1+root:\n");
+    assert_contains(&table, "(changed outside trops)");
+
+    // The work with a tag, also as Markdown.
+    let table = run(&["log", "--tag", "app#12"]);
+    assert_contains(&table, " admin ");
+    assert_contains(&table, &format!(" {name} "));
+    assert!(!table.contains("human"), "{table}");
+    assert_contains(
+        &run(&["log", "--tag", "app#12", "--markdown"]),
+        "| `admin` |",
+    );
+
+    // On the whole screen.
+    let mut log = user.command(TROPS);
+    log.args(["log", "-i", conf]).env("TERM", "xterm");
+    let mut screen = Screen::new(log);
+    screen.wait_for("some-agent (admin)");
+    screen.wait_for("q quit");
+    screen.type_keys("k\r");
+    screen.wait_for("AI (some-agent)");
+    screen.wait_for("+port = 4");
+}
+
 /// The log of another host is not under the control of this one.
 #[test]
 fn a_content_id_must_be_one() {

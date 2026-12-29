@@ -364,7 +364,7 @@ TIME      ID  EXIT  COMMAND              FILES
 10:03:10  4   1     some-tool status
 ```
 
-- **Columns:** time, ID, exit code, command and changed files. The exit code is shown only when it is not 0. The tags are shown only when they differ between the rows. The host is shown when it differs, or when a row comes from another host. Who did the work, `human` or the name of the AI tool, is shown when both are in the table, or several AI tools.
+- **Columns:** time, ID, exit code, command and changed files. The exit code is shown only when it is not 0. The tags are shown only when they differ between the rows. The host is shown when it differs, or when a row comes from another host. Who did the work, `human` or the name of the AI tool, is shown when both are in the table, or several AI tools. If the rows are from different users, the user is named instead: `user1` for a person, and `some-agent (root)` for an AI.
 - **ID:** what `trops show` needs. In the session of this shell, it is only the number. When other sessions are shown, it is the whole ID.
 - **Small commands:** `ls`, `ll`, `la`, `cd`, `pwd`, `clear`, `history`, `which`, `man` and trops itself, except for `trops capture`. A line with several commands is small if all of them are. A small command that changed a file or failed is shown.
 - **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`.
@@ -518,7 +518,7 @@ The exit code is for scripts:
 
 ### The history of a file
 
-`trops log <file>` shows every recorded change of a file, from all sessions of the workspace.
+`trops log <file>` shows every recorded change of a file, from all sessions of the workspace, and what [others on this host](#changes-by-others-on-this-host-decided) did in between.
 
 ```text
 TIME      ID          VERSION  CHANGE    COMMAND
@@ -533,7 +533,26 @@ TIME      ID          VERSION  CHANGE    COMMAND
 - `--diff` adds the difference of each change.
 - `-i` opens the history [on the whole screen](#choosing-a-row-on-the-whole-screen-decided), with the same lines. Enter on a change shows its command, with the difference of this file only. Other files that the command changed are named, and `trops show <ID>` shows everything. Enter on a line such as `(changed outside trops)` shows what changed there, and between which two records. `--diff` cannot be used with it.
 - `--session`, `--tag`, `--by`, `--since` and `--limit` choose changes. `--json` prints the file records, and with `--diff` also their differences.
-- `BY` is shown if an AI changed the file. An edit that it made without a command is shown as `(file)`.
+- `BY` is shown if an AI changed the file, or different users did. An edit that it made without a command is shown as `(file)`.
+
+#### Changes by others on this host (Decided)
+
+Two users on one host, such as `user1` and `root`, [each have their own records](../sharing-records.md#several-users-on-one-host), and so has each workspace. Once a sync has brought the records of the others, the history of a file has their changes too:
+
+```text
+TIME      ID          VERSION  CHANGE    BY                 COMMAND
+                      5626abf                               (before the first record)
+10:02:41  k7m2q9x4-3  f719efd  modified  user1              sed -i.bak s/1/2/ app.conf
+10:03:28  r9t4c2vb-3  81c0f3e  modified  root               sed -i.bak s/2/3/ app.conf
+10:05:14  p3w8d5nh-3  2bdf67a  modified  some-agent (root)  sed -i.bak s/3/4/ app.conf
+```
+
+- **Only what fits exactly:** a change of someone else takes the place of `(changed outside trops)` if the file was the same before and after it as in the records around it, with the same owner and mode, and if the time fits. Several changes in a row can do this together. Otherwise the line stays, because nobody knows what happened.
+- **Before the first own change and after the last one,** the changes of others are shown if they lead to it, or go on from it. A file without its content is left out there, because the owner and the mode say too little.
+- **Another machine with the same name** can also have such records. Its changes are usually left out, because they do not fit. If both machines have the same version of a file, a change from there can still be shown before the first own change or after the last one.
+- **A file that only others have recorded** has no history here. `trops log <file> --host <host>` with the name of this host shows it.
+- **`trops diff <file> <version>`** and `-i` take these versions too. `trops diff <file>` without a version, `trops files` and `trops files --check` are only about the own records. Nothing is recorded differently.
+- **With `--host`,** each workspace has a table of its own, with only its own records.
 
 ### The files of another host
 

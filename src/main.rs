@@ -791,7 +791,12 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let root = current_root(&dir)?;
             let logs = history::logs(&dir)?;
             let path = full_path(&file)?;
-            let history = History::new(&logs, &root, &path);
+            // The last change is that of this root. A version can be one that
+            // `trops log <file>` shows, so also from others on this host.
+            let history = match from {
+                Some(_) => History::with_others(&logs, &root, &path),
+                None => History::new(&logs, &root, &path),
+            };
             let versions = match (&from, &to) {
                 (None, _) => Versions::LastChange,
                 (Some(from), None) => Versions::Since(from),
@@ -1668,7 +1673,11 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
     let path = path_on(file, host)?;
     let histories: Vec<History> = roots
         .iter()
-        .map(|root| History::new(&logs, root, &path))
+        .map(|root| match host {
+            // Each root has a table of its own.
+            Some(_) => History::new(&logs, root, &path),
+            None => History::with_others(&logs, root, &path),
+        })
         .collect();
     if histories.iter().all(|history| history.entries.is_empty()) {
         return Err(match host {
@@ -1737,14 +1746,16 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
             near: current_session()?.or_else(|| history::newest(&logs)),
         };
         let (repo, show) = (&repo, &show_style());
-        let of_roots: Vec<Vec<Row>> = roots
+        let of_histories: Vec<Vec<Row>> = histories
             .iter()
-            .map(|root| {
-                let of_root = |row: &&Row| versions::is_session_of(row.session, root);
-                rows.iter().filter(of_root).cloned().collect()
+            .map(|history| {
+                let entries = history.entries.iter();
+                let ids: HashSet<&RecordId> = entries.map(|entry| &entry.record.id).collect();
+                let is_in = |row: &&Row| ids.contains(&row.record.id);
+                rows.iter().filter(is_in).cloned().collect()
             })
             .collect();
-        let parts = roots.iter().zip(&histories).zip(&of_roots);
+        let parts = roots.iter().zip(&histories).zip(&of_histories);
         let parts = parts.filter(|(_, rows)| !rows.is_empty());
         let part = |name, history, rows| Part {
             name,

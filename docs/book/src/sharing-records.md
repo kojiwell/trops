@@ -194,6 +194,33 @@ mv ~/.local/share/trops-before ~/.local/share/trops/host1
 
 Then go on with step 1 of [Hosts with the same home directory](#hosts-with-the-same-home-directory). If other hosts have used the directory too, their earlier work stays under the name `host1`.
 
+## Several users on one host
+
+Each user needs a trops directory of their own, also `root`. If they share their records through the same repository, **all but one of them need a workspace**, because the name of the host can only be used once there. For example, for work in a shell of `root`:
+
+1. As the usual user, set up trops as [above](#set-it-up), and run `trops sync`.
+2. Open a shell of `root` with `sudo -i`. The `trops` program must be in its `PATH`, for example in `/usr/local/bin`, and the line with `trops shell-init` in its `~/.bashrc` or `~/.zshrc`. Then run there:
+
+   ```sh
+   trops setup --workspace root --remote git@host9:records.git
+   trops sync
+   trops on root
+   ```
+
+   `root` needs access to the repository too. The name of the workspace is your choice, and `trops on` needs it each time.
+
+From then on, both see the work of each other after a sync:
+
+- `trops log --tag 'app#12'` shows it in one table, and says which user did what.
+- `trops log /etc/app.conf` also shows the changes of the other user, [where they fit](design/commands.md#changes-by-others-on-this-host-decided). Before the sync, they are only `(changed outside trops)`.
+
+Some things to know:
+
+- **For `sudo` in front of a command, this is not needed.** `sudo vim /etc/hosts` in your own shell is recorded as your work.
+- **Without a workspace,** `trops setup` of the second user refuses the name, so nothing gets mixed up.
+- **Everyone who can read the repository can read the records of `root`,** also the content of files that only `root` may read.
+- **Do not set `TROPS_DIR` to the same place for two users.** trops refuses the directory of another user.
+
 ## Use it
 
 After [the first send](#before-the-first-send), nothing has to be done by hand:
