@@ -11,11 +11,13 @@ use crate::config::TropsDir;
 use crate::diff;
 use crate::files::{self, Found};
 use crate::git::{GitError, Repo};
+use crate::history::Log;
 use crate::not_recorded;
 use crate::record::{Actor, Change, Details, FileChange, FileState, Output, RecordId, Skipped};
 use crate::removed::RemovedError;
 use crate::root::{Name, Root};
 use crate::session_log::LogError;
+use crate::ssh_sessions;
 use crate::table::{File, clean};
 use crate::versions::History;
 use crate::view::Row;
@@ -93,26 +95,29 @@ impl Style {
 
 /// Every field of the record, and what changed in its files.
 pub fn record(
+    logs: &[Log],
     row: &Row,
     dir: &TropsDir,
     style: &Style,
     with_output: bool,
 ) -> Result<String, ShowError> {
-    record_with(row, None, dir, style, with_output)
+    record_with(logs, row, None, dir, style, with_output)
 }
 
 /// The same with the output, but what changed is only shown for one file. `file`
 /// is its record. The others are named.
 pub fn record_of_file(
+    logs: &[Log],
     row: &Row,
     file: &RecordId,
     dir: &TropsDir,
     style: &Style,
 ) -> Result<String, ShowError> {
-    record_with(row, Some(file), dir, style, true)
+    record_with(logs, row, Some(file), dir, style, true)
 }
 
 fn record_with(
+    logs: &[Log],
     row: &Row,
     only: Option<&RecordId>,
     dir: &TropsDir,
@@ -135,6 +140,11 @@ fn record_with(
         ("Host", session.host.clone()),
     ];
     let mut add = |name, value: Option<String>| fields.extend(value.map(|value| (name, value)));
+    let from = session.ssh_from.as_ref();
+    add(
+        "SSH from",
+        from.map(|from| ssh_sessions::origin(logs, from)),
+    );
     add("Workspace", session.workspace.clone());
     let tags = (!row.tags.is_empty()).then(|| row.tags.join(", "));
     add("Tags", tags);

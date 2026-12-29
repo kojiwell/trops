@@ -30,7 +30,9 @@ use trops::other_host;
 use trops::passed_on::{self, InvalidPassedOn};
 use trops::permission::Unsent;
 use trops::plugin::Plugin;
-use trops::record::{self, Actor, Change, Details, Output, RecordId, SessionId, Skipped, Target};
+use trops::record::{
+    self, Actor, Change, Details, Output, RecordId, Session, SessionId, Skipped, Target,
+};
 use trops::removed::{self, Item, Removed, place_of};
 use trops::root::{Name, Root};
 use trops::running;
@@ -47,7 +49,7 @@ use trops::versions::{self, Diffs, History, Part};
 use trops::view::{self, By, Filter, Row};
 use trops::{
     browse, capture, check, command_line, diff, export, file_list, history, hooked, output,
-    session, session_log, setup, shell, ssh_config, sync, terminal, tmux,
+    session, session_log, setup, shell, ssh_config, ssh_sessions, sync, terminal, tmux,
 };
 
 /// Like `println!`, but it is fine if the reader stops early, such as `head`. The
@@ -452,6 +454,11 @@ struct LogOptions {
     /// Only the session of this shell, also when it has a tag
     #[arg(long, conflicts_with_all = ["session", "unread"])]
     this_session: bool,
+    /// Also the sessions that belong to it through logins with SSH, on any host
+    ///
+    /// It starts from the session of this shell, or from --session.
+    #[arg(long, conflicts_with_all = ["file", "unread"])]
+    ssh: bool,
     /// Only work on this host. With a file, its history there
     #[arg(long, value_name = "NAME")]
     host: Option<Name>,
@@ -696,7 +703,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let (zone, now) = (TimeZone::system(), session::now());
             let since = since.map(|since| since.timestamp(now, &zone));
             let filter = Filter {
-                session,
+                sessions: session.map(|session| HashSet::from([session])),
                 tags: tag.map(String::from).into_iter().collect(),
                 by,
                 since: since.transpose()?,
@@ -1425,6 +1432,10 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         || options.by.is_some()
         || options.since.is_some();
     let current = current_session()?;
+    if options.ssh && options.session.is_none() {
+        let session = current.clone().or_else(|| history::newest(&logs));
+        options.session = Some(session.ok_or("nothing was recorded yet. Run trops on first")?);
+    }
     // Whoever has set a tag wants to see all work on that task, not only what
     // was done in this shell.
     let current_tags = match &current {
@@ -1449,10 +1460,14 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
             Some(last)
         }
     };
+    let sessions = session.map(|session| match options.ssh {
+        true => ssh_sessions::connected(&logs, &session),
+        false => HashSet::from([session]),
+    });
     let (zone, now) = (TimeZone::system(), session::now());
     let since = options.since.map(|since| since.timestamp(now, &zone));
     let filter = Filter {
-        session,
+        sessions,
         tags: match options.tag {
             Some(tag) => vec![tag.into()],
             None => current_tags,
@@ -1499,6 +1514,19 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         0 => {}
         1 => errln!("One small command is not shown. Use --all to see it."),
         hidden => errln!("{hidden} small commands are not shown. Use --all to see them."),
+    }
+    if options.ssh
+        && let Some(sessions) = &filter.sessions
+    {
+        let missing = |id: &&SessionId| !logs.iter().any(|log| log.id() == *id);
+        if sessions.len() == 1 {
+            errln!("No login with SSH belongs to this session, as far as the records here say.");
+        }
+        for id in sessions.iter().filter(missing) {
+            errln!(
+                "The records of session {id}, where a login with SSH came from, are not here. They come with a sync, if both hosts share their records."
+            );
+        }
     }
     warn_of_unreadable(&logs);
     Ok(())
@@ -1655,7 +1683,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
         .as_ref()
         .map(|since| since.timestamp(now, &zone));
     let filter = Filter {
-        session: options.session.clone(),
+        sessions: options.session.clone().map(|id| HashSet::from([id])),
         tags: options.tag.clone().map(String::from).into_iter().collect(),
         by: options.by,
         since: since.transpose()?,
@@ -1774,7 +1802,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
 /// Work from before the tag was set would otherwise be missed without a word.
 fn warn_of_other_rows(logs: &[Log], session: Option<SessionId>, filter: &Filter) {
     let of_session = Filter {
-        session,
+        sessions: session.map(|session| HashSet::from([session])),
         all: filter.all,
         ..Filter::default()
     };
@@ -1895,7 +1923,7 @@ fn print_rows(
         Form::Interactive { from_first } => {
             let (dir, show_style) = (trops_dir()?, show_style());
             let details = |row: usize| {
-                let text = show::record(&rows[row], &dir, &show_style, true);
+                let text = show::record(logs, &rows[row], &dir, &show_style, true);
                 text.unwrap_or_else(|error| format!("trops: {error}"))
             };
             let lines = lines_to_choose(rows, &style(zone)?);
@@ -1931,7 +1959,7 @@ fn run_show(record: &str, output: bool, json: bool) -> Result<(), Box<dyn Error>
         let text = |of: &Output| output.then(|| show::output_text(of, &repo)).transpose();
         export::json(&[row], |file| show::file_diff(file, &repo).map(Some), text)?
     } else {
-        show::record(&row, &dir, &show_style(), output)?
+        show::record(&logs, &row, &dir, &show_style(), output)?
     };
     print(&text)?;
     Ok(())
@@ -2037,7 +2065,8 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
             fields.push(("By", format!("AI ({tool})")));
         }
         fields.push(("Records", contents.records.len().to_string()));
-        let tags = tags::of_session(&dir, &history::logs(&dir)?, session)?;
+        let logs = history::logs(&dir)?;
+        let tags = tags::of_session(&dir, &logs, session)?;
         match tags.new.as_slice() {
             [] => fields.push(("Tags", "none".to_owned())),
             tags => fields.push(("Tags", tags.join(", "))),
@@ -2051,6 +2080,13 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
             workspace(root.workspace.as_ref().map(AsRef::as_ref)),
         ));
         fields.push(("Host", root.host.to_string()));
+        if let Details::Session(Session {
+            ssh_from: Some(from),
+            ..
+        }) = &first.details
+        {
+            fields.push(("SSH from", ssh_sessions::origin(&logs, from)));
+        }
     } else {
         // Also finds out whether trops is set up.
         let host = setup::host(&dir)?;

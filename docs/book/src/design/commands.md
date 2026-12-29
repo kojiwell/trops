@@ -48,7 +48,8 @@ If trops is on in a shell, a login with a plain `ssh host2` turns trops on there
 - **On the other host:** the setup turns trops on only in the shell of the login. That is an interactive shell whose terminal is the one in `SSH_TTY`, without `TROPS_SESSION`. Shells below it, tmux, `sudo`, the terminal of an editor, and `bash -ic '...'` inherit such variables too, but are not the login. The setup removes `LC_TROPS` in each interactive shell that does not record, so the value is used once.
 - **The value comes from outside.** trops accepts only a session ID and valid tags, up to 4096 bytes. Control characters are refused, and so are the characters that change the direction of a text. The value is never run as a command, and the message about a bad value does not show it.
 - **If it does not work,** for example because `trops setup` was not run there, one message says so, and the login goes on.
-- **The session** on the other host is a new one, and the session that the login came from is [in its first record](log-format.md#one-log-line).
+- **The session** on the other host is a new one, and the session that the login came from is [in its first record](log-format.md#one-log-line). Both keep their own ID, because the numbers of their records would collide otherwise.
+- **To see that they belong together:** `trops show` and `trops status` have a line such as `SSH from:  k7m2q9x4 on host1`. `trops log --ssh` shows the work of all sessions that such logins connect, from the session of this shell or from `--session <ID>`. It finds the same ones from each of them, also over three hosts. The hosts have to [share their records](../sharing-records.md) for this. If the records of the other session are not here, both commands say so.
 - **An AI** must not look like a person on the other host. The hook of Claude Code removes `LC_TROPS` for the commands of the AI. trops cannot do this for a tool without such a hook, and the other host cannot tell the two apart.
 - **There is no command** such as `trops ssh host2` for now. It can be added for servers that do not accept the variable.
 
@@ -93,7 +94,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops record-file <file>` | Used by hooks and editors: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
-Options for `trops log`: `--tag`, `--session`, `--this-session`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json`, `--unread` and `--interactive` (`-i`). `trops show` also takes `--json`.
+Options for `trops log`: `--tag`, `--session`, `--this-session`, `--ssh`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json`, `--unread` and `--interactive` (`-i`). `trops show` also takes `--json`.
 
 ## Keeping the output of a command
 
@@ -561,6 +562,7 @@ Sync:      last 2026-12-24 10:00, 4 records to send
 ```
 
 - `Tags` are those that new records get. `Old tags` is added if earlier records of the session have others.
+- `SSH from` is added after [a login with SSH](#after-a-login-with-ssh) that turned trops on. It is the session on the other host.
 - `Sync` says `a deletion to send` if only [deleted records](#deleting-records) are left to send.
 - `Sending` is added until [the first send](sharing.md#before-the-first-send-decided) to this repository and branch was allowed.
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.

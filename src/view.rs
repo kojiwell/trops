@@ -13,7 +13,8 @@ use crate::tags::Changes;
 /// What to show.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
-    pub session: Option<SessionId>,
+    /// Only these. Without any, all of them.
+    pub sessions: Option<HashSet<SessionId>>,
     /// Work with any of them. Without one, all work.
     pub tags: Vec<String>,
     pub host: Option<String>,
@@ -78,8 +79,8 @@ pub fn select_from<'a>(
 ) -> View<'a> {
     let mut view = View::default();
     for log in logs {
-        let id = &log.records[0].id.session;
-        let other_session = filter.session.as_ref().is_some_and(|wanted| wanted != id);
+        let wanted = filter.sessions.as_ref();
+        let other_session = wanted.is_some_and(|wanted| !wanted.contains(log.id()));
         let other_host = filter
             .host
             .as_ref()
