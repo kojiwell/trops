@@ -339,11 +339,11 @@ fn nothing_is_left_after_off() {
     for (shell, show) in [
         (
             "zsh",
-            "echo \"[$precmd_functions$preexec_functions]\"; typeset +m '__trops_*' | grep -v -e program",
+            "echo \"[$precmd_functions$preexec_functions]\"; typeset +m '__trops_*' | grep -v -e program -e setup",
         ),
         (
             "bash",
-            "echo \"[$PROMPT_COMMAND$PS0]\"; compgen -v __trops_ | grep -v -e program -e ps0 -e empty",
+            "echo \"[$PROMPT_COMMAND$PS0]\"; compgen -v __trops_ | grep -v -e program -e setup -e ps0 -e empty",
         ),
     ] {
         let host = Host::new();
@@ -352,5 +352,30 @@ fn nothing_is_left_after_off() {
             &format!("trops on\necho a\ntrops off\n{show}\necho end"),
         );
         assert_contains(&run.out, "[]\nend");
+    }
+}
+
+/// A shell keeps the setup from its start, also after an update.
+#[test]
+fn a_shell_from_before_an_update_gets_a_warning() {
+    const WARNING: &str = "this shell still has the setup of another version of trops";
+    for shell in SHELLS {
+        let host = Host::new();
+        let lines = "trops on\ntrops status\necho recorded\ntrops off\ntrops status";
+        let run = host.shell(shell, lines);
+        assert!(!run.err.contains(WARNING), "{}", run.err);
+
+        for old in [
+            // Another one, and one that does not say anything.
+            "__trops_setup=000000000000",
+            "eval \"$(typeset -f trops __trops_start | sed 's/TROPS_SHELL_SETUP=[^ ]* //')\"",
+        ] {
+            let host = Host::new();
+            let run = host.shell(shell, &format!("{old}\n{lines}"));
+            let expected = if old.starts_with("eval") { 2 } else { 3 };
+            let count = run.err.matches(WARNING).count();
+            assert_eq!(count, expected, "{shell} {old}: {}", run.err);
+            assert_contains(&common::lines(&host).join("\n"), "echo recorded");
+        }
     }
 }

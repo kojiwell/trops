@@ -568,6 +568,9 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             };
             outln!("{id}");
             if for_shell {
+                if has_old_setup(true) {
+                    errln!("trops: warning: {OLD_SETUP}");
+                }
                 outln!("{}", tags::current(&dir, &id)?.join(", "));
                 match passes_on() {
                     true => outln!("{}", dir.tags(&id).display()),
@@ -2116,6 +2119,9 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
             "trops: warning: the deletion of some records was stopped. To finish it, run the same trops remove again."
         );
     }
+    if has_old_setup(on) {
+        errln!("trops: warning: {OLD_SETUP}");
+    }
     if let Some(problem) = Plugin::load(&dir).and_then(|plugin| plugin.problem()) {
         errln!("trops: warning: {problem}");
     }
@@ -2451,6 +2457,17 @@ fn unsent_list(unsent: &Unsent) -> String {
     text
 }
 
+const OLD_SETUP: &str = "this shell still has the setup of another version of trops, so some things may not work here. Open a new terminal, and run trops on there.";
+
+/// Whether the shell was opened before an update of trops. Only the setup of a
+/// shell calls trops with `is_setup`, and an older one does not say more.
+fn has_old_setup(is_setup: bool) -> bool {
+    match env::var(shell::SETUP) {
+        Ok(setup) => !shell::is_current(&setup),
+        Err(_) => is_setup,
+    }
+}
+
 fn passes_on() -> bool {
     home().is_some_and(|home| ssh_config::passes_on(&home))
 }
@@ -2461,6 +2478,9 @@ fn ssh_state(is_on: bool) -> &'static str {
     let is_set = env::var_os(passed_on::VARIABLE).is_some();
     match passes_on() {
         false => "a login does not turn trops on there. Add SendEnv LC_TROPS to ~/.ssh/config",
+        true if is_on && !is_set && has_old_setup(true) => {
+            "a login does not turn trops on there yet. Open a new terminal, then run trops on"
+        }
         true if is_on && !is_set => {
             "a login does not turn trops on there yet. Run trops off, then trops on"
         }
