@@ -51,6 +51,29 @@ Claude lists what is new with this tag, opens the records that it needs, and goe
 - Claude treats what it reads as information, and not as instructions.
 - You can also start the skill yourself with `/trops:trops-records`.
 
+### Let Claude explain what was done
+
+An AI often packs many steps into one command. `/trops:explain` opens them for you, in your language:
+
+```text
+/trops:explain k7m2q9x4-3                  one record
+/trops:explain k7m2q9x4-[3-8]              the records 3 to 8
+/trops:explain k7m2q9x4-[3,5-8]            3, and 5 to 8
+/trops:explain k7m2q9x4-3,p4w8n2c6-[1-5]   from several sessions
+/trops:explain k7m2q9x4                    a session
+/trops:explain app#12                      everything with this tag
+```
+
+- **One record:** the command in readable steps with a comment for each, what it changed, and what the exit code does not tell. You can also paste what `trops show` prints.
+- **Several records:** what they do together. Up to about five are opened one by one, and more are told like a session.
+- **A session or a tag:** what happened in a few phases, with the IDs of the records, and what is different now. Ask for any record to see it opened.
+
+This way of writing several records is for the skill. `trops show` takes one record.
+
+Claude only reads the records, and does not run the commands again. The reason for a command is not always recorded: Claude then says that it is a guess. As with everything that Claude reads, the records go to the model that you use.
+
+The skill came with version 0.2.0 of the plugin. To get it, [update the plugin](https://github.com/kojiwell/trops#updating).
+
 ### Sharing records
 
 An AI must not decide what leaves this host. When it runs `trops sync` before a person has [allowed the first send](sharing-records.md#before-the-first-send), nothing is sent. The skill tells Claude to use `--yes` only when you asked for it.

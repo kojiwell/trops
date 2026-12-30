@@ -24,6 +24,7 @@ use trops::record::Details;
 const VERSIONS: &[(&str, &str)] = &[
     ("0.1.0", "4044b975075ecbab7f994b4972082891464414e8"),
     ("0.1.1", "b5e575ede3fe1deeccd4423551f003a7a3db9c80"),
+    ("0.2.0", "04e7c1ad8003280a73350f3c51cc96e7c5204fd9"),
 ];
 
 #[test]

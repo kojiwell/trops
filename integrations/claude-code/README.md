@@ -4,6 +4,8 @@ This plugin records what Claude Code does with [trops](../../README.md): each co
 
 It also has a skill, `trops-records`. With it, Claude reads what you and others have recorded, for example when it is stuck and you have run a command for it.
 
+Another skill explains recorded work to you: `/trops:explain` with the ID of a record or a session, a range such as `k7m2q9x4-[3-8]`, or a tag. It opens long commands into readable steps, and says what they changed.
+
 Install trops and run `trops setup` first. Then:
 
 ```sh
