@@ -357,8 +357,9 @@ fn is_content_missing(last: &FileChange, next: &FileChange) -> bool {
     is_missing && rest(old) == rest(new)
 }
 
-/// The times have no parts of a second. If several sessions changed the file in
-/// the same one, the versions tell which change came first.
+/// Records of versions up to 1.0.0-alpha.14 have whole seconds. If several
+/// sessions changed the file at the same time, the versions tell which change
+/// came first.
 fn join_the_same_second(entries: &mut [Entry]) {
     for index in 0..entries.len() {
         let (done, rest) = entries.split_at_mut(index);

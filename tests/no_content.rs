@@ -42,11 +42,6 @@ fn home(host: &Host) -> PathBuf {
     host.home.path().canonicalize().unwrap()
 }
 
-/// Records of two sessions in the same second have no order.
-fn next_second() {
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-}
-
 fn files(host: &Host) -> Vec<FileChange> {
     let mut records: Vec<_> = host.logs().into_iter().flatten().collect();
     records.sort_by_key(|record| (record.time, record.id.number));
@@ -231,7 +226,6 @@ fn links_and_similar_names() {
     // The list can also have the link.
     works(&host, &["no-content", "remove", "work"]);
     works(&host, &["no-content", "add", "link"]);
-    next_second();
     host.shell("zsh", "trops on\nsh write.sh work/app/d");
     assert_eq!(
         changes(&host).last(),
@@ -278,7 +272,6 @@ fn a_file_that_was_recorded_before() {
     let path = home(&host).join("work/f").display().to_string();
     host.shell("zsh", "trops on\necho 1 >work/f\necho 2 >work/f");
     works(&host, &["no-content", "add", "work"]);
-    next_second();
     host.shell("zsh", "trops on\nsh write.sh work/f");
     assert!(!is_kept(&host, TEXT));
     assert_eq!(changes(&host)[2], change("f", Change::Modified, true));
@@ -304,7 +297,6 @@ fn a_file_that_was_recorded_before() {
 
     // With the content again, the version before is known.
     works(&host, &["no-content", "remove", "work"]);
-    next_second();
     host.shell("zsh", "trops on\necho 3 >work/f");
     assert_eq!(changes(&host)[3], change("f", Change::Modified, false));
     let log = works(&host, &["log", &path]);
@@ -329,7 +321,6 @@ fn a_file_that_is_added_by_hand() {
     assert_contains(&diff, "No earlier version is known with its content");
     assert_contains(&diff, "is the same in both versions");
 
-    next_second();
     let later = "echo something-that-came-later >\"$1\"\n";
     fs::write(host.home.path().join("work/later.sh"), later).unwrap();
     host.shell("zsh", "trops on\nsh work/later.sh work/f");
@@ -434,7 +425,6 @@ fn a_default_place_can_be_taken_off() {
     let real = real.to_str().unwrap();
     let list = || works(&host, &["no-content", "list"]);
     let edit = |number: usize| {
-        next_second();
         let path = place.path().join("f");
         host.shell(
             "bash",

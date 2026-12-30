@@ -345,8 +345,6 @@ fn the_history_of_a_file() {
     std::fs::write(&path, "a\n").unwrap();
     host.shell("zsh", "trops on\necho b | tee -a f g\nls");
     std::fs::write(&path, "a\nb\nc\n").unwrap();
-    // The times in the log have no parts of a second.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     host.shell(
         "zsh",
         "trops on\ntrops tag 'app#12'\ntrops capture -- sh -c 'echo d >> f; echo kept' f",
@@ -430,10 +428,8 @@ fn the_history_of_a_file_without_content() {
     host.shell("zsh", "trops on\necho a > f\ncp /bin/ls f");
     std::fs::write(&path, "b\n").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     host.shell("zsh", "trops on\nrm f");
     std::fs::write(&path, "c\n").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     host.shell("zsh", "trops on\nchmod 600 f");
 
     let mut screen = log(&host, &["f"], &[]);

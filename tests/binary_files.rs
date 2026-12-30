@@ -26,11 +26,6 @@ fn works(host: &Host, args: &[&str]) -> String {
     text
 }
 
-/// Records of two sessions in the same second have no order.
-fn next_second() {
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-}
-
 fn files(host: &Host) -> Vec<FileChange> {
     let mut records: Vec<_> = host.logs().into_iter().flatten().collect();
     records.sort_by_key(|record| (record.time, record.id.number));
@@ -228,7 +223,6 @@ fn only_the_version_that_is_added_by_hand_has_content() {
     assert!(!is_same);
     assert_contains(&found, "changed (content");
 
-    next_second();
     host.shell("zsh", "trops on\nsh text.sh g\ntrops add g\nsh binary.sh f");
     let rows = rows(&host);
     let last = row("f", Change::Modified, Some(Skipped::Binary), false, false);
@@ -256,7 +250,6 @@ fn content_from_before_stays() {
     let config = host.dir().join("config.toml");
     let text = fs::read_to_string(&config).unwrap();
     fs::write(&config, text.replace("without_content = false", "")).unwrap();
-    next_second();
     host.shell("zsh", "trops on\nsh binary.sh f\nrm f");
     let changes = [
         row("f", Change::Created, None, false, true),

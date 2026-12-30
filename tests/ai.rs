@@ -209,7 +209,7 @@ fn a_hook_records_commands() {
         .collect();
     assert_eq!(ai.len(), 3);
     assert!(ai.iter().all(|record| record["tags"][0] == "app#12"));
-    // Records of the same second have no fixed order between sessions.
+    // The order between the sessions does not matter here.
     let find = |line: &str| ai.iter().find(|record| record["command"] == line).unwrap();
     let make = find("make test");
     assert_eq!(make["actor"]["tool"], "some-agent");

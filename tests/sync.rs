@@ -838,7 +838,6 @@ fn one_tag_finds_the_work_of_two_hosts() {
             "bash",
             &format!("trops on\ntrops tag app#12\necho '10.0.0.1 {name}' >> {path}\ntrops tag other\necho x > f\ntrops tag app#12\ntrops capture -- echo out-{name}"),
         );
-        std::thread::sleep(Duration::from_millis(1100));
     }
     hosts.iter().chain(&hosts).for_each(|host| drop(sync(host)));
 
@@ -1081,7 +1080,6 @@ fn files_of_another_host_with_workspaces() {
     let [one, two] = ["host1", "host2"].map(|name| Host::named(name, &shared.path()));
     two.setup(&["--workspace", "lab"]);
     two.shell("bash", &format!("trops on\necho plain > {conf}"));
-    std::thread::sleep(Duration::from_millis(1100));
     two.shell("bash", &format!("trops on lab\necho lab > {conf}"));
     sync(&two);
     sync(&one);
@@ -1135,7 +1133,6 @@ fn a_file_that_two_users_change() {
     fs::write(&conf, "port = 1\n").unwrap();
     let conf = conf.to_str().unwrap();
     let [user, root] = ["user", "root"].map(|_| Host::named("host1", &shared.path()));
-    let next_second = || std::thread::sleep(Duration::from_millis(1100));
     let run = |args: &[&str]| {
         let output = trops(&user, args);
         assert!(output.status.success(), "{args:?} {}", text(&output.stderr));
@@ -1148,15 +1145,12 @@ fn a_file_that_two_users_change() {
     );
     sync(&user);
     root.setup(&["--workspace", "root"]);
-    next_second();
     let ai = "trops on root --by ai --tool some-agent";
     root.shell(
         "zsh",
         &format!("trops on root\ntrops tag 'app#12'\nsed -i.bak s/2/3/ {conf}"),
     );
-    next_second();
     root.shell("zsh", &format!("{ai}\nsed -i.bak s/3/4/ {conf}"));
-    next_second();
     user.shell("zsh", &format!("trops on\nsed -i.bak s/4/5/ {conf}"));
 
     // As long as the records of the other one are not here, nothing changes.

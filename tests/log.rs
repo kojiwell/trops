@@ -53,8 +53,6 @@ fn the_session_of_the_shell_or_else_the_last_one() {
     assert_contains(&message, "nothing was recorded yet");
 
     host.shell("zsh", "trops on\necho first");
-    // Records have whole seconds.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     host.shell("zsh", "trops on\necho second");
     assert_eq!(rows(&log(&host, &[]).0), ["echo second"]);
 
@@ -244,6 +242,31 @@ fn a_long_task_shows_its_newest_rows() {
     let session = run(&["--this-session"]);
     assert_eq!(count(&session), 52);
     assert_contains(&session, "echo before");
+}
+
+/// Their IDs are random, so only the time can say who came first.
+#[test]
+fn sessions_that_take_turns_within_a_second() {
+    let host = Host::new();
+    let ids: Vec<String> = (0..2)
+        .map(|_| {
+            let on = host.command(TROPS).args(["on", "--print-session"]).output();
+            String::from_utf8(on.unwrap().stdout).unwrap().trim().into()
+        })
+        .collect();
+    let expected: Vec<String> = (0..12).map(|number| format!("turn {number}")).collect();
+    for (text, id) in expected.iter().zip(ids.iter().cycle()) {
+        let mut note = host.command(TROPS);
+        note.args(["note", text]).env("TROPS_SESSION", id);
+        assert!(note.status().unwrap().success());
+    }
+    let (json, _) = log(&host, &["--since", "1h", "--json"]);
+    let found: Vec<String> = json
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .map(|record| record["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(found, expected, "{json}");
 }
 
 /// An AI that was started from this shell, and other work at the same time.
