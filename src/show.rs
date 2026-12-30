@@ -19,7 +19,7 @@ use crate::removed::RemovedError;
 use crate::root::{Name, Root};
 use crate::session_log::LogError;
 use crate::table::{File, clean};
-use crate::versions::History;
+use crate::versions::{Entry, History, Version};
 use crate::view::Row;
 
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +30,12 @@ pub enum ShowError {
     NeverRecorded(PathBuf),
     #[error("there is no version {version} of {path}. To see its versions: trops log {path}", path = path.display())]
     NoVersion { path: PathBuf, version: String },
+    #[error("there is no version {version} of {path} on {host}. To see its versions: trops log {path} --host {host}", path = path.display())]
+    NoVersionThere {
+        path: PathBuf,
+        version: String,
+        host: String,
+    },
     #[error("{version} is the start of several versions: {choices}")]
     Ambiguous { version: String, choices: String },
     #[error("{} is not a regular file", .0.display())]
@@ -291,6 +297,181 @@ struct Side {
     content: Vec<u8>,
 }
 
+/// The version of the file that starts with this text.
+fn find<'a>(history: &History<'a>, path: &Path, text: &str) -> Result<Version<'a>, ShowError> {
+    history.find(text).map_err(|choices| {
+        let (path, version) = (path.to_owned(), text.to_owned());
+        if choices.is_empty() {
+            ShowError::NoVersion { path, version }
+        } else {
+            let choices = choices.join(", ");
+            ShowError::Ambiguous { version, choices }
+        }
+    })
+}
+
+/// What is in one version of a file.
+#[derive(Debug)]
+pub struct Content {
+    /// Exactly as it was recorded, except on a terminal.
+    pub bytes: Vec<u8>,
+    /// Which version it is, if the user did not choose one.
+    pub notes: Vec<String>,
+}
+
+impl Content {
+    fn read(dir: &TropsDir, id: &str, notes: Vec<String>, style: &Style) -> Result<Self, GitError> {
+        let mut bytes = Repo::new(dir.repo()).content(id)?;
+        if style.terminal {
+            bytes = style.text(&String::from_utf8_lossy(&bytes)).into_bytes();
+        }
+        Ok(Self { bytes, notes })
+    }
+}
+
+/// The content ID of the version that was recorded last, and what to say about
+/// it. Otherwise why it has no content.
+fn last_version<'a>(
+    history: &History<'a>,
+    last: &Entry,
+    host: Option<&str>,
+    style: &Style,
+) -> Result<(&'a str, String), Skipped> {
+    let found = history.versions().last();
+    let Some((found, id)) = found.and_then(|found| Some((found, found.state.blob.as_deref()?)))
+    else {
+        let mut reasons = history.entries.iter().rev();
+        let reason = reasons.find_map(|entry| entry.file.skipped.clone());
+        return Err(reason.unwrap_or(Skipped::Unreadable));
+    };
+    let short = history.short(id);
+    let on = |word| {
+        host.map(|host| format!(" {word} {host}"))
+            .unwrap_or_default()
+    };
+    let note = if last.file.after.is_none() {
+        let time = style.time(last.record.time);
+        format!(
+            "The file was deleted{} on {time}. This is the last version before that: {short}",
+            on("on")
+        )
+    } else {
+        let time = style.time(found.time);
+        format!("This is version {short}{}, recorded {time}.", on("of"))
+    };
+    Ok((id, note))
+}
+
+/// Without a version, takes the one that was recorded last.
+pub fn content(
+    dir: &TropsDir,
+    history: &History,
+    path: &Path,
+    version: Option<&str>,
+    style: &Style,
+) -> Result<Content, ShowError> {
+    let Some(last) = history.entries.last() else {
+        return Err(ShowError::NeverRecorded(path.to_owned()));
+    };
+    let (id, notes) = match version {
+        Some(text) => {
+            let state = find(history, path, text)?.state;
+            (state.blob.as_deref().unwrap_or_default(), Vec::new())
+        }
+        None => {
+            let (id, note) =
+                last_version(history, last, None, style).map_err(|reason| ShowError::NoCopy {
+                    path: path.to_owned(),
+                    reason,
+                })?;
+            (id, vec![note])
+        }
+    };
+    Ok(Content::read(dir, id, notes, style)?)
+}
+
+/// As `content`, for what another host has recorded. Each history belongs to
+/// one root of that host.
+pub fn content_of_host(
+    dir: &TropsDir,
+    host: &Name,
+    histories: &[(Root, History)],
+    path: &Path,
+    version: Option<&str>,
+    style: &Style,
+) -> Result<Content, ShowError> {
+    let (root, history, last, others) = recorded_last(histories, host, path)?;
+    if let Some(text) = version {
+        // A version can be from any of its workspaces.
+        let (mut ids, mut choices) = (Vec::new(), Vec::new());
+        for (_, history) in histories {
+            match history.find(text) {
+                Ok(version) => {
+                    let id = version.state.blob.as_deref().unwrap_or_default();
+                    ids.push(id);
+                    choices.push(history.short(id));
+                }
+                Err(several) => choices.extend(several),
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        choices.sort_unstable();
+        choices.dedup();
+        return match (&ids[..], &choices[..]) {
+            ([id], [_]) => Ok(Content::read(dir, id, Vec::new(), style)?),
+            ([], []) => Err(ShowError::NoVersionThere {
+                path: path.to_owned(),
+                version: text.to_owned(),
+                host: host.to_string(),
+            }),
+            _ => Err(ShowError::Ambiguous {
+                version: text.to_owned(),
+                choices: choices.join(", "),
+            }),
+        };
+    }
+    let folder = root.folder();
+    let (id, note) = last_version(history, last, Some(&folder), style).map_err(|reason| {
+        ShowError::NoCopyThere {
+            path: path.to_owned(),
+            host: folder.clone(),
+            reason,
+        }
+    })?;
+    let mut notes = vec![note];
+    if !others.is_empty() {
+        let name = style.text(&path.to_string_lossy());
+        notes.push(format!(
+            "It was also recorded by {}, but not as recently. To see it: trops log {name} --host {host}",
+            others.join(", ")
+        ));
+    }
+    Ok(Content::read(dir, id, notes, style)?)
+}
+
+/// The history with the newest change, and the names of the other ones that
+/// have the file.
+fn recorded_last<'h, 'a>(
+    histories: &'h [(Root, History<'a>)],
+    host: &Name,
+    path: &Path,
+) -> Result<(&'h Root, &'h History<'a>, &'h Entry<'a>, Vec<String>), ShowError> {
+    let mut found: Vec<_> = histories
+        .iter()
+        .filter_map(|(root, history)| Some((root, history, history.entries.last()?)))
+        .collect();
+    found.sort_by_key(|(_, _, last)| last.record.time);
+    let Some((root, history, last)) = found.pop() else {
+        return Err(ShowError::NeverRecordedThere {
+            path: path.to_owned(),
+            host: host.to_string(),
+        });
+    };
+    let others = found.iter().map(|(root, ..)| root.folder()).collect();
+    Ok((root, history, last, others))
+}
+
 pub fn compare(
     dir: &TropsDir,
     history: &History,
@@ -320,15 +501,7 @@ pub fn compare(
         })
     };
     let chosen = |text: &str| {
-        let version = history.find(text).map_err(|choices| {
-            let (path, version) = (path.to_owned(), text.to_owned());
-            if choices.is_empty() {
-                ShowError::NoVersion { path, version }
-            } else {
-                let choices = choices.join(", ");
-                ShowError::Ambiguous { version, choices }
-            }
-        })?;
+        let version = find(history, path, text)?;
         let id = version.state.blob.as_deref().unwrap_or_default();
         let time = style.time(version.time);
         let when = if version.is_recorded {
@@ -415,17 +588,7 @@ pub fn compare_with_host(
     path: &Path,
     style: &Style,
 ) -> Result<Comparison, ShowError> {
-    let mut found: Vec<_> = histories
-        .iter()
-        .filter_map(|(root, history)| Some((root, history.entries.last()?)))
-        .collect();
-    found.sort_by_key(|(_, last)| last.record.time);
-    let Some((root, last)) = found.pop() else {
-        return Err(ShowError::NeverRecordedThere {
-            path: path.to_owned(),
-            host: host.to_string(),
-        });
-    };
+    let (root, _, last, others) = recorded_last(histories, host, path)?;
     let folder = root.folder();
     let time = style.time(last.record.time);
     let content = match &last.file.after {
@@ -466,8 +629,7 @@ pub fn compare_with_host(
     let mut notes = vec![format!(
         "The version of {folder} is from {time}. The file can be different there by now."
     )];
-    if !found.is_empty() {
-        let others: Vec<String> = found.iter().map(|(root, _)| root.folder()).collect();
+    if !others.is_empty() {
         notes.push(format!(
             "It was also recorded by {}, but not as recently. To see it: trops log --diff {name} --host {host}",
             others.join(", ")

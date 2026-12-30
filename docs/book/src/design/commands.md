@@ -87,6 +87,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops files --check` | List the recorded files that are different now, or gone |
 | `trops log <file>` | Show the history of one file |
 | `trops show <record>` | Show the details and the diff of one record; `--output` adds the captured output |
+| `trops show <file>` | Show what is in the version that was recorded last; `trops show <file> <version>` shows another one from its history, `--host <host>` one of another host |
 | `trops diff <file>` | Show what the last change did to a file; `trops diff <file> <version>` compares with a version from its history, `--host <host>` with that of another host |
 | `trops capture -- <command>` | Run a command and keep its output |
 | `trops capture --last` | Keep the output of the last command |
@@ -584,12 +585,14 @@ If hosts [share their records](../sharing-records.md), one of them can be set up
 trops files --host host2 /etc          # which files were changed there
 trops log /etc/hosts --host host2      # the history of one of them
 trops diff /etc/hosts --host host2     # from the version of host2 to the file on this host
+trops show /etc/hosts --host host2     # what is in the version of host2
 ```
 
 - **It is what was recorded,** and not the file as it is on that host now. `trops diff` says when the version was recorded. A file that was never recorded is not listed. To get one, run `trops add <file>` there.
 - **A path** stands for the same full path on that host, also `.`, and also if there is no such directory here.
 - **Without content,** as for a secret file, there is no difference, and trops says why.
-- **Workspaces:** if that host uses them, `trops files` and `trops log` show the records of each one below its name, such as `Records of host2+lab`. With `trops log -i`, the name is in a column of the list. `trops diff` takes the version that was recorded last, and names the others.
+- **Workspaces:** if that host uses them, `trops files` and `trops log` show the records of each one below its name, such as `Records of host2+lab`. With `trops log -i`, the name is in a column of the list. `trops diff` and `trops show` take the version that was recorded last, and name the others.
+- **An older version:** `trops show <file> <version> --host <host>` shows it, from any workspace of that host.
 - **New records** are fetched first, as with `trops log`. If this is not possible, the ones that are already here are shown.
 - `trops files --json` adds `host` and `workspace`.
 - An unknown name is an error, which lists the hosts that are known.
@@ -643,6 +646,25 @@ If trops is not on in this shell, the first line says so. This is also the case 
 - `--output` adds the output that was kept with `trops capture`.
 - If the command changed a file that was taken out with `trops remove`, a line below the fields says so: `notes.txt changed, but is not recorded any more (trops add)`. Without it, this would look like a change that trops has missed. The line only appears on the host where the command ran, and as long as the file is not recorded. Commands from versions up to 1.0.0-alpha.11 do not have it, and `--json` does not contain it.
 - With `--json`, the result is the same as from `trops log --json`, and each file record also has a `diff`. With `--output`, each output record also has its `text`.
+
+### What is in a version of a file
+
+`trops show` also takes a file, and prints what is in one of its versions. The versions are the short content IDs that `trops log <file>` shows.
+
+```sh
+trops show /etc/hosts 2bdf67a              # this version
+trops show /etc/hosts                      # the version that was recorded last
+trops show /etc/hosts 2bdf67a > hosts.old  # as a file
+```
+
+- **Without a version,** it is the last one in `trops log <file>`, and not the file as it is now. If the file was deleted, it is the last one before that. A message on the error output says which version it is.
+- **Only the content is on the standard output,** byte for byte. On a terminal, control characters are made visible, as in the differences.
+- **Without content,** as for a secret file, trops says why.
+- **A number or a whole ID,** such as `12` or `k7m2q9x4-2`, is a record. For a file with such a name, write `./12`, or add the version.
+- `--output` and `--json` are only for records.
+- `--host` shows a version [from another host](#the-files-of-another-host).
+
+### Comparing versions of a file
 
 `trops diff` compares two versions of a file. The versions are the short content IDs that `trops log <file>` shows.
 

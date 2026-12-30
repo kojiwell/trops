@@ -86,7 +86,7 @@ fn a_record_that_is_not_there() {
     for (record, message) in [
         (format!("{id}-99"), "there is no record"),
         ("99".to_owned(), "there is no record"),
-        ("???".to_owned(), "not a valid ID"),
+        ("???".to_owned(), "neither the ID of a record nor a file"),
     ] {
         let (text, error) = trops(&host, &["show", &record]);
         assert_eq!(text, "");
@@ -217,4 +217,81 @@ fn files_without_content_are_explained() {
     let (text, _) = trops(&host, &["show", &format!("{id}-2")]);
     assert_contains(&text, "/.env (modified, secret, ");
     assert!(!text.contains("hunter2"));
+}
+
+/// A file with the versions "a\n" and "a\nb\n", and "a\nb\nc\n" on the disk,
+/// which is not recorded.
+fn with_versions() -> Host {
+    let host = Host::new();
+    let file = host.home.path().join("f");
+    fs::write(&file, "a\n").unwrap();
+    host.shell("zsh", "trops on\necho b >>f");
+    fs::write(&file, "a\nb\nc\n").unwrap();
+    host
+}
+
+#[test]
+fn a_version_of_a_file() {
+    let host = with_versions();
+
+    // Also only the start of the ID, and the version before the first record.
+    for (version, content) in [("7898192", "a\n"), ("4", "a\nb\n")] {
+        let (text, message) = trops(&host, &["show", "f", version]);
+        assert_eq!((text.as_str(), message.as_str()), (content, ""));
+    }
+
+    // Without one, what was recorded last, and not what is there now.
+    let (text, message) = trops(&host, &["show", "f"]);
+    assert_eq!(text, "a\nb\n");
+    assert_contains(&message, "This is version 422c2b7, recorded 20");
+
+    host.shell("zsh", "trops on\nrm f");
+    let (text, message) = trops(&host, &["show", "f"]);
+    assert_eq!(text, "a\nb\nc\n");
+    assert_contains(&message, "The file was deleted on 20");
+    assert_contains(&message, "the last version before that: de98044");
+}
+
+#[test]
+fn a_version_that_cannot_be_shown() {
+    let host = with_versions();
+    host.shell("zsh", "trops on\necho x >.env");
+
+    for (args, expected) in [
+        (&["show", "f", "0000"][..], "there is no version 0000 of "),
+        (&["show", "f", ""], "there is no version "),
+        (&["show", "g"], "g is neither the ID of a record nor a file"),
+        (&["show", "g", "4"], "was not recorded yet"),
+        (&["show", ".env"], "was recorded without its content"),
+        (&["show", "f", "--json"], "only for a record"),
+        (&["show", "f", "--output"], "only for a record"),
+        (&["show", "f", "4", "--json"], "cannot be used with"),
+    ] {
+        let output = host.command(TROPS).args(args).output().unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert_contains(&String::from_utf8_lossy(&output.stderr), expected);
+    }
+}
+
+#[test]
+fn a_version_is_the_same_byte_for_byte() {
+    let host = Host::new();
+    // Not UTF-8, with a control character, and without a new line at the end.
+    let bytes = b"caf\xe9 \x1b[31mred\r\nend";
+    fs::write(host.home.path().join("from"), bytes).unwrap();
+    host.shell("zsh", "trops on\ncp from f");
+
+    let output = host.command(TROPS).args(["show", "f"]).output().unwrap();
+    assert_eq!(output.stdout, bytes);
+}
+
+#[test]
+fn a_file_with_the_name_of_a_record() {
+    let host = Host::new();
+    host.shell("zsh", "trops on\necho a >2");
+
+    assert_contains(&trops(&host, &["show", "2"]).0, "Command:   echo a >2");
+    assert_eq!(trops(&host, &["show", "./2"]).0, "a\n");
+    assert_eq!(trops(&host, &["show", "2", "7898192"]).0, "a\n");
 }
