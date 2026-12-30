@@ -1330,11 +1330,13 @@ fn work_that_ssh_connects() {
         let output = output.unwrap();
         (text(&output.stdout), text(&output.stderr))
     };
-    let (_, message) = in_session(&hosts[1], &ids[1], &[]);
-    assert_contains(
-        &message,
-        &format!("The records of session {}, where", ids[0]),
-    );
+    // Nobody asked for the work of the other host.
+    assert_eq!(in_session(&hosts[1], &ids[1], &[]).1, "");
+    let mut status = hosts[1].command(TROPS);
+    status
+        .args(["status", "--on"])
+        .env("TROPS_SESSION", &ids[1]);
+    assert_contains(&text(&status.output().unwrap().stdout), &line);
     let log = run(&hosts[1], &["log", "--ssh"]);
     assert_contains(&log, &format!("The records of session {}, where", ids[0]));
     let alone = run(&hosts[0], &["log", "--ssh", "--session", &ids[0]]);
