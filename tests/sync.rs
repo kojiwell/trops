@@ -1290,6 +1290,25 @@ fn work_that_ssh_connects() {
             Some(id)
         })
         .collect();
+    // An AI on the last host, started from the shell of the login.
+    let ai = {
+        let mut on = hosts[2].command(TROPS);
+        on.args([
+            "on",
+            "--by",
+            "ai",
+            "--tool",
+            "some-agent",
+            "--print-session",
+        ]);
+        let output = on.env("TROPS_SESSION", &ids[2]).output().unwrap();
+        let id = text(&output.stdout).trim().to_owned();
+        let mut note = hosts[2].command(TROPS);
+        note.args(["note", "work of the AI"])
+            .env("TROPS_SESSION", &id);
+        assert!(note.status().unwrap().success());
+        id
+    };
     // Other work on the first host.
     hosts[0].shell("bash", "trops on\necho something-else");
 
@@ -1305,10 +1324,21 @@ fn work_that_ssh_connects() {
         ids[0]
     );
     assert_contains(&shown, &line);
+    let in_session = |host: &Host, id: &str, args: &[&str]| {
+        let mut log = host.command(TROPS);
+        let output = log.arg("log").args(args).env("TROPS_SESSION", id).output();
+        let output = output.unwrap();
+        (text(&output.stdout), text(&output.stderr))
+    };
+    let (_, message) = in_session(&hosts[1], &ids[1], &[]);
+    assert_contains(
+        &message,
+        &format!("The records of session {}, where", ids[0]),
+    );
     let log = run(&hosts[1], &["log", "--ssh"]);
     assert_contains(&log, &format!("The records of session {}, where", ids[0]));
     let alone = run(&hosts[0], &["log", "--ssh", "--session", &ids[0]]);
-    assert_contains(&alone, "No login with SSH belongs to this session");
+    assert_contains(&alone, "No other work is connected to this session");
 
     hosts.iter().chain(&hosts).for_each(|host| drop(sync(host)));
     for host in &hosts {
@@ -1322,7 +1352,22 @@ fn work_that_ssh_connects() {
             assert!(!log.contains("are not here"), "{log}");
         }
     }
-    // Without the option, nothing is different.
+    // Without a tag, it is the default in each of the sessions.
+    let of_ai = (&hosts[2], &ai);
+    for (host, id) in hosts.iter().zip(&ids).chain([of_ai]) {
+        let (table, message) = in_session(host, id, &[]);
+        for id in &ids {
+            assert_contains(&table, &format!("work of {id}"));
+        }
+        assert_contains(&table, "work of the AI");
+        assert!(!table.contains("something-else"), "{table}");
+        assert_contains(&message, "Use --this-session to see only this session.");
+    }
+    let (table, message) = in_session(&hosts[0], &ids[0], &["--ssh", "--by", "ai"]);
+    assert_contains(&table, "work of the AI");
+    assert!(!table.contains(&format!("work of {}", ids[0])), "{table}");
+    assert_eq!(message, "");
+    // A session that is named is shown alone.
     let log = run(&hosts[0], &["log", "--session", &ids[0]]);
     assert!(!log.contains(&ids[1]), "{log}");
 

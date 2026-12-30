@@ -56,7 +56,7 @@ If trops is on in a shell, a login with a plain `ssh host2` turns trops on there
 - **The value comes from outside.** trops accepts only a session ID and valid tags, up to 4096 bytes. Control characters are refused, and so are the characters that change the direction of a text. The value is never run as a command, and the message about a bad value does not show it.
 - **If it does not work,** for example because `trops setup` was not run there, one message says so, and the login goes on.
 - **The session** on the other host is a new one, and the session that the login came from is [in its first record](log-format.md#one-log-line). Both keep their own ID, because the numbers of their records would collide otherwise.
-- **To see that they belong together:** `trops show` and `trops status` have a line such as `SSH from:  k7m2q9x4 on host1`. `trops log --ssh` shows the work of all sessions that such logins connect, from the session of this shell or from `--session <ID>`. It finds the same ones from each of them, also over three hosts. The hosts have to [share their records](../sharing-records.md) for this. If the records of the other session are not here, both commands say so.
+- **To see that they belong together:** `trops show` and `trops status` have a line such as `SSH from:  k7m2q9x4 on host1`. Without a tag, `trops log` shows the work of all sessions that such logins connect, [with the other work that is connected](#the-work-that-is-connected-to-this-session). `trops log --ssh` does so also when a tag is set, or for `--session <ID>`. It finds the same ones from each of them, also over three hosts. The hosts have to [share their records](../sharing-records.md) for this. If the records of the other session are not here, trops says so.
 - **An AI** must not look like a person on the other host. The hook of Claude Code removes `LC_TROPS` for the commands of the AI. trops cannot do this for a tool without such a hook, and the other host cannot tell the two apart.
 - **There is no command** such as `trops ssh host2` for now. It can be added for servers that do not accept the variable.
 
@@ -81,7 +81,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops on [workspace]` | Start recording in this shell (alias: `ontrops`); `--by ai --tool <name>` starts a session for an AI |
 | `trops off` | Stop recording (alias: `offtrops`) |
 | `trops tag '<tag>'` | Tag the work from now on; `--remove '<tag>'` and `--clear` take tags off, `--id <id>` is for an earlier record or session |
-| `trops log` | Show this session as a table |
+| `trops log` | Show the work with the current tag as a table, or without a tag, this session and what is connected to it |
 | `trops log -i` | [Choose a row](#choosing-a-row-on-the-whole-screen-decided) on the whole screen, and see its details |
 | `trops files` | List the files that were recorded; `trops files .` those below this directory, `--host <host>` those of another host |
 | `trops files --check` | List the recorded files that are different now, or gone |
@@ -370,7 +370,7 @@ TIME      ID  EXIT  COMMAND              FILES
 - **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`.
 - **Time:** local time. The date is added if not everything is from today.
 - **Width:** the table fits the terminal. If there is no room for the files next to the commands, they are shown below them. Long commands lose their end, and long paths lose their start. Nothing is cut when the output goes to a file or another program.
-- **Which work:** if tags are set, all work with any of them, as described [below](#the-work-with-the-current-tag). Otherwise the session of this shell. If trops is not on, it is the session that started last.
+- **Which work:** if tags are set, all work with any of them, as described [below](#the-work-with-the-current-tag). Otherwise the session of this shell, and [all work that is connected to it](#the-work-that-is-connected-to-this-session). If trops is not on, it starts from the session that started last.
 
 ### The work with the current tag
 
@@ -387,9 +387,31 @@ This is the work with app#12 from all sessions.
 - **With `--session`, `--tag`, `--host`, `--by`, `--since` or a file,** the tags that are set make no difference.
 - **`--json` and `--markdown`** choose the same rows.
 
+### The work that is connected to this session
+
+Someone turns trops on, starts an AI from that shell, and moves between hosts with SSH. This is one piece of work, so without a tag, `trops log` shows all of it, in the order of time:
+
+```text
+TIME      ID          HOST   BY          COMMAND
+10:02:03  k7m2q9x4-2  host1  human       some-tool status
+10:03:10  p3w8d5nh-2  host2  human       sudo systemctl restart some-tool
+10:04:25  70fkuj9s-2  host1  some-agent  make test
+This is the work of this session and of the ones connected to it. Use --this-session to see only this session.
+```
+
+- **Connected** are the sessions that [a login with SSH](#after-a-login-with-ssh) links, in both directions and over several hosts, and the sessions of the AI tools that were started from any of these. The result is the same in each of them, also in the session of an AI.
+- **Not connected** is the work in another terminal, so parallel work does not get mixed up. The same goes for an AI that was not started from a shell where trops is on. A tag brings these together.
+- **The newest 50 rows** are shown, because an AI can run many commands. trops says how many earlier ones there are, and `--limit` changes the number.
+- **`--ssh`** shows the same work also when a tag is set, and for another session with `--session <id>`. It shows all rows. It can be used together with the options below, such as `trops log --ssh --by ai`.
+- **`--this-session`** shows only this session, and `--session <id>` only that one.
+- **Other hosts:** their work is here after a sync. If the records of the session that a login came from are not here, a message says so.
+- **The messages** are on the error output, and `--json` and `--markdown` choose the same rows.
+
+The sessions keep an ID of their own on each host. With one ID for all, two hosts would give the same numbers to their records, and two logins to one host would write to the same log.
+
 ### Finding work in other sessions
 
-`--tag`, `--host`, `--by` and `--since` look at all sessions of all hosts, unless `--session` names one. If several options are given, all of them must match.
+`--tag`, `--host`, `--by` and `--since` look at all sessions of all hosts, unless `--session`, `--this-session` or `--ssh` says which ones. If several options are given, all of them must match.
 
 | Option | Shows |
 |---|---|

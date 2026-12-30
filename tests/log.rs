@@ -246,6 +246,87 @@ fn a_long_task_shows_its_newest_rows() {
     assert_contains(&session, "echo before");
 }
 
+/// An AI that was started from this shell, and other work at the same time.
+#[test]
+fn without_a_tag_the_connected_work_is_shown() {
+    let host = Host::new();
+    let on = |parent: &str, args: &[&str]| {
+        let mut on = host.command(TROPS);
+        on.args(["on", "--print-session"]).args(args);
+        let output = on.env("TROPS_SESSION", parent).output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let run = |session: &str, args: &[&str]| {
+        let mut command = host.command(TROPS);
+        let output = command.args(args).env("TROPS_SESSION", session).output();
+        let output = output.unwrap();
+        assert!(output.status.success(), "{args:?}");
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    let shell = on("", &[]);
+    run(&shell, &["note", "by me"]);
+    // With nothing connected, it is only this session, without a message.
+    let (alone, message) = run(&shell, &["log"]);
+    assert_contains(&alone, "  2 ");
+    assert!(!alone.contains(" BY "), "{alone}");
+    assert_eq!(message, "");
+
+    let ai = on(&shell, &["--by", "ai", "--tool", "some-agent"]);
+    run(&ai, &["note", "by the AI"]);
+    let other = on("", &[]);
+    run(&other, &["note", "in parallel"]);
+
+    let (table, message) = run(&shell, &["log"]);
+    for part in [" BY ", "by me", "by the AI", "human", "some-agent"] {
+        assert_contains(&table, part);
+    }
+    assert!(!table.contains("in parallel"), "{table}");
+    assert_eq!(
+        message,
+        "This is the work of this session and of the ones connected to it. Use --this-session to see only this session.\n"
+    );
+    assert_eq!(run(&ai, &["log"]).0, table);
+    assert_eq!(run(&shell, &["log", "--ssh"]), (table, String::new()));
+    let (json, _) = run(&shell, &["log", "--json"]);
+    assert_eq!(json.lines().count(), 2, "{json}");
+    assert_eq!(
+        run(&shell, &["log", "--this-session"]),
+        (alone, String::new())
+    );
+
+    // Only one of the two.
+    let (table, _) = run(&shell, &["log", "--ssh", "--by", "ai"]);
+    assert_contains(&table, "by the AI");
+    assert!(!table.contains("by me"), "{table}");
+
+    // A tag goes first, and --ssh goes before it.
+    run(&shell, &["tag", "--id", &shell, "app#12"]);
+    let (table, message) = run(&shell, &["log"]);
+    assert_contains(&table, "by me");
+    assert!(!table.contains("by the AI"), "{table}");
+    assert!(!message.contains("connected"), "{message}");
+    assert_contains(&run(&shell, &["log", "--ssh"]).0, "by the AI");
+}
+
+#[test]
+fn a_long_session_shows_its_newest_rows() {
+    let host = Host::new();
+    let mut lines = "trops on\n".to_owned();
+    for number in 1..=52 {
+        lines += &format!("echo n{number}.\n");
+    }
+    let run = host.shell(
+        "bash",
+        &format!("{lines}trops log\ntrops log --this-session"),
+    );
+    assert_eq!(run.out.matches("echo n").count(), 50 + 52, "{}", run.out);
+    assert_contains(
+        &run.err,
+        "2 earlier rows are not shown. Use --limit <NUMBER> to see more.",
+    );
+}
+
 /// Written out in full, because other programs depend on it.
 #[test]
 fn json_is_the_log_with_all_tags_and_the_host() {

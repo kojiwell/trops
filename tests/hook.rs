@@ -263,9 +263,18 @@ fn the_ai_works_in_its_own_session() {
         records[0].id.session
     );
     assert_eq!(env, export.repeat(2));
-    // A person who is not in a session sees the own work first.
-    let log = tool.host.command(TROPS).arg("log").output().unwrap();
-    assert_contains(&String::from_utf8(log.stderr).unwrap(), "Nothing to show");
+    // A person who is not in a session sees the own work, and that of the AI
+    // that was started from there.
+    let log = |args: &[&str]| {
+        let mut log = tool.host.command(TROPS);
+        let output = log.arg("log").args(args).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    let (table, message) = log(&[]);
+    assert_contains(&table, "make");
+    assert_contains(&message, &format!("the work of session {human} and"));
+    assert_contains(&log(&["--session", &human]).1, "Nothing to show");
 }
 
 /// The plugin was enabled while Claude Code was already running.
