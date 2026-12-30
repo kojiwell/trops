@@ -404,7 +404,7 @@ This is the work of this session and of the ones connected to it. Use --this-ses
 - **The newest 50 rows** are shown, because an AI can run many commands. trops says how many earlier ones there are, and `--limit` changes the number.
 - **`--ssh`** shows the same work also when a tag is set, and for another session with `--session <id>`. It shows all rows. It can be used together with the options below, such as `trops log --ssh --by ai`.
 - **`--this-session`** shows only this session, and `--session <id>` only that one.
-- **Other hosts:** their work is here after a sync. If the records of the session that a login came from are not here, a message says so.
+- **Other hosts:** their work is here after a sync. If the records of the session that a login came from are not here, `trops log --ssh` says so, and so does the line `SSH from` in `trops status` and `trops show`.
 - **The messages** are on the error output, and `--json` and `--markdown` choose the same rows.
 
 The sessions keep an ID of their own on each host. With one ID for all, two hosts would give the same numbers to their records, and two logins to one host would write to the same log.

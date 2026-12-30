@@ -1544,8 +1544,12 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         1 => errln!("One small command is not shown. Use --all to see it."),
         hidden => errln!("{hidden} small commands are not shown. Use --all to see them."),
     }
-    if is_connected && let Some(sessions) = &filter.sessions {
-        if options.ssh && sessions.len() == 1 {
+    // Otherwise it would come every time on hosts that do not share their
+    // records. `trops status` says it too.
+    if options.ssh
+        && let Some(sessions) = &filter.sessions
+    {
+        if sessions.len() == 1 {
             errln!("No other work is connected to this session, as far as the records here say.");
         }
         for id in connected::missing(&logs, sessions) {
