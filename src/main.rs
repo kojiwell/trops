@@ -111,12 +111,21 @@ enum Command {
     /// if trops is not on. With --tag, --host, --by or --since, looks at all
     /// sessions. Small commands such as ls are left out.
     Log(LogOptions),
-    /// Show one record in detail, with the changes in its files
+    /// Show one record in detail, or what is in a version of a file
+    ///
+    /// A record is shown with the changes in its files. For a file, only its
+    /// content is printed, as it was recorded.
+    #[command(override_usage = "trops show [OPTIONS] <RECORD>\n       trops show <FILE> [VERSION]")]
     Show {
-        /// Its ID as shown by trops log. In the session of this shell, or in the
-        /// one that started last, the number is enough
-        #[arg(value_name = "RECORD")]
-        record: String,
+        /// The ID of a record as shown by trops log, or a file. In the session of
+        /// this shell, or in the one that started last, the number is enough. For
+        /// a file with such a name, write ./12
+        #[arg(value_name = "RECORD or FILE")]
+        what: OsString,
+        /// A version of the file, as shown by trops log <FILE>. Without it, the
+        /// one that was recorded last
+        #[arg(value_name = "VERSION", conflicts_with_all = ["output", "json"])]
+        version: Option<String>,
         /// Also show the output that was kept with trops capture
         #[arg(long)]
         output: bool,
@@ -686,10 +695,17 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::NoContent { action } => run_no_content(action)?,
         Command::Log(options) => run_log(options)?,
         Command::Show {
-            record,
+            what,
+            version,
             output,
             json,
-        } => run_show(&record, output, json)?,
+        } => match what.to_str().filter(|_| version.is_none()) {
+            Some(record) if is_record(record) => run_show(record, output, json)?,
+            _ if output || json => {
+                return Err("--output and --json are only for a record, and not for a file".into());
+            }
+            _ => run_show_file(Path::new(&what), version.as_deref())?,
+        },
         Command::Capture { last: true, .. } => run_capture_last()?,
         Command::Capture { command, .. } => return run_capture(&command),
         Command::Files {
@@ -1976,6 +1992,33 @@ fn warn_of_unreadable<'a>(logs: impl IntoIterator<Item = &'a Log>) {
     }
 }
 
+/// A number, or a whole ID. Anything else is a file.
+fn is_record(text: &str) -> bool {
+    text.parse::<u64>().is_ok() || text.parse::<RecordId>().is_ok()
+}
+
+fn run_show_file(file: &Path, version: Option<&str>) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    let logs = history::logs(&dir)?;
+    let path = full_path(file)?;
+    // The same versions as in `trops log <file>`.
+    let history = History::with_others(&logs, &current_root(&dir)?, &path);
+    if history.entries.is_empty() && version.is_none() {
+        // It can be meant as an ID.
+        let what = diff::visible(&file.to_string_lossy());
+        return Err(format!(
+            "{what} is neither the ID of a record nor a file that was recorded. To see them: trops log, trops files"
+        )
+        .into());
+    }
+    let content = show::content(&dir, &history, &path, version, &show_style())?;
+    print_bytes(io::stdout(), &content.bytes)?;
+    if let Some(note) = content.note {
+        errln!("{note}");
+    }
+    Ok(())
+}
+
 fn run_show(record: &str, output: bool, json: bool) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
     let logs = history::logs(&dir)?;
@@ -2366,8 +2409,12 @@ fn print(text: &str) -> io::Result<()> {
     print_to(io::stdout(), text)
 }
 
-fn print_to(mut to: impl Write, text: &str) -> io::Result<()> {
-    match to.write_all(text.as_bytes()) {
+fn print_to(to: impl Write, text: &str) -> io::Result<()> {
+    print_bytes(to, text.as_bytes())
+}
+
+fn print_bytes(mut to: impl Write, bytes: &[u8]) -> io::Result<()> {
+    match to.write_all(bytes).and_then(|()| to.flush()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error),
         _ => Ok(()),
     }

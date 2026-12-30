@@ -19,7 +19,7 @@ use crate::removed::RemovedError;
 use crate::root::{Name, Root};
 use crate::session_log::LogError;
 use crate::table::{File, clean};
-use crate::versions::History;
+use crate::versions::{History, Version};
 use crate::view::Row;
 
 #[derive(Debug, thiserror::Error)]
@@ -291,6 +291,69 @@ struct Side {
     content: Vec<u8>,
 }
 
+/// The version of the file that starts with this text.
+fn find<'a>(history: &History<'a>, path: &Path, text: &str) -> Result<Version<'a>, ShowError> {
+    history.find(text).map_err(|choices| {
+        let (path, version) = (path.to_owned(), text.to_owned());
+        if choices.is_empty() {
+            ShowError::NoVersion { path, version }
+        } else {
+            let choices = choices.join(", ");
+            ShowError::Ambiguous { version, choices }
+        }
+    })
+}
+
+/// What is in one version of a file.
+#[derive(Debug)]
+pub struct Content {
+    /// Exactly as it was recorded, except on a terminal.
+    pub bytes: Vec<u8>,
+    /// Which version it is, if the user did not choose one.
+    pub note: Option<String>,
+}
+
+/// Without a version, takes the one that was recorded last.
+pub fn content(
+    dir: &TropsDir,
+    history: &History,
+    path: &Path,
+    version: Option<&str>,
+    style: &Style,
+) -> Result<Content, ShowError> {
+    let Some(last) = history.entries.last() else {
+        return Err(ShowError::NeverRecorded(path.to_owned()));
+    };
+    let found = match version {
+        Some(text) => Some(find(history, path, text)?),
+        None => history.versions().last(),
+    };
+    let Some((found, id)) = found.and_then(|found| Some((found, found.state.blob.as_deref()?)))
+    else {
+        let mut reasons = history.entries.iter().rev();
+        let reason = reasons.find_map(|entry| entry.file.skipped.clone());
+        return Err(ShowError::NoCopy {
+            path: path.to_owned(),
+            reason: reason.unwrap_or(Skipped::Unreadable),
+        });
+    };
+    let note = version.is_none().then(|| {
+        let short = history.short(id);
+        let time = style.time(last.record.time);
+        if last.file.after.is_none() {
+            format!("The file was deleted on {time}. This is the last version before that: {short}")
+        } else {
+            let time = style.time(found.time);
+            format!("This is version {short}, recorded {time}.")
+        }
+    });
+    let mut bytes = Repo::new(dir.repo()).content(id)?;
+    if style.terminal {
+        bytes = style.text(&String::from_utf8_lossy(&bytes)).into_bytes();
+    }
+    Ok(Content { bytes, note })
+}
+
 pub fn compare(
     dir: &TropsDir,
     history: &History,
@@ -320,15 +383,7 @@ pub fn compare(
         })
     };
     let chosen = |text: &str| {
-        let version = history.find(text).map_err(|choices| {
-            let (path, version) = (path.to_owned(), text.to_owned());
-            if choices.is_empty() {
-                ShowError::NoVersion { path, version }
-            } else {
-                let choices = choices.join(", ");
-                ShowError::Ambiguous { version, choices }
-            }
-        })?;
+        let version = find(history, path, text)?;
         let id = version.state.blob.as_deref().unwrap_or_default();
         let time = style.time(version.time);
         let when = if version.is_recorded {
