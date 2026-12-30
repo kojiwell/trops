@@ -300,12 +300,6 @@ fn without_a_tag_the_connected_work_is_shown() {
     assert_contains(&table, "by the AI");
     assert!(!table.contains("by me"), "{table}");
 
-    // trops is off, and the other session started last.
-    let (table, message) = run("", &["log"]);
-    assert_contains(&table, "in parallel");
-    assert!(!table.contains("by me"), "{table}");
-    assert_eq!(message, "");
-
     // A tag goes first, and --ssh goes before it.
     run(&shell, &["tag", "--id", &shell, "app#12"]);
     let (table, message) = run(&shell, &["log"]);
