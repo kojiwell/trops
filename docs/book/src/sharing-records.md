@@ -249,6 +249,7 @@ To set up this host like another one, look at the files that were recorded there
 ```sh
 trops files --host host2 /etc        # which files were changed on host2
 trops diff /etc/hosts --host host2   # what is different here
+trops show /etc/hosts --host host2   # what is in it there
 ```
 
 This shows what was recorded, and not the files as they are on `host2` now. [More about it](design/commands.md#the-files-of-another-host).

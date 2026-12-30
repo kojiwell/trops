@@ -1089,13 +1089,35 @@ fn files_of_another_host() {
     assert_contains(&diff, "(host2, deleted 20");
     assert_contains(&diff, "+back\n");
 
-    let error = fails(&["diff", &key, "--host", "host2"]);
-    assert_contains(&error, "recorded on host2 without its content, because it");
-    for args in [["diff", "/never"], ["log", "/never"]] {
+    // What is in a version, from there and not from here.
+    let (content, notes) = run(&["show", &conf, "--host", "host2"]);
+    assert_eq!(content, "a\ntwo\n");
+    assert_contains(&notes, " of host2, recorded 20");
+    let (content, notes) = run(&["show", &conf, "7898192", "--host", "host2"]);
+    assert_eq!((content.as_str(), notes.as_str()), ("a\n", ""));
+    let (content, notes) = run(&["show", &gone, "--host", "host2"]);
+    assert_eq!(content, "x\n");
+    assert_contains(&notes, "The file was deleted on host2 on 20");
+    let error = fails(&["show", &conf, "0000", "--host", "host2"]);
+    assert_contains(&error, "there is no version 0000 of ");
+    assert_contains(&error, &format!("trops log {conf} --host host2"));
+    let error = fails(&["show", "2", "--host", "host2"]);
+    assert_contains(&error, "--host is only for a file");
+
+    for command in ["diff", "show"] {
+        let error = fails(&[command, &key, "--host", "host2"]);
+        assert_contains(&error, "recorded on host2 without its content, because it");
+    }
+    for args in [["diff", "/never"], ["log", "/never"], ["show", "/never"]] {
         let error = fails(&[args[0], args[1], "--host", "host2"]);
         assert_contains(&error, "/never was never recorded on host2");
     }
-    for args in [&["files"] as &[&str], &["log", &conf], &["diff", &conf]] {
+    for args in [
+        &["files"] as &[&str],
+        &["log", &conf],
+        &["diff", &conf],
+        &["show", &conf],
+    ] {
         let error = fails(&[args, &["--host", "host3"]].concat());
         assert_contains(&error, "no records of host3. Known here: host1, host2");
     }
@@ -1153,6 +1175,22 @@ fn files_of_another_host_with_workspaces() {
     screen.wait_for("+lab");
 
     // The newest one is compared, and the other one is named.
+    // The newest one, or one from any workspace.
+    let out = run(&["show", conf, "--host", "host2"]);
+    assert_contains(&out, "lab\nThis is version ");
+    assert_contains(&out, " of host2+lab, recorded 20");
+    assert_contains(&out, "It was also recorded by host2, but not as recently.");
+    let hash = |text: &str| {
+        let file = place.path().join("hash");
+        fs::write(&file, text).unwrap();
+        let id = one.command("git").arg("hash-object").arg(&file).output();
+        self::text(&id.unwrap().stdout)
+    };
+    for content in ["plain\n", "lab\n"] {
+        let id = hash(content);
+        assert_eq!(run(&["show", conf, id.trim(), "--host", "host2"]), content);
+    }
+
     let out = run(&["diff", conf, "--host", "host2"]);
     assert_contains(&out, "(host2+lab, recorded 20");
     assert_contains(&out, "-lab\n+here\n");

@@ -115,7 +115,9 @@ enum Command {
     ///
     /// A record is shown with the changes in its files. For a file, only its
     /// content is printed, as it was recorded.
-    #[command(override_usage = "trops show [OPTIONS] <RECORD>\n       trops show <FILE> [VERSION]")]
+    #[command(
+        override_usage = "trops show [OPTIONS] <RECORD>\n       trops show [--host <NAME>] <FILE> [VERSION]"
+    )]
     Show {
         /// The ID of a record as shown by trops log, or a file. In the session of
         /// this shell, or in the one that started last, the number is enough. For
@@ -126,6 +128,10 @@ enum Command {
         /// one that was recorded last
         #[arg(value_name = "VERSION", conflicts_with_all = ["output", "json"])]
         version: Option<String>,
+        /// The version of a file that this host has recorded and shared. A
+        /// record of another host needs only its ID
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["output", "json"])]
+        host: Option<Name>,
         /// Also show the output that was kept with trops capture
         #[arg(long)]
         output: bool,
@@ -697,14 +703,21 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::Show {
             what,
             version,
+            host,
             output,
             json,
         } => match what.to_str().filter(|_| version.is_none()) {
+            Some(record) if is_record(record) && host.is_some() => {
+                return Err(format!(
+                    "--host is only for a file. To see the record: trops show {record}. If it is a file: trops show ./{record}"
+                )
+                .into());
+            }
             Some(record) if is_record(record) => run_show(record, output, json)?,
             _ if output || json => {
                 return Err("--output and --json are only for a record, and not for a file".into());
             }
-            _ => run_show_file(Path::new(&what), version.as_deref())?,
+            _ => run_show_file(Path::new(&what), version.as_deref(), host.as_ref())?,
         },
         Command::Capture { last: true, .. } => run_capture_last()?,
         Command::Capture { command, .. } => return run_capture(&command),
@@ -784,13 +797,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let dir = trops_dir()?;
             let logs = logs_with(&dir, Some(&host))?;
             let path = path_on(&file, Some(&host))?;
-            let histories: Vec<_> = roots(&dir, &logs, Some(&host))?
-                .into_iter()
-                .map(|root| {
-                    let history = History::new(&logs, &root, &path);
-                    (root, history)
-                })
-                .collect();
+            let histories = histories_of_host(&dir, &logs, &host, &path)?;
             let (home, style) = (home(), show_style());
             let result =
                 show::compare_with_host(&dir, &host, &histories, home.as_deref(), &path, &style)?;
@@ -1997,10 +2004,36 @@ fn is_record(text: &str) -> bool {
     text.parse::<u64>().is_ok() || text.parse::<RecordId>().is_ok()
 }
 
-fn run_show_file(file: &Path, version: Option<&str>) -> Result<(), Box<dyn Error>> {
+/// The histories of a file on another host, one for each of its roots.
+fn histories_of_host<'a>(
+    dir: &TropsDir,
+    logs: &'a [Log],
+    host: &Name,
+    path: &Path,
+) -> Result<Vec<(Root, History<'a>)>, Box<dyn Error>> {
+    let roots = roots(dir, logs, Some(host))?.into_iter();
+    Ok(roots
+        .map(|root| {
+            let history = History::new(logs, &root, path);
+            (root, history)
+        })
+        .collect())
+}
+
+fn run_show_file(
+    file: &Path,
+    version: Option<&str>,
+    host: Option<&Name>,
+) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
-    let logs = history::logs(&dir)?;
-    let path = full_path(file)?;
+    let logs = logs_with(&dir, host)?;
+    let path = path_on(file, host)?;
+    if let Some(host) = host {
+        let histories = histories_of_host(&dir, &logs, host, &path)?;
+        let style = show_style();
+        let content = show::content_of_host(&dir, host, &histories, &path, version, &style)?;
+        return print_content(&content);
+    }
     // The same versions as in `trops log <file>`.
     let history = History::with_others(&logs, &current_root(&dir)?, &path);
     if history.entries.is_empty() && version.is_none() {
@@ -2012,8 +2045,12 @@ fn run_show_file(file: &Path, version: Option<&str>) -> Result<(), Box<dyn Error
         .into());
     }
     let content = show::content(&dir, &history, &path, version, &show_style())?;
+    print_content(&content)
+}
+
+fn print_content(content: &show::Content) -> Result<(), Box<dyn Error>> {
     print_bytes(io::stdout(), &content.bytes)?;
-    if let Some(note) = content.note {
+    for note in &content.notes {
         errln!("{note}");
     }
     Ok(())
