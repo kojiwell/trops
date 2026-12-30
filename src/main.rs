@@ -220,14 +220,17 @@ enum Command {
     /// Tag the work from now on
     ///
     /// Without a tag, shows the tags that are set. New tags replace the ones
-    /// that were set before.
-    #[command(group(ArgGroup::new("change").args(["tags", "remove", "clear"])))]
+    /// that were set before. To keep those, use --add.
+    #[command(group(ArgGroup::new("change").args(["tags", "add", "remove", "clear"]).multiple(true)))]
     Tag {
         /// For example an issue or task ID, such as 'app#12'
-        #[arg(value_name = "TAG")]
+        #[arg(value_name = "TAG", conflicts_with_all = ["add", "remove", "clear"])]
         tags: Vec<TagName>,
-        /// Remove this tag. Can be given several times
-        #[arg(long, value_name = "TAG")]
+        /// Add this tag, and keep the others. Can be given several times
+        #[arg(long, value_name = "TAG", conflicts_with = "clear")]
+        add: Vec<TagName>,
+        /// Remove this tag, and keep the others. Can be given several times
+        #[arg(long, value_name = "TAG", conflicts_with = "clear")]
         remove: Vec<TagName>,
         /// Remove all tags
         #[arg(long)]
@@ -605,19 +608,20 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         }
         Command::Tag {
             tags,
+            mut add,
             remove,
             clear,
             id: Some(target),
         } => {
-            let is_removal = clear || !remove.is_empty();
-            let edit = match (clear, is_removal) {
-                (true, _) => Edit::Clear,
-                (_, true) => Edit::Remove(remove),
-                _ => Edit::Add(tags),
+            // Earlier work keeps its tags also without the option.
+            add.extend(tags);
+            let edit = if clear {
+                Edit::Clear
+            } else {
+                Edit::Change { add, remove }
             };
             let of = target.clone();
             let changed = tags::change(&trops_dir()?, current_session()?, target, edit)?;
-            let names = changed.tags.join(", ");
             let of = match of {
                 Target::Record(id) => format!("record {id}"),
                 Target::Session(id) => {
@@ -632,23 +636,26 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                     format!("session {id} ({who}, {records})")
                 }
             };
-            if is_removal {
-                outln!("Removed {names} from {of}.");
-            } else {
-                outln!("Tagged {of} with {names}.");
+            if !changed.removed.is_empty() {
+                outln!("Removed {} from {of}.", changed.removed.join(", "));
+            }
+            if !changed.added.is_empty() {
+                outln!("Tagged {of} with {}.", changed.added.join(", "));
             }
         }
         Command::Tag {
             tags,
+            add,
             remove,
             clear,
             id: None,
         } => {
             let dir = trops_dir()?;
             let session = required_session()?;
-            let is_change = clear || !tags.is_empty() || !remove.is_empty();
-            if !remove.is_empty() {
-                tags::unset(&dir, &session, remove)?;
+            let is_adjusted = !add.is_empty() || !remove.is_empty();
+            let is_change = is_adjusted || clear || !tags.is_empty();
+            if is_adjusted {
+                tags::adjust(&dir, &session, add, remove)?;
             } else if is_change {
                 tags::set(&dir, &session, tags)?;
             }

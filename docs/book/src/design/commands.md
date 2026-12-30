@@ -80,7 +80,7 @@ trops looks at the files that a command line names, before the command starts an
 |---|---|
 | `trops on [workspace]` | Start recording in this shell (alias: `ontrops`); `--by ai --tool <name>` starts a session for an AI |
 | `trops off` | Stop recording (alias: `offtrops`) |
-| `trops tag '<tag>'` | Tag the work from now on; `--remove '<tag>'` and `--clear` take tags off, `--id <id>` is for an earlier record or session |
+| `trops tag '<tag>'` | Tag the work from now on; `--add '<tag>'` keeps the other tags, `--remove '<tag>'` and `--clear` take tags off, `--id <id>` is for an earlier record or session |
 | `trops log` | Show the work with the current tag as a table, or without a tag, this session and what is connected to it |
 | `trops log -i` | [Choose a row](#choosing-a-row-on-the-whole-screen-decided) on the whole screen, and see its details |
 | `trops files` | List the files that were recorded; `trops files .` those below this directory, `--host <host>` those of another host |
@@ -300,11 +300,13 @@ allow = ["*.mo", "/srv/some-tool/small.db"]
 ## Tags
 
 - `trops tag 'app#12'` replaces the tags that were set before. Several can be given: `trops tag 'app#12' 'app#13'`.
+- `trops tag --add 'app#13'` keeps the tags that are set, and adds one. `--add` can be given several times. A tag that is set already is not added twice.
 - `trops tag` alone shows the tags that are set.
-- `trops tag --remove 'app#12'` takes one of them off, and `--clear` all. `--remove` can be given several times.
+- `trops tag --remove 'app#12'` takes one of them off, and `--clear` all. `--remove` can be given several times, and together with `--add`: `trops tag --add 'app#13' --remove 'app#12'`. If one part is wrong, nothing is changed.
 - When an AI sets or clears its tags, trops names the session, so that it is clear that the shell of the person was not tagged: `New records of session p3w8d5nh (some-agent) get: app#13`.
 - The tags belong to the session, so other sessions keep their own.
 - A tag has no spaces and no commas.
+- With `--id`, nothing is replaced: `trops tag --id <id> 'app#12'` is the same as with `--add`. Tags are only taken off with [`--remove` and `--clear`](#take-a-tag-off-earlier-work).
 - With `--id`, a new `tag` record is written to the current session, or to the tagged one if trops is not on. trops says what was tagged: `Tagged session p3w8d5nh (some-agent, 9 records) with app#12.`
 - A session of this host that is tagged with `--id` can still be in use. The tag is therefore also added to those that are set there, so that `trops status` and `trops log --unread` in that session know it. This is how a person gives a tag to a running AI.
 - The `tag` record covers what the session has done up to then. What it does next has the tags that are set, so `trops tag 'app#13'` or `--clear` in that session ends the tag there.
@@ -346,6 +348,7 @@ A tag that was given by mistake can be removed from an earlier record or session
 trops tag --id k7m2q9x4-2 --remove 'app#12'   # from one record
 trops tag --id k7m2q9x4 --remove 'app#12'     # from a session, and all of its records
 trops tag --id k7m2q9x4 --clear               # all tags
+trops tag --id k7m2q9x4 --add 'app#13' --remove 'app#12'   # another tag instead
 ```
 
 - Nothing that was written is changed. A new `tag` record says which tags are taken off, and trops says what it did: `Removed app#12 from session k7m2q9x4 (human, 9 records).`

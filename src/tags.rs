@@ -54,6 +54,8 @@ pub enum TagError {
     Elsewhere(Target),
     #[error("{0} is not set, so it cannot be removed")]
     NotSet(String),
+    #[error("{0} cannot be added and removed at once")]
+    Both(String),
     #[error("{0} does not have the tag {1}")]
     NotTagged(Target, String),
     #[error("{0} has no tags")]
@@ -92,16 +94,44 @@ pub fn write(dir: &TropsDir, session: &SessionId, tags: &[String]) -> Result<(),
         .map_err(|source| TagError::Io { path, source })
 }
 
-/// Takes some of the tags off, for new records of this session.
-pub fn unset(dir: &TropsDir, session: &SessionId, tags: Vec<TagName>) -> Result<(), TagError> {
+/// Adds some tags and takes others off, for new records of this session. The
+/// other ones stay. After an error, nothing is changed.
+pub fn adjust(
+    dir: &TropsDir,
+    session: &SessionId,
+    add: Vec<TagName>,
+    remove: Vec<TagName>,
+) -> Result<(), TagError> {
+    let (add, remove) = different(add, remove)?;
     let mut set = current(dir, session)?;
-    for name in names(tags) {
+    for name in remove {
         let Some(position) = set.iter().position(|tag| *tag == name) else {
             return Err(TagError::NotSet(name));
         };
         set.remove(position);
     }
+    add_missing(&mut set, &add);
     write(dir, session, &set)
+}
+
+fn add_missing(set: &mut Vec<String>, add: &[String]) {
+    for tag in add {
+        if !set.contains(tag) {
+            set.push(tag.clone());
+        }
+    }
+}
+
+/// The names of the tags to add and to remove, if none is in both.
+fn different(
+    add: Vec<TagName>,
+    remove: Vec<TagName>,
+) -> Result<(Vec<String>, Vec<String>), TagError> {
+    let (add, remove) = (names(add), names(remove));
+    match add.iter().find(|tag| remove.contains(tag)) {
+        Some(tag) => Err(TagError::Both(tag.clone())),
+        None => Ok((add, remove)),
+    }
 }
 
 /// How `tag` records change the tags of other records.
@@ -239,8 +269,10 @@ pub fn tags_of_all<'a>(
 /// How to change the tags of earlier work.
 #[derive(Debug, Clone)]
 pub enum Edit {
-    Add(Vec<TagName>),
-    Remove(Vec<TagName>),
+    Change {
+        add: Vec<TagName>,
+        remove: Vec<TagName>,
+    },
     Clear,
 }
 
@@ -251,8 +283,8 @@ pub struct Changed {
     pub actor: Actor,
     /// How many records the session had.
     pub records: usize,
-    /// The tags that were added or removed.
-    pub tags: Vec<String>,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
 }
 
 /// Changes the tags of an earlier record or session. Nothing that was written
@@ -320,13 +352,15 @@ pub fn change(
         had
     };
     let (add, remove) = match edit {
-        Edit::Add(tags) => (names(tags), Vec::new()),
-        Edit::Remove(tags) => {
-            let (remove, had) = (names(tags), had());
-            if let Some(tag) = remove.iter().find(|tag| !had.contains(tag)) {
-                return Err(TagError::NotTagged(target, tag.clone()));
+        Edit::Change { add, remove } => {
+            let (add, remove) = different(add, remove)?;
+            if !remove.is_empty() {
+                let had = had();
+                if let Some(tag) = remove.iter().find(|tag| !had.contains(tag)) {
+                    return Err(TagError::NotTagged(target, tag.clone()));
+                }
             }
-            (Vec::new(), remove)
+            (add, remove)
         }
         Edit::Clear => match had() {
             had if had.is_empty() => return Err(TagError::Untagged(target)),
@@ -339,11 +373,7 @@ pub fn change(
         Some(id) => {
             let mut tags = set.clone();
             tags.retain(|tag| !remove.contains(tag));
-            for tag in &add {
-                if !tags.contains(tag) {
-                    tags.push(tag.clone());
-                }
-            }
+            add_missing(&mut tags, &add);
             write(dir, id, &tags)?;
             // Read again only now: a command that ended in the meantime either
             // has the new tags already, or is covered.
@@ -359,7 +389,8 @@ pub fn change(
     let changed = Changed {
         actor: log.records[0].actor.clone(),
         records: log.records.len(),
-        tags: if remove.is_empty() { &add } else { &remove }.clone(),
+        added: add.clone(),
+        removed: remove.clone(),
     };
     let details = Details::Tag(Tag {
         of: target,

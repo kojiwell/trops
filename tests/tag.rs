@@ -125,6 +125,9 @@ fn wrong_use_is_refused() {
         &["tag", "--clear", "a"],
         &["tag", "--clear", "--remove", "a"],
         &["tag", "a", "--remove", "b"],
+        &["tag", "a", "--add", "b"],
+        &["tag", "--clear", "--add", "a"],
+        &["tag", "--add", "a,b"],
         &["tag", "--remove", "a,b"],
         &["tag", "--id", "k7m2q9x4"],
         // Trops is not on.
@@ -210,6 +213,63 @@ fn one_of_the_tags_that_are_set_can_be_removed() {
         assert_contains(&run.out, "Tags: x, z\n");
         assert_contains(&run.err, "y is not set");
     }
+}
+
+#[test]
+fn a_tag_can_be_added_to_those_that_are_set() {
+    for shell in SHELLS {
+        let host = Host::new();
+        let run = host.shell(
+            shell,
+            "trops on\ntrops tag --add x\necho a\ntrops tag --add y --add x --add z\necho b\n\
+             trops tag --add v --remove y\necho c\ntrops tag --add w --remove y\n\
+             trops tag --add w --remove w\necho d\ntrops tag w\necho e",
+        );
+        let expected = expected(&[
+            ("echo a", &["x"]),
+            ("echo b", &["x", "y", "z"]),
+            ("echo c", &["x", "z", "v"]),
+            // Both were refused, and so changed nothing.
+            ("echo d", &["x", "z", "v"]),
+            ("echo e", &["w"]),
+        ]);
+        assert_eq!(tags(&host.logs()[0]), expected, "{shell}: {}", run.err);
+        assert_contains(&run.out, "Tags: x, z, v\n");
+        assert_contains(&run.err, "y is not set");
+        assert_contains(&run.err, "w cannot be added and removed at once");
+    }
+}
+
+#[test]
+fn a_tag_of_earlier_work_is_replaced_by_another_one() {
+    let session = Session::new("trops on\ntrops tag x\necho a\ntrops tag x k\necho b");
+    let id = session.id.as_str();
+
+    let out = session.works(&["tag", "--id", id, "--add", "y", "--remove", "x"]);
+    let of = format!("session {id} (human, ");
+    assert_contains(&out, &format!("Removed x from {of}"));
+    assert_contains(&out, &format!("Tagged {of}"));
+    assert_eq!(session.found("x"), [""; 0]);
+    assert_eq!(session.found("y"), ["echo a", "echo b"]);
+    assert_eq!(session.found("k"), ["echo b"]);
+    // Also what is set there, for what comes next.
+    assert_eq!(session.works(&["tag"]), "Tags: k, y\n");
+    let logs = session.host.logs();
+    let changes = logs[0]
+        .iter()
+        .filter(|record| matches!(record.details, Details::Tag(_)));
+    assert_eq!(changes.count(), 1);
+
+    let err = session.fails(&["tag", "--id", id, "--add", "z", "--remove", "x"]);
+    assert_contains(&err, "does not have the tag x");
+    let err = session.fails(&["tag", "--id", id, "--add", "z", "--remove", "z"]);
+    assert_contains(&err, "z cannot be added and removed at once");
+    assert_eq!(session.found("z"), [""; 0]);
+
+    // The same as without the option.
+    session.works(&["tag", "--id", id, "--add", "z"]);
+    assert_eq!(session.found("z"), ["echo a", "echo b"]);
+    assert_eq!(session.found("y"), ["echo a", "echo b"]);
 }
 
 #[test]
