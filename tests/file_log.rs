@@ -33,11 +33,6 @@ fn append(host: &Host, text: &str) {
     fs::write(path, old + text).unwrap();
 }
 
-/// The times in the log have no parts of a second.
-fn next_second() {
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-}
-
 #[test]
 fn every_change_is_listed() {
     for shell in SHELLS {
@@ -46,7 +41,6 @@ fn every_change_is_listed() {
         // A small command between them, and a second session.
         host.shell(shell, "trops on\necho b >>f\nls");
         append(&host, "c\n");
-        next_second();
         host.shell(shell, "trops on\nchmod 600 f\nrm f\necho a >f");
 
         assert_eq!(
@@ -73,7 +67,6 @@ fn the_differences() {
     append(&host, "a\n");
     host.shell("zsh", "trops on\necho b >>f");
     append(&host, "c\n");
-    next_second();
     host.shell("zsh", "trops on\nrm f");
     let (text, _) = trops(&host, &["log", "f", "--diff"]);
     for part in [

@@ -12,7 +12,7 @@ Every record has these fields:
 |---|---|
 | `v` | format version |
 | `id` | session ID and a number that goes up by one, such as `k7m2q9x4-2` |
-| `time` | UTC; shown in local time |
+| `time` | UTC, [with milliseconds](#the-time-of-a-record); shown in local time |
 | `kind` | `session`, `command`, `file`, `output`, `note` or `tag` |
 | `actor` | who did it: a human, or an AI and which tool |
 | `tags` | the tags set at that moment |
@@ -27,6 +27,20 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 | `output` | content ID, size, bytes left out, number of masked values |
 | `note` | text |
 | `tag` | tags added to an earlier record or session (`add`) or taken off (`remove`), and for a session the last record that this is about (`through`) |
+
+### The time of a record
+
+```json
+{"v":1,"id":"k7m2q9x4-8","time":"2026-12-24T01:08:03.456Z","kind":"note","actor":{"type":"human"},"tags":[],"text":"Works again."}
+```
+
+- **Between sessions,** the time says what came first. On different hosts, this is only as good as their clocks.
+- **Within a session,** the number in the ID says it, also if the clock was changed. If two processes add a record at the same moment, the later number does not get an earlier time.
+- **For the history of a file,** the versions tell which change came first if the times are the same. This is mostly the case for older records, which have whole seconds.
+- **Zeros at the end are left out,** so there can be fewer digits, or none. Versions up to 1.0.0-alpha.14 record whole seconds. They can read records with milliseconds.
+- **Tables show whole seconds.** The milliseconds are in the log and in `--json`.
+
+### The fields of each kind
 
 The `ssh_from` of a `session` record is the session that a login with SSH [came from](commands.md#after-a-login-with-ssh). It is on another host, and its log may not be here. A person works in both, so it is not the `parent`. The field is missing in all other sessions. Versions up to 1.0.0-alpha.9 can read records with the field and pass them on unchanged, but do not know it:
 

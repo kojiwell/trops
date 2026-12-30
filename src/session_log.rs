@@ -9,7 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 
 use crate::git::GitError;
@@ -93,7 +93,7 @@ impl SessionLog {
     }
 
     /// Adds one record, and returns the ID it was given.
-    pub fn append(&self, entry: Entry) -> Result<RecordId, LogError> {
+    pub fn append(&self, mut entry: Entry) -> Result<RecordId, LogError> {
         if matches!(entry.details, Details::Session(_)) {
             return Err(LogError::SecondSession);
         }
@@ -112,6 +112,14 @@ impl SessionLog {
             session: self.session.clone(),
         })?;
         let number = last + 1;
+        // Another process can have taken the time later, but have come first.
+        // A larger difference means that the clock was changed.
+        if let Some(last) = end.last_time
+            && last > entry.time
+            && last.duration_since(entry.time) < SignedDuration::from_secs(1)
+        {
+            entry.time = last;
+        }
         let mut line = self.line(number, entry)?;
         if end.unfinished {
             // Keeps the half-written line apart instead of removing it.
@@ -155,20 +163,24 @@ impl SessionLog {
             // not valid JSON, so it is skipped like any other broken line.
             let mut deleted = 0;
             let mut last_number = None;
+            let mut last_time = None;
             for line in tail.rsplit(|byte| *byte == b'\n') {
                 if is_deleted(line) {
                     // Its number must not be given to another record.
                     deleted += 1;
-                } else if let Ok(line) = serde_json::from_slice::<OnlyId>(line)
-                    && line.id.session == self.session
+                } else if let Ok(found) = serde_json::from_slice::<OnlyId>(line)
+                    && found.id.session == self.session
                 {
-                    last_number = Some(line.id.number + deleted);
+                    last_number = Some(found.id.number + deleted);
+                    let time = serde_json::from_slice::<OnlyTime>(line);
+                    last_time = time.ok().map(|line| line.time);
                     break;
                 }
             }
             if last_number.is_some() || start == 0 {
                 return Ok(End {
                     last_number,
+                    last_time,
                     unfinished: tail.last().is_some_and(|byte| *byte != b'\n'),
                 });
             }
@@ -188,6 +200,11 @@ impl SessionLog {
 #[derive(Deserialize)]
 struct OnlyId {
     id: RecordId,
+}
+
+#[derive(Deserialize)]
+struct OnlyTime {
+    time: Timestamp,
 }
 
 /// Whether a record was here that is deleted now.
@@ -264,6 +281,7 @@ pub(crate) fn delete(path: &Path, lines: &Lines) -> Result<(), LogError> {
 
 struct End {
     last_number: Option<u64>,
+    last_time: Option<Timestamp>,
     /// The last line has no line break.
     unfinished: bool,
 }
@@ -347,14 +365,40 @@ mod tests {
     }
 
     fn append(path: &Path) -> u64 {
+        append_at(path, "2026-12-24T01:02:03Z")
+    }
+
+    fn append_at(path: &Path, time: &str) -> u64 {
         let log = SessionLog::open(path, "k7m2q9x4".parse().unwrap());
         let entry = Entry {
-            time: "2026-12-24T01:02:03Z".parse().unwrap(),
+            time: time.parse().unwrap(),
             actor: Actor::Human,
             tags: Vec::new(),
             details: Details::Note(Note { text: "new".into() }),
         };
         log.append(entry).unwrap().number
+    }
+
+    #[test]
+    fn a_later_number_has_no_earlier_time() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("k7m2q9x4.jsonl");
+        let first = text(1..=1);
+        for (before, now, expected) in [
+            // Two processes at once, and a record of an earlier version.
+            ("03.457Z", "03.456Z", "03.457Z"),
+            ("04Z", "03.6Z", "04Z"),
+            ("03.456Z", "03.456Z", "03.456Z"),
+            ("03.456Z", "03.457Z", "03.457Z"),
+            // The clock was changed.
+            ("05Z", "03.456Z", "03.456Z"),
+        ] {
+            fs::write(&path, first.replace("03Z", before)).unwrap();
+            append_at(&path, &format!("2026-12-24T01:02:{now}"));
+            let records = read(&path).unwrap().records;
+            let expected: Timestamp = format!("2026-12-24T01:02:{expected}").parse().unwrap();
+            assert_eq!(records[1].time, expected, "{before} {now}");
+        }
     }
 
     #[test]

@@ -21,6 +21,8 @@ It prints:
 
 The password was masked before the record was written.
 
+Newer records have milliseconds in the time, such as `2026-12-24T01:02:03.456Z`. The function `fromdate` of `jq` does not accept them, so cut them off first: `.time | sub("\\.[0-9]+Z$"; "Z") | fromdate`.
+
 ## List the changed files
 
 ```sh

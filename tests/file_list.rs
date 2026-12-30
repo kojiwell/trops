@@ -39,7 +39,6 @@ fn each_file_is_listed_once() {
         "zsh",
         "trops on\necho a >f\necho a >dir/g\necho a >gone\necho b >>f\nls\nrm gone\necho A=1 >.env",
     );
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     host.shell("zsh", "trops on\ntrops tag app#12\necho c >>f");
 
     assert_eq!(

@@ -198,8 +198,8 @@ pub fn append(
     })?)
 }
 
-/// The current time. Records show whole seconds.
+/// The current time. Milliseconds tell what came first in several sessions.
 pub fn now() -> Timestamp {
     let now = Timestamp::now();
-    now.round(Unit::Second).unwrap_or(now)
+    now.round(Unit::Millisecond).unwrap_or(now)
 }
