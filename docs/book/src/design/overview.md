@@ -61,6 +61,7 @@ Even after setting it up, the information was hard to bring together in one plac
 | How file changes are found, and how files of root are read | Decided |
 | `trops log` shows a tidy table by default: its columns, and the small commands it leaves out | Decided |
 | With a tag set, `trops log` shows the work with this tag from all sessions | Decided |
+| Without a tag, `trops log` shows this session and all work that is connected to it, of people and AI tools, on all hosts | Decided |
 | No web view in the first version | Decided |
 | Runs on both macOS and Linux | Decided |
 | Repository is public | Decided |

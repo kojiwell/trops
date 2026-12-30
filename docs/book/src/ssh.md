@@ -40,9 +40,12 @@ The line has to name `LC_TROPS` itself, in your own `~/.ssh/config` or in a file
 The session on the other host is a new one, and it knows where it came from. If the hosts [share their records](sharing-records.md), one command shows the work of both, on either of them:
 
 ```sh
-trops log --ssh                       # this session, and what belongs to it through SSH
+trops log                             # without a tag: this session, and all that is connected to it
+trops log --ssh                       # the same, also when a tag is set
 trops log --ssh --session p3w8d5nh    # the same for another session
 ```
+
+This includes the work of AI tools that were started from one of these shells. `trops log --this-session` shows only the session of this shell.
 
 `trops show` and `trops status` name the session that the login came from.
 

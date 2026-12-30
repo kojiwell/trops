@@ -8,6 +8,7 @@ use jiff::tz::TimeZone;
 
 use crate::changes::{ChangesError, rules_for_one};
 use crate::config::TropsDir;
+use crate::connected;
 use crate::diff;
 use crate::files::{self, Found};
 use crate::git::{GitError, Repo};
@@ -17,7 +18,6 @@ use crate::record::{Actor, Change, Details, FileChange, FileState, Output, Recor
 use crate::removed::RemovedError;
 use crate::root::{Name, Root};
 use crate::session_log::LogError;
-use crate::ssh_sessions;
 use crate::table::{File, clean};
 use crate::versions::History;
 use crate::view::Row;
@@ -141,10 +141,7 @@ fn record_with(
     ];
     let mut add = |name, value: Option<String>| fields.extend(value.map(|value| (name, value)));
     let from = session.ssh_from.as_ref();
-    add(
-        "SSH from",
-        from.map(|from| ssh_sessions::origin(logs, from)),
-    );
+    add("SSH from", from.map(|from| connected::origin(logs, from)));
     add("Workspace", session.workspace.clone());
     let tags = (!row.tags.is_empty()).then(|| row.tags.join(", "));
     add("Tags", tags);

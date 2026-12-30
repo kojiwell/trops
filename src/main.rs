@@ -48,8 +48,8 @@ use trops::untagged;
 use trops::versions::{self, Diffs, History, Part};
 use trops::view::{self, By, Filter, Row};
 use trops::{
-    browse, capture, check, command_line, diff, export, file_list, history, hooked, output,
-    session, session_log, setup, shell, ssh_config, ssh_sessions, sync, terminal, tmux,
+    browse, capture, check, command_line, connected, diff, export, file_list, history, hooked,
+    output, session, session_log, setup, shell, ssh_config, sync, terminal, tmux,
 };
 
 /// Like `println!`, but it is fine if the reader stops early, such as `head`. The
@@ -454,9 +454,11 @@ struct LogOptions {
     /// Only the session of this shell, also when it has a tag
     #[arg(long, conflicts_with_all = ["session", "unread"])]
     this_session: bool,
-    /// Also the sessions that belong to it through logins with SSH, on any host
+    /// All work that is connected to this session: over logins with SSH, on any
+    /// host, and that of AI tools that were started there
     ///
-    /// It starts from the session of this shell, or from --session.
+    /// This is the default in a session without a tag. It starts from the
+    /// session of this shell, or from --session.
     #[arg(long, conflicts_with_all = ["file", "unread"])]
     ssh: bool,
     /// Only work on this host. With a file, its history there
@@ -1409,9 +1411,9 @@ fn what_stays(plan: &Plan) -> String {
     text
 }
 
-/// How many rows `trops log` shows of the work with the tags of the session.
-/// Nobody asked for that work by name, and it can go back for weeks.
-const ROWS_OF_CURRENT_TAGS: usize = 50;
+/// How many rows `trops log` shows if nothing says which work to show. Nobody
+/// asked for that work by name, and it can go back for weeks.
+const ROWS_BY_DEFAULT: usize = 50;
 
 fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     if options.interactive
@@ -1453,6 +1455,9 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         _ => Vec::new(),
     };
     let is_by_current_tags = !current_tags.is_empty();
+    // Nothing says which work to show, so it is all that belongs to this session.
+    let is_by_default = options.session.is_none() && !is_everywhere;
+    let is_connected = options.ssh || (is_by_default && !is_by_current_tags);
     let session = match (options.session, current.clone()) {
         (Some(session), _) => {
             if !logs.iter().any(|log| log.records[0].id.session == session) {
@@ -1468,8 +1473,8 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
             Some(last)
         }
     };
-    let sessions = session.map(|session| match options.ssh {
-        true => ssh_sessions::connected(&logs, &session),
+    let sessions = session.clone().map(|session| match is_connected {
+        true => connected::sessions(&logs, &session),
         false => HashSet::from([session]),
     });
     let (zone, now) = (TimeZone::system(), session::now());
@@ -1485,7 +1490,7 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         since: since.transpose()?,
         limit: match options.limit {
             Some(limit) => Some(limit.get()),
-            None => is_by_current_tags.then_some(ROWS_OF_CURRENT_TAGS),
+            None => is_by_default.then_some(ROWS_BY_DEFAULT),
         },
         all: options.all,
     };
@@ -1495,6 +1500,22 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         let names = filter.tags.join(" or ");
         errln!("This is the work with {names} from all sessions.");
         warn_of_other_rows(&logs, current.clone(), &filter);
+    }
+    if is_by_default
+        && let Some(session) = &session
+        && view
+            .rows
+            .iter()
+            .any(|row| row.record.id.session != *session)
+    {
+        match &current {
+            Some(_) => errln!(
+                "This is the work of this session and of the ones connected to it. Use --this-session to see only this session."
+            ),
+            None => errln!(
+                "This is the work of session {session} and of the ones connected to it. Use --session {session} to see only that session."
+            ),
+        }
     }
     // The usual limit is not one that the user chose.
     let filter = Filter {
@@ -1509,7 +1530,7 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     }
     match view.earlier {
         0 => {}
-        earlier if is_by_current_tags && options.limit.is_none() => {
+        earlier if is_by_default && options.limit.is_none() => {
             let rows = match earlier {
                 1 => "One earlier row is".to_owned(),
                 earlier => format!("{earlier} earlier rows are"),
@@ -1523,14 +1544,11 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         1 => errln!("One small command is not shown. Use --all to see it."),
         hidden => errln!("{hidden} small commands are not shown. Use --all to see them."),
     }
-    if options.ssh
-        && let Some(sessions) = &filter.sessions
-    {
-        let missing = |id: &&SessionId| !logs.iter().any(|log| log.id() == *id);
-        if sessions.len() == 1 {
-            errln!("No login with SSH belongs to this session, as far as the records here say.");
+    if is_connected && let Some(sessions) = &filter.sessions {
+        if options.ssh && sessions.len() == 1 {
+            errln!("No other work is connected to this session, as far as the records here say.");
         }
-        for id in sessions.iter().filter(missing) {
+        for id in connected::missing(&logs, sessions) {
             errln!(
                 "The records of session {id}, where a login with SSH came from, are not here. They come with a sync, if both hosts share their records."
             );
@@ -2100,7 +2118,7 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
             ..
         }) = &first.details
         {
-            fields.push(("SSH from", ssh_sessions::origin(&logs, from)));
+            fields.push(("SSH from", connected::origin(&logs, from)));
         }
     } else {
         // Also finds out whether trops is set up.
