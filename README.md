@@ -181,6 +181,10 @@ eval "$(target/debug/trops shell-init zsh)"
 - **Slides:** the same decisions in short form. Open `docs/deck/index.html` in a browser.
 - **Sample log:** [`docs/examples/k7m2q9x4.jsonl`](docs/examples/k7m2q9x4.jsonl), to try with `jq`.
 
+## Name
+
+trops comes from "tracking operations" and rhymes with "drops."
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
