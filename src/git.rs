@@ -515,12 +515,16 @@ impl Repo {
         let args = ["fetch"].into_iter().chain(options);
         let args: Vec<&str> = args.chain(["--", from, &what]).collect();
         let mut result = self.run(&args);
-        // Seen once, while another host was sending: the shared repository did
-        // not find the commit that it had just named. Git does not translate this.
-        if let Err(GitError::Failed { message, .. }) = &result
-            && message.contains("upload-pack: not our ref")
-        {
-            std::thread::sleep(Duration::from_millis(200));
+        // Seen on a busy computer, while another host was sending: the shared
+        // repository did not find the commit that it had just named. Why is not
+        // known. Git does not translate this.
+        for wait in [200, 500, 1500] {
+            if !matches!(&result, Err(GitError::Failed { message, .. })
+                if message.contains("upload-pack: not our ref"))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(wait));
             result = self.run(&args);
         }
         let Err(error) = result else {

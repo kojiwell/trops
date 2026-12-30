@@ -154,6 +154,33 @@ pub fn assert_contains(text: &str, part: &str) {
     assert!(text.contains(part), "{part:?} is missing in:\n{text}");
 }
 
+/// A row of a table without its time. The day comes before it if a row of the
+/// table is from another day, also if a test runs past midnight.
+pub fn without_time(line: &str) -> &str {
+    let split = |line: &'_ str| -> (usize, bool, bool) {
+        let end = line.find(' ').unwrap_or(line.len());
+        let word = &line[..end];
+        let is_number = |c: char| c.is_ascii_digit() || c == ':' || c == '-';
+        let is_number = word.chars().all(is_number);
+        (
+            end,
+            is_number && word.contains(':'),
+            is_number && word.contains('-'),
+        )
+    };
+    let line = line.trim_start();
+    let (end, is_time, is_day) = split(line);
+    let rest = line[end..].trim_start();
+    if is_time {
+        return rest;
+    }
+    let (end, is_time, _) = split(rest);
+    if is_day && is_time {
+        return rest[end..].trim_start();
+    }
+    line
+}
+
 pub const SHELLS: [&str; 2] = ["zsh", "bash"];
 
 /// A terminal of 100 columns with a program in it. The program ends with it.

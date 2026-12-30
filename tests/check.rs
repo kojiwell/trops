@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use common::{Host, TROPS, assert_contains};
+use common::{Host, TROPS, assert_contains, without_time};
 
 struct Checked {
     code: i32,
@@ -38,8 +38,8 @@ fn list(host: &Host, args: &[&str]) -> Vec<String> {
     let lines = check(host, args).out;
     let words = |line: &str| {
         let line = line.replace(&home, "");
-        line.split_whitespace()
-            .skip(1)
+        without_time(&line)
+            .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
     };
