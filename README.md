@@ -150,12 +150,7 @@ trops can also record what an AI tool does: its commands and its file edits. See
 
 ## Plan
 
-1. Record and look back on one host
-2. Output and notes
-3. Working with AI
-4. Sharing between hosts
-
-The [Roadmap](https://github.com/kojiwell/trops/issues/1) lists each step in order.
+The [Roadmap](https://github.com/kojiwell/trops/issues/1) says what is done and what comes next.
 
 ## Build and test
 
