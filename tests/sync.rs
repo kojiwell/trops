@@ -219,6 +219,42 @@ fn no_commit_is_lost_or_joined() {
     assert_eq!(shared.git(&["log", "--merges", "--format=%H", "main"]), "");
 }
 
+/// A shared repository may not find a commit that it has just named.
+#[test]
+fn a_fetch_is_tried_again_once() {
+    let shared = Shared::new();
+    let host = Host::named("host1", &shared.path());
+    host.shell("bash", "trops on\necho 1 >f");
+    let place = TempDir::new().unwrap();
+    let calls = place.path().join("calls");
+    let path = place.path().join("git");
+    let old = std::env::var("PATH").unwrap();
+    let script = format!(
+        "#!/bin/sh\nPATH='{old}'\nif [ \"$3\" = fetch ]; then echo >>'{calls}'\n\
+         if [ $(wc -l <'{calls}') -le $FAIL ]; then\n\
+         echo \"fatal: remote error: upload-pack: not our ref 1234\" >&2; exit 128; fi; fi\n\
+         exec git \"$@\"\n",
+        calls = calls.display()
+    );
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let sync = |failures: &str| {
+        let _ = fs::remove_file(&calls);
+        let mut sync = host.command(TROPS);
+        sync.arg("sync").env("FAIL", failures);
+        sync.env("PATH", format!("{}:{old}", place.path().display()));
+        let output = sync.output().unwrap();
+        let count = fs::read_to_string(&calls).unwrap().lines().count();
+        (output.status.success(), count, text(&output.stderr))
+    };
+    let (is_success, count, error) = sync("9");
+    assert_eq!((is_success, count), (false, 2), "{error}");
+    assert_contains(&error, "not our ref");
+    let (is_success, count, error) = sync("1");
+    assert_eq!((is_success, count), (true, 2), "{error}");
+    shared.assert_complete(&host, "host1");
+}
+
 #[test]
 fn recording_goes_on_during_a_sync() {
     let shared = Shared::new();

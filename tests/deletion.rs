@@ -681,12 +681,22 @@ fn stopped_while_git_goes_on() {
     // The copies have the records of this place.
     let path = host.home.path().canonicalize().unwrap().join("f");
     let remove = ["remove", "--yes", path.to_str().unwrap()];
-    for only in ["repack", "prune"] {
+    // Very rarely, the one that stands in for Git is gone as well, and then
+    // there is nothing to wait for.
+    let stop = |only| {
         let copy = copy_of(&host);
         assert!(Stopper::new().run(&copy, &remove, only, 1, "slowly"));
         let done = copy.home.path().join("done");
-        copy.shell("bash", "trops on\necho 2 >g");
-        assert!(done.exists(), "{only}");
+        let run = copy.shell("bash", "trops on\necho 2 >g");
+        if done.exists() {
+            return Some(copy);
+        }
+        std::thread::sleep(Duration::from_secs(10));
+        assert!(!done.exists(), "{only}: too early\n{}", run.err);
+        None
+    };
+    for only in ["repack", "prune"] {
+        let copy = (0..3).find_map(|_| stop(only)).expect(only);
         assert_eq!(files(&copy).iter().filter(|name| *name == "g").count(), 2);
         run(&copy, &remove);
         assert_eq!(files(&copy), ["g", "g"]);

@@ -8,6 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use sha1::{Digest, Sha1};
@@ -513,7 +514,16 @@ impl Repo {
         ];
         let args = ["fetch"].into_iter().chain(options);
         let args: Vec<&str> = args.chain(["--", from, &what]).collect();
-        let Err(error) = self.run(&args) else {
+        let mut result = self.run(&args);
+        // Seen once, while another host was sending: the shared repository did
+        // not find the commit that it had just named. Git does not translate this.
+        if let Err(GitError::Failed { message, .. }) = &result
+            && message.contains("upload-pack: not our ref")
+        {
+            std::thread::sleep(Duration::from_millis(200));
+            result = self.run(&args);
+        }
+        let Err(error) = result else {
             return Ok(());
         };
         // It also fails if there is no such branch, which is fine. In every
