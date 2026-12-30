@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use common::{Host, SHELLS, TROPS, assert_contains};
+use common::{Host, SHELLS, TROPS, assert_contains, without_time};
 
 fn log(host: &Host, args: &[&str]) -> (String, String) {
     let output = host.command(TROPS).arg("log").args(args).output().unwrap();
@@ -15,9 +15,24 @@ fn log(host: &Host, args: &[&str]) -> (String, String) {
 /// Without the first two columns, which hold the time and the ID.
 fn rows(table: &str) -> Vec<String> {
     let rows = table.lines().skip(1);
-    rows.map(|line| line[10.min(line.len())..].trim())
-        .map(|line| line.split_once(' ').unwrap().1.trim().to_owned())
+    rows.map(|line| without_time(line).split_once(' ').unwrap().1)
+        .map(|line| line.trim().to_owned())
         .collect()
+}
+
+#[test]
+fn the_time_of_a_row_is_left_out() {
+    for (line, rest) in [
+        ("23:59  1 dir/g", "1 dir/g"),
+        ("12-30 23:59  1 dir/g", "1 dir/g"),
+        (
+            "2026-12-30 23:59:01  k7m2q9x4-2  echo a",
+            "k7m2q9x4-2  echo a",
+        ),
+        ("          12-2  echo 10:00", "12-2  echo 10:00"),
+    ] {
+        assert_eq!(without_time(line), rest);
+    }
 }
 
 #[test]

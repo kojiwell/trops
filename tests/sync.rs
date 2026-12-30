@@ -221,7 +221,7 @@ fn no_commit_is_lost_or_joined() {
 
 /// A shared repository may not find a commit that it has just named.
 #[test]
-fn a_fetch_is_tried_again_once() {
+fn a_fetch_is_tried_again() {
     let shared = Shared::new();
     let host = Host::named("host1", &shared.path());
     host.shell("bash", "trops on\necho 1 >f");
@@ -248,10 +248,10 @@ fn a_fetch_is_tried_again_once() {
         (output.status.success(), count, text(&output.stderr))
     };
     let (is_success, count, error) = sync("9");
-    assert_eq!((is_success, count), (false, 2), "{error}");
+    assert_eq!((is_success, count), (false, 4), "{error}");
     assert_contains(&error, "not our ref");
-    let (is_success, count, error) = sync("1");
-    assert_eq!((is_success, count), (true, 2), "{error}");
+    let (is_success, count, error) = sync("3");
+    assert_eq!((is_success, count), (true, 4), "{error}");
     shared.assert_complete(&host, "host1");
 }
 

@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use common::{Host, TROPS, assert_contains};
+use common::{Host, TROPS, assert_contains, without_time};
 
 fn files(host: &Host, args: &[&str]) -> (String, String) {
     let output = host.command(TROPS).arg("files").args(args).output();
@@ -21,7 +21,7 @@ fn list(host: &Host, args: &[&str]) -> Vec<String> {
     let lines = table.lines().skip(1);
     lines
         .map(|line| {
-            let line = line.split_once(' ').unwrap().1.trim();
+            let line = without_time(line);
             line.replace(&home, "")
                 .split_whitespace()
                 .collect::<Vec<_>>()
