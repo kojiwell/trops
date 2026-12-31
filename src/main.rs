@@ -500,9 +500,17 @@ struct LogOptions {
     /// Only the newest rows
     #[arg(long, value_name = "NUMBER")]
     limit: Option<NonZeroUsize>,
-    /// Show small commands too
+    /// The work of all sessions, of people and AI tools, on all hosts that
+    /// share their records, with small commands
+    ///
+    /// Shows the newest 50 rows, unless --limit is given. Together with an
+    /// option that chooses the work, such as --session, --tag, --by or --since,
+    /// it shows all of that work, with small commands.
     #[arg(short, long)]
     all: bool,
+    /// Show small commands too, such as ls, of the same work
+    #[arg(long)]
+    small: bool,
     /// Only what this session has not read yet, the oldest first
     ///
     /// Looks at the tags of this session, or at --tag, and leaves out the own
@@ -513,7 +521,7 @@ struct LogOptions {
     ///
     /// The first line of a request is only shown if it was kept. This is a
     /// setting in config.toml.
-    #[arg(long, conflicts_with_all = ["file", "interactive", "by", "all", "unread", "markdown"])]
+    #[arg(long, conflicts_with_all = ["file", "interactive", "by", "small", "unread", "markdown"])]
     requests: bool,
     /// Print a table for an issue or a document
     #[arg(long, conflicts_with = "json")]
@@ -1499,10 +1507,13 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         return run_unread(options);
     }
     let logs = history::logs(&trops_dir()?)?;
-    let is_everywhere = options.tag.is_some()
+    let is_chosen = options.tag.is_some()
         || options.host.is_some()
         || options.by.is_some()
         || options.since.is_some();
+    // Without a choice, the list can get very long.
+    let has_usual_limit = options.session.is_none() && !options.ssh && !is_chosen;
+    let is_everywhere = is_chosen || options.all;
     let current = current_session()?;
     if options.ssh && options.session.is_none() {
         let session = current.clone().or_else(|| history::newest(&logs));
@@ -1552,9 +1563,9 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         since: since.transpose()?,
         limit: match options.limit {
             Some(limit) => Some(limit.get()),
-            None => is_by_default.then_some(ROWS_BY_DEFAULT),
+            None => has_usual_limit.then_some(ROWS_BY_DEFAULT),
         },
-        all: options.all,
+        all: options.all || options.small,
     };
     if options.requests {
         return print_requests(&logs, &filter, zone, form);
@@ -1595,7 +1606,7 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     }
     match view.earlier {
         0 => {}
-        earlier if is_by_default && options.limit.is_none() => {
+        earlier if has_usual_limit && options.limit.is_none() => {
             let rows = match earlier {
                 1 => "One earlier row is".to_owned(),
                 earlier => format!("{earlier} earlier rows are"),
@@ -1606,8 +1617,8 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     }
     match view.hidden {
         0 => {}
-        1 => errln!("One small command is not shown. Use --all to see it."),
-        hidden => errln!("{hidden} small commands are not shown. Use --all to see them."),
+        1 => errln!("One small command is not shown. Use --small to see it."),
+        hidden => errln!("{hidden} small commands are not shown. Use --small to see them."),
     }
     // Otherwise it would come every time on hosts that do not share their
     // records. `trops status` says it too.
@@ -1976,7 +1987,7 @@ fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
     }
     let logs = history::logs(&dir)?;
     let filter = Filter {
-        all: options.all,
+        all: options.all || options.small,
         ..Filter::default()
     };
     let mut rows = view::select(&logs, &filter).rows;

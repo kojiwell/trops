@@ -325,6 +325,20 @@ fn without_its_words_a_request_is_only_in_its_own_list() {
 }
 
 #[test]
+fn the_requests_of_all_sessions() {
+    let mut tool = Tool::new();
+    tool.request("Fix the port");
+    tool.id = "2";
+    tool.request("Test it");
+    let list = |args: &[&str]| tool.trops(&[&["log", "--requests"], args].concat());
+    let own = format!("{:?}", list(&[]));
+    assert!(!own.contains("Fix the port"), "{own}");
+    let all = format!("{:?}", list(&["--all"]));
+    assert_contains(&all, "Fix the port");
+    assert_contains(&all, "Test it");
+}
+
+#[test]
 fn the_words_of_a_request_are_a_row_of_the_log() {
     let tool = Tool::new();
     tool.request("Fix the port");

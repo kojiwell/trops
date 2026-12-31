@@ -51,9 +51,12 @@ fn small_commands_are_left_out() {
         assert!(rows[1].starts_with("pwd > f"), "{table}");
         assert_contains(&rows[1], "/f (created, ");
         assert_contains(&rows[1], " 0644)");
-        assert_contains(&message, "3 small commands are not shown.");
+        assert_contains(
+            &message,
+            "3 small commands are not shown. Use --small to see them.",
+        );
 
-        let (table, message) = log(&host, &["--all"]);
+        let (table, message) = log(&host, &["--small"]);
         assert_eq!(table.lines().count(), 6, "{table}");
         assert_contains(&table, "  2   ls\n");
         assert_eq!(message, "");
@@ -130,6 +133,25 @@ fn filters_work_alone_and_together() {
             &["--session", "aaaa", "--all"],
             &["aaaa-2", "aaaa-3", "aaaa-4", "aaaa-5"],
         ),
+        (
+            &["--session", "aaaa", "--small"],
+            &["aaaa-2", "aaaa-3", "aaaa-4", "aaaa-5"],
+        ),
+        (
+            &["--tag", "app#12", "--all"],
+            &["aaaa-2", "aaaa-3", "aaaa-4", "bbbb-2"],
+        ),
+        (
+            &["--host", "host1", "-a"],
+            &["aaaa-2", "aaaa-3", "aaaa-4", "aaaa-5", "cccc-2"],
+        ),
+        // Alone, one of them is about all sessions, and the other is not.
+        (
+            &["--all"],
+            &["aaaa-2", "aaaa-3", "aaaa-4", "aaaa-5", "bbbb-2", "cccc-2"],
+        ),
+        (&["--small"], &["cccc-2"]),
+        (&["--all", "--limit", "2"], &["bbbb-2", "cccc-2"]),
         // One of these was tagged afterwards, from another session.
         (
             &["--tag", "app#12"],
@@ -167,6 +189,45 @@ fn filters_work_alone_and_together() {
     ] {
         assert_eq!(log(&host, wrong).0, "", "{wrong:?}");
     }
+}
+
+/// Also in a shell that has a tag, or other sessions connected to it.
+#[test]
+fn all_is_the_work_of_everyone() {
+    let host = sample();
+    let run = host.shell(
+        "zsh",
+        "trops on\ntrops tag other\necho mine\necho start\ntrops log --all\necho middle\ntrops log --all --this-session",
+    );
+    let (all, own) = run.out.split_once("middle\n").unwrap();
+    let all = all.split_once("start\n").unwrap().1;
+    for text in [
+        "make a",
+        "  ls",
+        "make b",
+        "some-agent",
+        "host2",
+        "make c",
+        "echo mine",
+    ] {
+        assert_contains(all, text);
+    }
+    assert_contains(own, "echo mine");
+    assert_contains(own, "trops tag other");
+    assert!(!own.contains("make"), "{own}");
+    assert!(!run.err.contains("This is the work"), "{}", run.err);
+    assert!(!run.err.contains("not shown"), "{}", run.err);
+
+    // The list does not get longer than usual, unless someone chooses the work.
+    let lines: String = (0..60).map(|n| format!("echo n{n}\n")).collect();
+    host.shell("zsh", &format!("trops on\n{lines}"));
+    let (table, message) = log(&host, &["--all"]);
+    assert_eq!(rows(&table).len(), 50, "{table}");
+    assert_contains(
+        &message,
+        "earlier rows are not shown. Use --limit <NUMBER> to see more.",
+    );
+    assert!(rows(&log(&host, &["--all", "--since", "2026-12-01"]).0).len() > 60);
 }
 
 /// Whoever has set a tag sees all work on that task.
