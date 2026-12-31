@@ -53,3 +53,22 @@ fn front_page_loads_nothing_from_other_sites() {
     }
     assert_eq!(page.matches("url(").count(), 1);
 }
+
+#[test]
+fn the_example_shows_the_records_of_its_list() {
+    let Some(page) = front_page() else { return };
+    let rows: Vec<_> = page.split("data-show=\"").skip(1).collect();
+    assert!(!rows.is_empty());
+    for row in rows {
+        let name = row.split('"').next().unwrap();
+        // The time comes first, and then the ID.
+        let id = row.split("<span>").nth(2).unwrap();
+        let id = id.split('<').next().unwrap();
+        let details = page.split(&format!("<pre id=\"{name}\"")).nth(1).unwrap();
+        let command = details.split("</span>").next().unwrap();
+        assert!(
+            command.ends_with(&format!("$ trops show {id}")),
+            "{name}: {id}"
+        );
+    }
+}
