@@ -454,13 +454,18 @@ fn a_person_helps_an_ai_that_is_stuck() {
     assert_eq!(trops(&host, Some(&ai), &list).out, "");
 }
 
-/// The skill must not teach options that do not exist.
+/// The skills must not teach options that do not exist.
 #[test]
-fn the_commands_in_the_skill_exist() {
+fn the_commands_in_the_skills_exist() {
+    commands_exist("trops-records", 8);
+    commands_exist("diagnose", 8);
+}
+
+fn commands_exist(skill: &str, at_least: usize) {
     let host = Host::new();
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/integrations/claude-code/skills/trops-records/SKILL.md"
+    let path = format!(
+        "{}/integrations/claude-code/skills/{skill}/SKILL.md",
+        env!("CARGO_MANIFEST_DIR")
     );
     let skill = std::fs::read_to_string(path).unwrap();
     let mut found = 0;
@@ -478,7 +483,7 @@ fn the_commands_in_the_skill_exist() {
             found += 1;
         }
     }
-    assert!(found > 8);
+    assert!(found > at_least, "{skill}: {found}");
 }
 
 /// A person tags it from another terminal, without looking at the log.

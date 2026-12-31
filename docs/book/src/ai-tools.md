@@ -114,6 +114,31 @@ Claude only reads the records, and does not run the commands again. The reason f
 
 The skill came with version 0.2.0 of the plugin. To get it, [update the plugin](https://github.com/kojiwell/trops#updating).
 
+### Let Claude find the cause of a problem
+
+A command fails, and the error does not tell you why. Keep its output, and give the ID of the record to Claude:
+
+```text
+$ trops capture -- appctl restart
+$ trops log
+
+/trops:diagnose k7m2q9x4-12
+/trops:diagnose k7m2q9x4-12 It still worked yesterday
+/trops:diagnose                 shows the last failures, and asks which one you mean
+```
+
+Claude reads the record, and then what you, others and AI tools did before it: what has changed since the same command last worked? It also looks at the present state, and answers with the cause, the records that show it, how certain it is, and a suggestion for a fix.
+
+- **It repairs nothing by itself.** Ask for the fix if you want it.
+- **It does not run the failed command again,** because that can do harm. If a new run would help, Claude asks you for it.
+- **Without kept output,** it goes as far as the other records allow. `trops capture` makes it much easier.
+- **For a record of another host,** it answers from the records, and asks before it connects there.
+- **To keep the result** for the next person with the same problem, ask Claude to write a note.
+
+`/trops:explain` tells what was done and why, and `/trops:diagnose` why it did not work.
+
+The skill came with version 0.4.0 of the plugin. To get it, [update the plugin](https://github.com/kojiwell/trops#updating).
+
 ### Sharing records
 
 An AI must not decide what leaves this host. When it runs `trops sync` before a person has [allowed the first send](sharing-records.md#before-the-first-send), nothing is sent. The skill tells Claude to use `--yes` only when you asked for it.
