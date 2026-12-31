@@ -1963,7 +1963,9 @@ fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
         ..Filter::default()
     };
     let mut rows = view::select(&logs, &filter).rows;
-    rows.retain(|row| row.record.id.session != session);
+    // A request is not work that someone has to read.
+    let is_request = |row: &Row| matches!(row.record.details, Details::Request(_));
+    rows.retain(|row| row.record.id.session != session && !is_request(row));
     let mut state = State::load(&dir, &session)?;
     let limit = options.limit.map(NonZeroUsize::get);
     let left = state.read(&logs, &mut rows, &tags, limit);

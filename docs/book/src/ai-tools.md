@@ -25,7 +25,7 @@ trops log --by ai
 - **If you forgot the tag,** `trops log --tag 'app#12'` says how many rows of Claude are missing, and how to tag them. This works if Claude was started from a shell that has work with this tag.
 - **To go on to another task** in the same session, also after `claude --resume`, tell Claude: "Run `trops tag app#13`". This replaces the tags for what comes next. Earlier work keeps its tags.
 - **For one project only:** if you install the plugin with `--scope local`, it only works when Claude Code is started in that directory.
-- **Requests:** a mark says where each of your requests begins. With a new setup, the first line of what you wrote is kept too. [You can turn that off](#find-an-earlier-request).
+- **Requests:** a mark says where each of your requests begins. With a new setup, the first line of what you wrote is kept too. `trops log` shows it between the commands. [You can turn that off](#find-an-earlier-request).
 - **Problems:** trops never stops Claude Code. You see a message if something could not be recorded.
 
 A new version of trops does not update the plugin. See [Updating](https://github.com/kojiwell/trops#updating) in the README. If one of the two is too old for the other, a message at the start of a session says which one, and how to update it. `trops status` says it too. The work of Claude goes on. [The version of the plugin](design/commands.md#the-version-of-the-plugin) has the details.
@@ -64,7 +64,7 @@ Claude lists what is new with this tag, opens the records that it needs, and goe
 
 Claude sums up each request in one short line, from your words and from what was done, and puts answers such as "yes, go on" together with the request before them. These lines are made when you ask for the list, and are not saved. Ask for the original words to see what you wrote.
 
-`trops log --requests` shows the list in your shell, with the original words.
+`trops log --requests` shows the list in your shell, with the original words. In the usual `trops log`, they are rows between the commands, so you can see why something was run. A task that you have scheduled in Claude Code looks like a request of yours there, because trops cannot tell them apart.
 
 **A new setup keeps the first line of each request,** as you wrote it, up to 200 characters. Passwords and tokens in it are masked, as in a command, but this cannot catch everything. **If you share your records, others can read these lines.** To turn it off, change this in `config.toml`, in the directory that `trops status` shows:
 

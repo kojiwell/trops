@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use crate::config::TropsDir;
 use crate::history::{self, Log};
-use crate::record::{Actor, Details, Record, RecordId, SessionId, Tag, Target};
+use crate::record::{Actor, Details, Record, RecordId, Request, SessionId, Tag, Target};
 use crate::session::{self, SessionError};
 use crate::session_log::{self, LogError};
 
@@ -247,7 +247,7 @@ pub fn of_session(
     Ok(OfSession { new, earlier })
 }
 
-/// The tags of the work in these records. Only work is found by its tag.
+/// The tags of what is shown of these records, which is found by its tag.
 pub fn tags_of_all<'a>(
     changes: &Changes,
     records: impl IntoIterator<Item = &'a Record>,
@@ -256,7 +256,7 @@ pub fn tags_of_all<'a>(
     for record in records {
         if matches!(
             record.details,
-            Details::Session(_) | Details::Tag(_) | Details::Request(_)
+            Details::Session(_) | Details::Tag(_) | Details::Request(Request { text: None })
         ) {
             continue;
         }

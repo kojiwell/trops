@@ -443,9 +443,21 @@ TIME      ID   COMMANDS       FILES  REQUEST
 - **The ID of the mark stands for the request.** `trops show 120` also says which record is its last one. `/trops:explain` of the plugin takes this ID.
 - **Which requests:** the same choice as for the rows, also with `--session`, `--tag`, `--host`, `--since` and `--limit`. A request has the tags of its mark and of what was done for it. `--json` adds the last record (`through`), the counts, and for a short look the first commands and files and the last note.
 - **The label `(request)`** is the same in every language, like `(note)`. If nothing follows it, the words were not kept.
-- **Not in the usual list:** the marks are no work, so `trops log` stays as it is, and so does what is unread.
+- **In the usual list,** a mark with its words is a row between the commands, so that one can see why they were run. It is like a note there, also with `--json`, `--markdown` and `-i`, and `--limit` counts it. As the person wrote it, `--by human` shows it and `--by ai` does not:
+
+  ```console
+  $ trops log
+  TIME      ID   BY           EXIT  COMMAND
+  10:02:11  120  human              (request) Fix the port
+  10:02:40  121  claude-code        grep -rn port app.conf
+  10:03:05  122  claude-code  1     make test
+  ```
+
+- **Without its words,** a mark would only be an empty row there. Then it is only in the list of `--requests`, and trops does not count it as something that is not shown.
+- **Not work:** a mark never counts as unread, and `--unread` does not show it. It is not in the history of a file either.
 - **Every request gets a mark,** also a short one such as "yes, go on". trops does not decide what belongs together. The skill `/trops:requests` does that when it shows the list.
-- **Not a request:** what comes from a subagent, a command in the background or another session. Claude Code sends these in the same way, and trops knows them by how they begin. It cannot tell a task that was started by a schedule from a request of a person, so that one gets a mark too.
+- **Not a request:** what comes from a subagent, a command in the background or another session. Claude Code sends these in the same way, and trops knows them by how they begin.
+- **A known limit:** a task that was started by a schedule gets a mark too, as if the person had typed it. Claude Code sends both in exactly the same way, so trops cannot tell them apart.
 - **Never in the way:** if the mark cannot be written, the request goes on, and nothing is said. The next command has the same problem and says so.
 
 The marks come from the plugin for Claude Code, since version 0.3.0. A new session for each request was rejected: tags and what is unread belong to a session, and short answers would make many tiny ones.

@@ -306,20 +306,107 @@ fn a_problem_does_not_stop_the_request() {
 }
 
 #[test]
-fn the_other_lists_stay_as_they_were() {
-    let tool = Tool::new();
+fn without_its_words_a_request_is_only_in_its_own_list() {
+    let tool = Tool::from_before();
     tool.command("make", 0);
     let session = tool.log()[0].id.session.to_string();
-    let lists: [&[&str]; 5] = [
+    let lists: [&[&str]; 6] = [
         &["log"],
         &["log", "--all", "--json"],
         &["log", "--markdown"],
         &["log", "--by", "human", "--all"],
         &["log", "--session", &session],
+        &["log", "--limit", "1"],
     ];
     let before = lists.map(|args| tool.trops(args));
     tool.request("Do it");
+    // Not even as something that is not shown.
     assert_eq!(lists.map(|args| tool.trops(args)), before);
+}
+
+#[test]
+fn the_words_of_a_request_are_a_row_of_the_log() {
+    let tool = Tool::new();
+    tool.request("Fix the port");
+    let session = tool.log()[0].id.session.to_string();
+    tool.trops(&["tag", "--id", &session, "app#12"]);
+    tool.command("make", 0);
+    tool.write("a.txt");
+    tool.request("<selection>\n");
+    tool.request("Try it again");
+    tool.command("make test", 2);
+
+    // What is in each row, and the messages.
+    let rows = |args: &[&str]| -> (Vec<String>, String) {
+        let (out, err) = tool.trops(&[&["log", "--json"], args].concat());
+        let rows = out.lines().map(|line| {
+            let row: Value = serde_json::from_str(line).unwrap();
+            let text = ["text", "command", "path"].map(|name| row[name].as_str());
+            let text = text.into_iter().flatten().next().unwrap();
+            let text = text.rsplit('/').next().unwrap();
+            format!("{} {text}", row["kind"].as_str().unwrap())
+        });
+        (rows.collect(), err)
+    };
+    let all = [
+        "request Fix the port",
+        "command make",
+        "file a.txt",
+        "request Try it again",
+        "command make test",
+    ];
+    for args in [
+        &["--session", &session][..],
+        &["--tag", "app#12"],
+        &["--ssh", "--session", &session],
+    ] {
+        let (found, _) = rows(args);
+        assert_eq!(found, all, "{args:?}");
+    }
+    assert_eq!(rows(&["--by", "human"]).0, [all[0], all[3]]);
+    assert_eq!(rows(&["--by", "ai"]).0, [all[1], all[2], all[4]]);
+    let (newest, err) = rows(&["--session", &session, "--limit", "2"]);
+    assert_eq!(newest, all[3..]);
+    assert_contains(&err, "3 earlier rows are not shown");
+
+    for form in [&["log"][..], &["log", "--markdown"]] {
+        let (out, err) = tool.trops(form);
+        let lines: Vec<&str> = out
+            .lines()
+            .filter(|line| line.contains("(request)"))
+            .collect();
+        assert_eq!(lines.len(), 2, "{out}");
+        assert_contains(lines[0], "(request) Fix the port");
+        assert_contains(lines[1], "(request) Try it again");
+        assert!(!err.contains("small"), "{err}");
+    }
+}
+
+#[test]
+fn a_request_is_not_unread_and_not_in_the_history_of_a_file() {
+    let tool = Tool::new();
+    tool.request("Fix the port");
+    let session = tool.log()[0].id.session.to_string();
+    tool.trops(&["tag", "--id", &session, "app#12"]);
+    tool.command("make", 0);
+    tool.write("a.txt");
+    let file = tool.host.home.path().join("a.txt");
+    let (history, _) = tool.trops(&["log", file.to_str().unwrap()]);
+    assert_contains(&history, "created");
+    assert!(!history.contains("(request)"), "{history}");
+
+    // Another session with the same tag, as after `trops on --tag app#12`.
+    let unread = || {
+        let mut other = tool.host.command(TROPS);
+        other.args(["log", "--unread", "--tag", "app#12"]);
+        other.env("TROPS_SESSION", "reader");
+        run(other, "")
+    };
+    let first = unread();
+    assert_contains(&first, "make");
+    assert!(!first.contains("(request)"), "{first}");
+    tool.request("Yes, go on");
+    assert_eq!(unread(), "");
 }
 
 #[test]
