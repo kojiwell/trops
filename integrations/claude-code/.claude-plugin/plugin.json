@@ -1,6 +1,6 @@
 {
   "name": "trops",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Records the commands and file edits of Claude Code with trops",
   "author": { "name": "kojiwell" },
   "license": "MIT"
