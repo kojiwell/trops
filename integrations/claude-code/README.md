@@ -6,6 +6,8 @@ It also has a skill, `trops-records`. With it, Claude reads what you and others 
 
 Another skill explains recorded work to you: `/trops:explain` with the ID of a record or a session, a range such as `k7m2q9x4-[3-8]`, or a tag. It opens long commands into readable steps, and says what they changed.
 
+`/trops:requests` lists what you asked Claude for. The plugin marks where each request begins. What you wrote is only kept if you turn that on in the settings of trops.
+
 Install trops and run `trops setup` first. Then:
 
 ```sh

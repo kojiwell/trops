@@ -113,7 +113,11 @@ pub fn select_from<'a>(
                     _ => vec![(record, file)],
                 },
                 Details::Note(_) => Vec::new(),
-                Details::Session(_) | Details::Output(_) | Details::Tag(_) => continue,
+                // Requests have a list of their own.
+                Details::Session(_)
+                | Details::Output(_)
+                | Details::Tag(_)
+                | Details::Request(_) => continue,
             };
             let tags = changes.tags_of(record);
             let is_wanted = |tag: &String| filter.tags.contains(tag);

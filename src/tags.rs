@@ -254,7 +254,10 @@ pub fn tags_of_all<'a>(
 ) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     for record in records {
-        if matches!(record.details, Details::Session(_) | Details::Tag(_)) {
+        if matches!(
+            record.details,
+            Details::Session(_) | Details::Tag(_) | Details::Request(_)
+        ) {
             continue;
         }
         for tag in changes.tags_of(record) {

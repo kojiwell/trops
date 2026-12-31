@@ -13,7 +13,7 @@ Every record has these fields:
 | `v` | format version |
 | `id` | session ID and a number that goes up by one, such as `k7m2q9x4-2` |
 | `time` | UTC, [with milliseconds](#the-time-of-a-record); shown in local time |
-| `kind` | `session`, `command`, `file`, `output`, `note` or `tag` |
+| `kind` | `session`, `command`, `file`, `output`, `note`, `tag` or `request` |
 | `actor` | who did it: a human, or an AI and which tool |
 | `tags` | the tags set at that moment |
 
@@ -27,6 +27,17 @@ Each kind adds its own fields. `of` points to another record, or to a whole sess
 | `output` | content ID, size, bytes left out, number of masked values |
 | `note` | text |
 | `tag` | tags added to an earlier record or session (`add`) or taken off (`remove`), and for a session the last record that this is about (`through`) |
+| `request` | the first line of a request to an AI (`text`), if it is kept |
+
+### Where a request to an AI begins
+
+A record of the kind `request` is a mark: a person has sent a request to an AI tool. It is in the log of the AI's session, but its actor is the person. All records up to the next mark belong to this request.
+
+```json
+{"v":1,"id":"p3w8d5nh-12","time":"2026-12-24T01:20:00Z","kind":"request","actor":{"type":"human"},"tags":["app#12"],"text":"Fix the port"}
+```
+
+`text` is the first line of the request, and only there if [the settings](commands.md#the-text-of-a-request) say so. Versions up to 1.0.0-alpha.16 do not know this kind. They leave the mark out, and say that lines could not be read.
 
 ### The time of a record
 

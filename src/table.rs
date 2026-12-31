@@ -352,6 +352,10 @@ pub(crate) fn needs_hosts(rows: &[Row]) -> bool {
 }
 
 pub(crate) fn differs<T: PartialEq>(rows: &[Row], value: impl Fn(&Row) -> T) -> bool {
+    differs_in(rows, value)
+}
+
+pub(crate) fn differs_in<R, T: PartialEq>(rows: &[R], value: impl Fn(&R) -> T) -> bool {
     let mut values = rows.iter().map(value);
     let first = values.next();
     values.any(|value| Some(value) != first)

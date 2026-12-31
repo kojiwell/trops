@@ -34,6 +34,7 @@ use trops::record::{
     self, Actor, Change, Details, Output, RecordId, Session, SessionId, Skipped, Target,
 };
 use trops::removed::{self, Item, Removed, place_of};
+use trops::requests;
 use trops::root::{Name, Root};
 use trops::running;
 use trops::session::SessionError;
@@ -500,6 +501,12 @@ struct LogOptions {
     /// work of this session. What is shown counts as read.
     #[arg(long, conflicts_with_all = ["session", "host", "by", "since"])]
     unread: bool,
+    /// The requests to AI tools instead, and how much was done for each
+    ///
+    /// The first line of a request is only shown if it was kept. This is a
+    /// setting in config.toml.
+    #[arg(long, conflicts_with_all = ["file", "interactive", "by", "all", "unread", "markdown"])]
+    requests: bool,
     /// Print a table for an issue or a document
     #[arg(long, conflicts_with = "json")]
     markdown: bool,
@@ -1054,6 +1061,14 @@ fn claude_code_hook() {
         if !call.is_start() && !dir.config().exists() {
             return Ok(());
         }
+        // Without a message: nothing may stand in the way of the request, and the
+        // next command has the same problem and says so.
+        if call.is_request() {
+            if let Ok(parent) = shell_session() {
+                let _ = call.record_request(&dir, parent.as_ref());
+            }
+            return Ok(());
+        }
         let result = || -> Result<(), Box<dyn Error>> {
             let session = call.session(&dir, shell_session()?.as_ref())?;
             if !call.is_start() {
@@ -1524,6 +1539,9 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         },
         all: options.all,
     };
+    if options.requests {
+        return print_requests(&logs, &filter, zone, form);
+    }
     let view = view::select(&logs, &filter);
     print_rows(&logs, &view.rows, zone, form)?;
     if is_by_current_tags {
@@ -1589,6 +1607,33 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         }
     }
     warn_of_unreadable(&logs);
+    Ok(())
+}
+
+/// The usual limit counts here too. A request is much more than a row, so it
+/// goes back far enough.
+fn print_requests(
+    logs: &[Log],
+    filter: &Filter,
+    zone: TimeZone,
+    form: Form,
+) -> Result<(), Box<dyn Error>> {
+    let (requests, earlier) = requests::select(logs, filter);
+    if requests.is_empty() {
+        errln!("No requests to an AI tool were recorded there.");
+    } else if matches!(form, Form::Json) {
+        print(&requests::json(&requests, &zone)?)?;
+    } else {
+        print(&requests::table(&requests, &table_style(logs, zone)?))?;
+    }
+    match earlier {
+        0 => {}
+        1 => errln!("One earlier request is not shown. Use --limit <NUMBER> to see more."),
+        earlier => {
+            errln!("{earlier} earlier requests are not shown. Use --limit <NUMBER> to see more.")
+        }
+    }
+    warn_of_unreadable(logs);
     Ok(())
 }
 
@@ -1961,6 +2006,15 @@ impl Form {
     }
 }
 
+fn table_style(logs: &[Log], zone: TimeZone) -> Result<Style, Box<dyn Error>> {
+    Ok(Style {
+        width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
+        zone,
+        now: session::now(),
+        near: current_session()?.or_else(|| history::newest(logs)),
+    })
+}
+
 fn print_rows(
     logs: &[Log],
     rows: &[Row],
@@ -1971,16 +2025,8 @@ fn print_rows(
         errln!("Nothing to show.");
         return Ok(());
     }
-    let style = |zone| -> Result<Style, Box<dyn Error>> {
-        Ok(Style {
-            width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
-            zone,
-            now: session::now(),
-            near: current_session()?.or_else(|| history::newest(logs)),
-        })
-    };
     match form {
-        Form::Table => print(&table(rows, &style(zone)?))?,
+        Form::Table => print(&table(rows, &table_style(logs, zone)?))?,
         Form::Json => {
             let no_diff = |_: &_| Ok::<_, serde_json::Error>(None);
             print(&export::json(rows, no_diff, |_| Ok(None))?)?;
@@ -1992,7 +2038,7 @@ fn print_rows(
                 let text = show::record(logs, &rows[row], &dir, &show_style, true);
                 text.unwrap_or_else(|error| format!("trops: {error}"))
             };
-            let lines = lines_to_choose(rows, &style(zone)?);
+            let lines = lines_to_choose(rows, &table_style(logs, zone)?);
             browse::browse(lines, from_first, show_style.colours, details)?;
         }
     }

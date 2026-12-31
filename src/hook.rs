@@ -9,12 +9,13 @@ use serde::Deserialize;
 
 use crate::add::{AddError, add_with};
 use crate::changes::{Changes, ChangesError, Key, rules_of};
-use crate::config::TropsDir;
+use crate::config::{Config, TropsDir};
 use crate::deletion;
 use crate::files::full_path;
 use crate::output::{self, OutputError};
 use crate::record::{Command, SessionId};
 use crate::removed::Removed;
+use crate::requests;
 use crate::session::{self, SessionError};
 
 #[derive(Debug, thiserror::Error)]
@@ -163,6 +164,12 @@ pub struct ClaudeCode {
     #[serde(default)]
     is_interrupt: bool,
     duration_ms: Option<u64>,
+    /// What was sent to the AI. Any value, so that an error never quotes it.
+    #[serde(default)]
+    prompt: serde_json::Value,
+    /// Only in a subagent.
+    #[serde(default)]
+    agent_id: serde_json::Value,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -204,6 +211,29 @@ impl ClaudeCode {
     /// `false` if the same conversation goes on, for example after `/compact`.
     pub fn is_new_start(&self) -> bool {
         self.is_start() && !matches!(&*self.source, "compact" | "clear")
+    }
+
+    pub fn is_request(&self) -> bool {
+        self.event == "UserPromptSubmit"
+    }
+
+    /// Marks where a request begins. Its text is only kept, or used for anything
+    /// at all, if the settings say so.
+    pub fn record_request(
+        &self,
+        dir: &TropsDir,
+        parent: Option<&SessionId>,
+    ) -> Result<(), HookError> {
+        let prompt = self.prompt.as_str().unwrap_or_default();
+        if !self.agent_id.is_null() || !requests::is_from_a_person(prompt) {
+            return Ok(());
+        }
+        let session = self.session(dir, parent)?;
+        let config = Config::read(&dir.config());
+        let is_kept = config.is_ok_and(|config| config.requests.first_line);
+        let text = is_kept.then(|| requests::first_line(prompt)).flatten();
+        session::request(dir, session, text)?;
+        Ok(())
     }
 
     /// After it, nothing else will tell the user about a problem.

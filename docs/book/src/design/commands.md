@@ -83,6 +83,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops tag '<tag>'` | Tag the work from now on; `--add '<tag>'` keeps the other tags, `--remove '<tag>'` and `--clear` take tags off, `--id <id>` is for an earlier record or session |
 | `trops log` | Show the work with the current tag as a table, or without a tag, this session and what is connected to it |
 | `trops log -i` | [Choose a row](#choosing-a-row-on-the-whole-screen-decided) on the whole screen, and see its details |
+| `trops log --requests` | List [the requests to an AI](#the-requests-to-an-ai-decided), and how much was done for each |
 | `trops files` | List the files that were recorded; `trops files .` those below this directory, `--host <host>` those of another host |
 | `trops files --check` | List the recorded files that are different now, or gone |
 | `trops log <file>` | Show the history of one file |
@@ -102,7 +103,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops record-file <file>` | Used by hooks and editors: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
-Options for `trops log`: `--tag`, `--session`, `--this-session`, `--ssh`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json`, `--unread` and `--interactive` (`-i`). `trops show` also takes `--json`.
+Options for `trops log`: `--tag`, `--session`, `--this-session`, `--ssh`, `--host`, `--by`, `--since`, `--limit`, `--all`, `--markdown`, `--json`, `--unread`, `--requests` and `--interactive` (`-i`). `trops show` also takes `--json`.
 
 ## Keeping the output of a command
 
@@ -425,6 +426,42 @@ The sessions keep an ID of their own on each host. With one ID for all, two host
 | `--by human`, `--by ai` | the work of people, or that of AI tools |
 | `--since <time>` | work since then: `30m`, `2h`, `3d`, `1w`, `10:00` (today), `2026-12-24` or `'2026-12-24 10:00'` |
 | `--limit 20` | the newest 20 rows; a command and its files are one row |
+
+### The requests to an AI (Decided)
+
+One session of an AI can hold many requests over several days. A mark in its log says where each one begins, so that the work for one request can be found and explained:
+
+```console
+$ trops log --requests
+TIME      ID   COMMANDS       FILES  REQUEST
+10:02:11  120  12 (1 failed)  3      Fix the port
+10:20:45  141  0              0      Yes, go on
+10:21:30  142  4              1      (text not kept)
+```
+
+- **What belongs to a request:** all records from its mark up to the next one, by their number. Work in the background that goes on during the next request counts for that one.
+- **The ID of the mark stands for the request.** `trops show 120` also says which record is its last one. `/trops:explain` of the plugin takes this ID.
+- **Which requests:** the same choice as for the rows, also with `--session`, `--tag`, `--host`, `--since` and `--limit`. A request has the tags of its mark and of what was done for it. `--json` adds the last record (`through`) and the counts.
+- **Not in the usual list:** the marks are no work, so `trops log` stays as it is, and so does what is unread.
+- **Every request gets a mark,** also a short one such as "yes, go on". trops does not decide what belongs together. The skill `/trops:requests` does that when it shows the list.
+- **Not a request:** what comes from a subagent, a command in the background or another session. Claude Code sends these in the same way, and trops knows them by how they begin. It cannot tell a task that was started by a schedule from a request of a person, so that one gets a mark too.
+- **Never in the way:** if the mark cannot be written, the request goes on, and nothing is said. The next command has the same problem and says so.
+
+The marks come from the plugin for Claude Code, since version 0.3.0. A new session for each request was rejected: tags and what is unread belong to a session, and short answers would make many tiny ones.
+
+#### The text of a request
+
+By default, only the mark is recorded. The text can be private, and others can read it if the records are shared. To keep the first line of later requests, add this to `config.toml`:
+
+```toml
+[requests]
+first_line = true
+```
+
+- **Masked** like a command, and cut after 200 characters. This cannot catch every secret.
+- **Pasted text is left out,** if Claude Code marks it as pasted. A short text can look as if it was typed, and then its first line is kept. If the request has nothing else, no text is kept.
+- **If a request begins with a tag** such as `<name>`, no text is kept, because an editor can add a file or a selection in this way.
+- Versions up to 1.0.0-alpha.16 do not know this setting, and refuse a `config.toml` with it.
 
 ### Work of an AI without a tag
 

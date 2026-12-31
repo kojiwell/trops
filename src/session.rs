@@ -10,7 +10,7 @@ use crate::config::TropsDir;
 use crate::git;
 use crate::mask::mask;
 use crate::passed_on::PassedOn;
-use crate::record::{Actor, Command, Details, Note, RecordId, Session, SessionId};
+use crate::record::{Actor, Command, Details, Note, RecordId, Request, Session, SessionId};
 use crate::root::{Name, Root};
 use crate::session_log::{self, Entry, LogError, SessionLog};
 use crate::setup::{SetupError, existing_root};
@@ -106,6 +106,10 @@ pub fn of_tool(
         path: path.clone(),
         source,
     };
+    // A sync can hold the lock for a while, and usually nothing is to be started.
+    if let Some(id) = find_of_tool(dir, tool, tool_session)? {
+        return Ok(id);
+    }
     // Two hooks can run at the same time, but there must be one session.
     let _lock = git::lock(dir).map_err(io)?;
     if let Some(id) = find_of_tool(dir, tool, tool_session)? {
@@ -172,6 +176,15 @@ pub fn note(
     }
     let details = Details::Note(Note { text: masked.text });
     Ok((append(dir, id, actor, details)?, masked.count))
+}
+
+/// Marks where a request of a person begins, in the session of the AI.
+pub fn request(
+    dir: &TropsDir,
+    id: SessionId,
+    text: Option<String>,
+) -> Result<RecordId, SessionError> {
+    append(dir, id, Actor::Human, Details::Request(Request { text }))
 }
 
 /// Where the files of this session are stored.

@@ -119,6 +119,7 @@ trops show 5
 | `trops log --this-session` | Show only this session |
 | `trops log --tag 'app#12'` | Show the work with this tag from all sessions, and from all hosts that share their records |
 | `trops log --since 2h` | Show the work of the last two hours from all sessions |
+| `trops log --requests` | List [your requests to an AI](docs/book/src/ai-tools.md#find-an-earlier-request), and how much was done for each |
 | `trops log --markdown` | Print the table for an issue or a document |
 | `trops show <record>` | Show one record, with the diffs of its files |
 | `trops show <file>` | Show what is in the version that was recorded last. `trops show <file> <version>` shows an older one from its history. With `--host <host>`, it is one that another host has recorded and shared |

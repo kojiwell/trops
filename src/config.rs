@@ -222,6 +222,8 @@ pub struct Config {
     pub sync: SyncSettings,
     #[serde(default)]
     pub tags: TagSettings,
+    #[serde(default)]
+    pub requests: RequestSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -270,6 +272,14 @@ impl Default for TagSettings {
     fn default() -> Self {
         Self { in_commits: true }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RequestSettings {
+    /// Keep the first line of each request to an AI tool. It can be private, and
+    /// other hosts get it if the records are shared.
+    pub first_line: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -335,6 +345,12 @@ automatic = true
 # front of both lines. Versions up to 1.0.0-alpha.9 do not know them.
 # [tags]
 # in_commits = false
+
+# Where a request to an AI tool begins is recorded, but not what it says. To keep
+# its first line, remove the # in front of both lines. If you share your records,
+# others can read it. Versions up to 1.0.0-alpha.16 do not know these lines.
+# [requests]
+# first_line = true
 "#
         )
     }
