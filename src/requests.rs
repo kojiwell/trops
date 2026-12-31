@@ -9,15 +9,21 @@ use std::collections::HashSet;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
+use crate::command_line::is_small;
 use crate::history::Log;
 use crate::mask::mask;
 use crate::record::{Details, Record, RecordId, Session};
-use crate::table::{Style, Times, clean, differs_in, has_users, lines, widest};
+use crate::table::{Style, Times, clean, differs_in, has_users, label, lines, widest};
 use crate::tags::Changes;
 use crate::view::{Filter, order};
 
-/// How many characters of the first line are kept.
+/// How many characters of the first line are kept. A request that was dictated is
+/// often one very long line.
 const LONGEST: usize = 200;
+/// For a short look at what was done, without opening each record: how many
+/// commands and files are named, and how much of each text.
+const NAMED: usize = 3;
+const SHORT: usize = 150;
 /// Around a text that Claude Code knows to be pasted.
 const PASTED: &str = "pasted_content";
 /// How a message begins that no person has sent: the report of a subagent or of
@@ -51,10 +57,15 @@ pub fn first_line(prompt: &str) -> Option<String> {
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())?;
-    Some(match line.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line.to_owned(),
-    })
+    Some(cut(line, LONGEST))
+}
+
+/// At most this many characters, with a mark if something is missing.
+fn cut(text: &str, longest: usize) -> String {
+    match text.char_indices().nth(longest) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
 }
 
 fn without_pasted(prompt: &str) -> String {
@@ -93,6 +104,10 @@ pub struct Request<'a> {
     /// How many different files were changed.
     pub files: usize,
     pub notes: usize,
+    /// The first ones that are not small.
+    first_commands: Vec<&'a str>,
+    first_files: Vec<&'a str>,
+    last_note: Option<&'a str>,
 }
 
 /// The requests in this log, the oldest one first.
@@ -113,6 +128,9 @@ fn of_log<'a>(log: &'a Log, changes: &Changes) -> Vec<Request<'a>> {
                 failed: 0,
                 files: 0,
                 notes: 0,
+                first_commands: Vec::new(),
+                first_files: Vec::new(),
+                last_note: None,
             });
         }
         // What came before the first request belongs to none.
@@ -124,12 +142,20 @@ fn of_log<'a>(log: &'a Log, changes: &Changes) -> Vec<Request<'a>> {
             Details::Command(command) => {
                 request.commands += 1;
                 request.failed += usize::from(command.exit != 0);
+                if request.first_commands.len() < NAMED && !is_small(&command.command) {
+                    request.first_commands.push(&command.command);
+                }
             }
             Details::File(file) => {
-                paths.insert(&file.path);
+                if paths.insert(&file.path) && request.first_files.len() < NAMED {
+                    request.first_files.push(&file.path);
+                }
                 request.files = paths.len();
             }
-            Details::Note(_) => request.notes += 1,
+            Details::Note(note) => {
+                request.notes += 1;
+                request.last_note = Some(&note.text);
+            }
             // It has the tags of the one who gave them.
             Details::Session(_) | Details::Tag(_) => continue,
             Details::Request(_) | Details::Output(_) => {}
@@ -223,9 +249,7 @@ pub fn table(requests: &[Request], style: &Style) -> String {
     }
     add("COMMANDS", &|request| request.shown_commands());
     add("FILES", &|request| request.files.to_string());
-    add("REQUEST", &|request| {
-        request.text.unwrap_or("(text not kept)").to_owned()
-    });
+    add("REQUEST", &|request| label(request.text));
     // The last one can be cut.
     let widths: Vec<usize> = heads
         .iter()
@@ -255,6 +279,12 @@ pub fn json(requests: &[Request], zone: &TimeZone) -> Result<String, serde_json:
         failed: usize,
         files: usize,
         notes: usize,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        first_commands: Vec<String>,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        first_files: &'a [&'a str],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_note: Option<String>,
     }
 
     let mut lines = String::new();
@@ -274,6 +304,13 @@ pub fn json(requests: &[Request], zone: &TimeZone) -> Result<String, serde_json:
             failed: request.failed,
             files: request.files,
             notes: request.notes,
+            first_commands: request
+                .first_commands
+                .iter()
+                .map(|line| cut(line, SHORT))
+                .collect(),
+            first_files: &request.first_files,
+            last_note: request.last_note.map(|text| cut(text, SHORT)),
         })?;
         lines.push('\n');
     }
@@ -324,6 +361,11 @@ mod tests {
         let long = "あ".repeat(LONGEST);
         assert_eq!(first_line(&long).unwrap(), long);
         assert_eq!(first_line(&format!("{long}b")).unwrap(), format!("{long}…"));
+        // A secret at the place of the cut is masked as a whole before.
+        let start = "a".repeat(LONGEST - "a --password hunt".len());
+        let line = first_line(&format!("{start} --password hunter2abc and more")).unwrap();
+        assert!(!line.contains("hunt"), "{line}");
+        assert_eq!(line.chars().count(), LONGEST + 1);
         let key = "-----BEGIN PRIVATE KEY-----\nabcd\n-----END PRIVATE KEY-----";
         assert_eq!(first_line(key).unwrap(), "[masked]");
     }

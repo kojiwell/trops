@@ -171,9 +171,9 @@ fn a_request_is_everything_up_to_the_next_one() {
     assert_eq!(
         rows[1..],
         [
-            "3   2 (1 failed)  2      Fix the port",
-            "9   0             0      Yes, go on",
-            "10  1             0      Restart it with --password [masked]",
+            "3   2 (1 failed)  2      (request) Fix the port",
+            "9   0             0      (request) Yes, go on",
+            "10  1             0      (request) Restart it with --password [masked]",
         ],
         "{out}"
     );
@@ -187,6 +187,14 @@ fn a_request_is_everything_up_to_the_next_one() {
     assert_eq!(requests[0]["through"], format!("{session}-8"));
     assert_eq!(requests[0]["text"], "Fix the port");
     assert_eq!(requests[0]["failed"], 1);
+    // Enough for a short look, without the small ones.
+    assert_eq!(requests[0]["first_commands"], json!(["make"]));
+    let home = tool.host.home.path();
+    assert_eq!(
+        requests[0]["first_files"],
+        json!([home.join("a"), home.join("b")])
+    );
+    assert!(requests[1].get("first_commands").is_none());
     assert_eq!(requests[1]["through"], format!("{session}-9"));
     assert_eq!(requests[2]["through"], format!("{session}-11"));
 
@@ -220,7 +228,7 @@ fn without_the_setting_the_text_is_kept_nowhere() {
     tool.command("make", 0);
     assert_eq!(tool.texts(), [None]);
     let (out, _) = tool.trops(&["log", "--requests"]);
-    assert_contains(&out, "(text not kept)");
+    assert!(out.ends_with("  (request)\n"), "{out}");
     assert!(tool.json(&[])[0].get("text").is_none());
     let (out, _) = tool.trops(&["show", "2"]);
     assert_contains(&out, "Request:   (text not kept)\n");
@@ -247,6 +255,23 @@ fn only_the_first_line_is_kept_with_a_new_setup() {
     let texts = [Some("Kangaroo".into()), None, Some("What is this?".into())];
     assert_eq!(tool.texts(), texts);
     assert!(!is_anywhere(&tool.host.dir(), "Wombat"));
+}
+
+#[test]
+fn a_long_line_is_masked_and_then_cut() {
+    let tool = Tool::new();
+    // The secret begins before the 200th character, and ends after it.
+    let start = "ポートを直して ".repeat(23) + "あ --password ";
+    assert!((185..200).contains(&start.chars().count()));
+    let secret = "Wombat".repeat(10);
+    tool.request(&format!("{start}{secret} とにかく動くようにして"));
+    let text = tool.texts().remove(0).unwrap();
+    assert_eq!(text.chars().count(), 201);
+    assert!(text.starts_with(&start) && text.ends_with('…'), "{text}");
+    assert!(!is_anywhere(&tool.host.dir(), "Wombat"));
+    // The list has it as it was kept.
+    assert_eq!(tool.json(&[])[0]["text"], text);
+    assert_contains(&tool.trops(&["log", "--requests"]).0, &text);
 }
 
 #[test]

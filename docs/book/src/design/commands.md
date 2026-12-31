@@ -434,14 +434,15 @@ One session of an AI can hold many requests over several days. A mark in its log
 ```console
 $ trops log --requests
 TIME      ID   COMMANDS       FILES  REQUEST
-10:02:11  120  12 (1 failed)  3      Fix the port
-10:20:45  141  0              0      Yes, go on
-10:21:30  142  4              1      (text not kept)
+10:02:11  120  12 (1 failed)  3      (request) Fix the port
+10:20:45  141  0              0      (request) Yes, go on
+10:21:30  142  4              1      (request)
 ```
 
 - **What belongs to a request:** all records from its mark up to the next one, by their number. Work in the background that goes on during the next request counts for that one.
 - **The ID of the mark stands for the request.** `trops show 120` also says which record is its last one. `/trops:explain` of the plugin takes this ID.
-- **Which requests:** the same choice as for the rows, also with `--session`, `--tag`, `--host`, `--since` and `--limit`. A request has the tags of its mark and of what was done for it. `--json` adds the last record (`through`) and the counts.
+- **Which requests:** the same choice as for the rows, also with `--session`, `--tag`, `--host`, `--since` and `--limit`. A request has the tags of its mark and of what was done for it. `--json` adds the last record (`through`), the counts, and for a short look the first commands and files and the last note.
+- **The label `(request)`** is the same in every language, like `(note)`. If nothing follows it, the words were not kept.
 - **Not in the usual list:** the marks are no work, so `trops log` stays as it is, and so does what is unread.
 - **Every request gets a mark,** also a short one such as "yes, go on". trops does not decide what belongs together. The skill `/trops:requests` does that when it shows the list.
 - **Not a request:** what comes from a subagent, a command in the background or another session. Claude Code sends these in the same way, and trops knows them by how they begin. It cannot tell a task that was started by a schedule from a request of a person, so that one gets a mark too.
@@ -464,10 +465,22 @@ first_line = true
 
 What is kept:
 
-- **Masked** like a command, and cut after 200 characters. This cannot catch every secret.
+- **The words as they were written,** also with slips of typing or dictation. `trops log --requests` shows them like this.
+- **Masked** like a command. This cannot catch every secret.
+- **At most 200 characters,** because a request that was dictated is often one very long line. The secrets are masked before it is cut. A `…` at the end says that something is missing.
 - **Pasted text is left out,** if Claude Code marks it as pasted. A short text can look as if it was typed, and then its first line is kept. If the request has nothing else, no text is kept.
 - **If a request begins with a tag** such as `<name>`, no text is kept, because an editor can add a file or a selection in this way.
 - Versions up to 1.0.0-alpha.16 do not know this setting, and refuse a `config.toml` with it.
+
+#### Summaries are made when they are read
+
+The words of a request are often not what one wants to read later. So `/trops:requests` shows its point in one short line, from the words and from what was done. trops itself writes no summary, and neither it nor the hook calls an AI:
+
+- **A wrong summary could not be repaired** without the original words. They stay in the record, and the skill shows them when asked.
+- **What was done is only known afterwards.** "Yes, go on" says nothing before that.
+- **There is no cost for each request,** and nothing to wait for.
+
+The skill says that the lines are summaries by the AI, and marks what is a guess. It saves nothing. Keeping the summaries is left for later.
 
 ### Work of an AI without a tag
 

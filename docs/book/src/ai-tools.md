@@ -62,9 +62,11 @@ Claude lists what is new with this tag, opens the records that it needs, and goe
 /trops:explain k7m2q9x4-120  this request
 ```
 
-`trops log --requests` shows the same list in your shell.
+Claude sums up each request in one short line, from your words and from what was done, and puts answers such as "yes, go on" together with the request before them. These lines are made when you ask for the list, and are not saved. Ask for the original words to see what you wrote.
 
-**A new setup keeps the first line of each request.** Passwords and tokens in it are masked, as in a command, but this cannot catch everything. **If you share your records, others can read these lines.** To turn it off, change this in `config.toml`, in the directory that `trops status` shows:
+`trops log --requests` shows the list in your shell, with the original words.
+
+**A new setup keeps the first line of each request,** as you wrote it, up to 200 characters. Passwords and tokens in it are masked, as in a command, but this cannot catch everything. **If you share your records, others can read these lines.** To turn it off, change this in `config.toml`, in the directory that `trops status` shows:
 
 ```toml
 [requests]

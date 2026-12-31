@@ -211,7 +211,16 @@ pub(crate) fn what(row: &Row) -> String {
         Details::Command(command) => command.command.clone(),
         Details::Note(note) => format!("(note) {}", note.text),
         Details::File(_) => "(file)".to_owned(),
+        Details::Request(request) => label(request.text.as_deref()),
         _ => String::new(),
+    }
+}
+
+/// A request, also one whose words were not kept.
+pub(crate) fn label(request: Option<&str>) -> String {
+    match request {
+        Some(text) => format!("(request) {text}"),
+        None => "(request)".to_owned(),
     }
 }
 

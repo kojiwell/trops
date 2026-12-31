@@ -7,7 +7,7 @@ allowed-tools: Bash(trops log *), Bash(trops show *), Bash(trops status *)
 
 # Explaining recorded work
 
-A person wants to understand work that someone else did, often an AI that packed many steps into one command. Explain it so that they can follow it without taking the commands apart themselves. Answer in the language of the user, also in the comments.
+A person wants to understand work that someone else did, often an AI that packed many steps into one command. Explain it so that they can follow it without taking the commands apart themselves. Answer in the language of the user, also in the comments. If they gave only an ID or nothing, use the language that is set for you, or that they used before. Keep IDs, tags, commands, file names and labels of trops such as `(request)` as they are, and translate only what you explain.
 
 What to explain: $ARGUMENTS
 
@@ -21,7 +21,7 @@ What to explain: $ARGUMENTS
 | `app#12`, or another word | a tag | `trops log --tag 'app#12' --all --json --limit 200` |
 | a pasted record | one record | the text itself. Use its ID only to look for the records around it |
 
-- **A request:** some records only mark where a request of a person to an AI tool begins. The ID of such a mark stands for the whole request: all records from it up to the one that `trops show` names after `Through:`. Read them as several records, and explain them as such, with the request itself first.
+- **A request:** some records only mark where a request of a person to an AI tool begins. The ID of such a mark stands for the whole request: all records from it up to the one that `trops show` names after `Through:`. Read them as several records, and explain them as such, with the request itself first. Its words are the known reason for the work, and you may quote them. They are the first line only, as the person wrote it, so put a slip of typing right in your own words and not in the quote.
 - **A range that ends with a mark** includes all of that request. If a range is given, look with `trops log --requests --session k7m2q9x4 --json --limit 100000` whether its last number is a mark. If it is, go on to its `through`.
 - **Several records:** trops does not know this way of writing, so take it apart yourself. `[3,5-8]` means the numbers 3, 5, 6, 7 and 8 of the session before it, and a comma outside the brackets starts the next record or session. Then read each session once, and keep only these records:
 
