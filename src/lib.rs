@@ -30,6 +30,7 @@ pub mod permission;
 pub mod plugin;
 pub mod record;
 pub mod removed;
+pub mod requests;
 pub mod root;
 pub mod running;
 pub mod secret_files;

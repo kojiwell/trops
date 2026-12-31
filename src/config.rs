@@ -222,6 +222,8 @@ pub struct Config {
     pub sync: SyncSettings,
     #[serde(default)]
     pub tags: TagSettings,
+    #[serde(default)]
+    pub requests: RequestSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -270,6 +272,15 @@ impl Default for TagSettings {
     fn default() -> Self {
         Self { in_commits: true }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RequestSettings {
+    /// Keep the first line of each request to an AI tool. A new setup writes that
+    /// it is on. Without the setting it is off: whoever shared records before
+    /// there were requests has not agreed to share these too.
+    pub first_line: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -335,6 +346,13 @@ automatic = true
 # front of both lines. Versions up to 1.0.0-alpha.9 do not know them.
 # [tags]
 # in_commits = false
+
+[requests]
+# Keep the first line of each request to an AI tool, so that you can find it
+# again. Passwords and tokens in it are masked, but not every one is found, and
+# others can read it if you share your records. With false, only the time is
+# kept. Versions up to 1.0.0-alpha.16 do not know this section.
+first_line = true
 "#
         )
     }

@@ -211,7 +211,16 @@ pub(crate) fn what(row: &Row) -> String {
         Details::Command(command) => command.command.clone(),
         Details::Note(note) => format!("(note) {}", note.text),
         Details::File(_) => "(file)".to_owned(),
+        Details::Request(request) => label(request.text.as_deref()),
         _ => String::new(),
+    }
+}
+
+/// A request, also one whose words were not kept.
+pub(crate) fn label(request: Option<&str>) -> String {
+    match request {
+        Some(text) => format!("(request) {text}"),
+        None => "(request)".to_owned(),
     }
 }
 
@@ -352,6 +361,10 @@ pub(crate) fn needs_hosts(rows: &[Row]) -> bool {
 }
 
 pub(crate) fn differs<T: PartialEq>(rows: &[Row], value: impl Fn(&Row) -> T) -> bool {
+    differs_in(rows, value)
+}
+
+pub(crate) fn differs_in<R, T: PartialEq>(rows: &[R], value: impl Fn(&R) -> T) -> bool {
     let mut values = rows.iter().map(value);
     let first = values.next();
     values.any(|value| Some(value) != first)

@@ -282,6 +282,15 @@ pub struct Note {
     pub text: String,
 }
 
+/// Where a request of a person to an AI tool begins. All that follows in this
+/// log belongs to it, up to the next one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Request {
+    /// Its first line. Only kept if the settings say so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
 /// Adds tags to something that was recorded earlier, or takes them off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tag {
@@ -323,6 +332,7 @@ pub enum Details {
     Output(Output),
     Note(Note),
     Tag(Tag),
+    Request(Request),
 }
 
 impl Details {
@@ -334,6 +344,7 @@ impl Details {
             Self::Output(_) => "output",
             Self::Note(_) => "note",
             Self::Tag(_) => "tag",
+            Self::Request(_) => "request",
         }
     }
 }
@@ -405,6 +416,7 @@ impl<'de> Deserialize<'de> for Record {
             "output" => details(line, Details::Output),
             "note" => details(line, Details::Note),
             "tag" => details(line, Details::Tag),
+            "request" => details(line, Details::Request),
             other => Err(D::Error::custom(format!("unknown kind {other:?}"))),
         }?;
         Ok(Self {

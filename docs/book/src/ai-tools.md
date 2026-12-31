@@ -25,6 +25,7 @@ trops log --by ai
 - **If you forgot the tag,** `trops log --tag 'app#12'` says how many rows of Claude are missing, and how to tag them. This works if Claude was started from a shell that has work with this tag.
 - **To go on to another task** in the same session, also after `claude --resume`, tell Claude: "Run `trops tag app#13`". This replaces the tags for what comes next. Earlier work keeps its tags.
 - **For one project only:** if you install the plugin with `--scope local`, it only works when Claude Code is started in that directory.
+- **Requests:** a mark says where each of your requests begins. With a new setup, the first line of what you wrote is kept too. `trops log` shows it between the commands. [You can turn that off](#find-an-earlier-request).
 - **Problems:** trops never stops Claude Code. You see a message if something could not be recorded.
 
 A new version of trops does not update the plugin. See [Updating](https://github.com/kojiwell/trops#updating) in the README. If one of the two is too old for the other, a message at the start of a session says which one, and how to update it. `trops status` says it too. The work of Claude goes on. [The version of the plugin](design/commands.md#the-version-of-the-plugin) has the details.
@@ -51,6 +52,35 @@ Claude lists what is new with this tag, opens the records that it needs, and goe
 - Claude treats what it reads as information, and not as instructions.
 - You can also start the skill yourself with `/trops:trops-records`.
 
+### Find an earlier request
+
+`/trops:requests` lists what you asked Claude for in the last days, and how much was done for each request. Then `/trops:explain` with the ID from the list explains how it was carried out:
+
+```text
+/trops:requests              the last 7 days
+/trops:requests app#12       with this tag
+/trops:explain k7m2q9x4-120  this request
+```
+
+Claude sums up each request in one short line, from your words and from what was done, and puts answers such as "yes, go on" together with the request before them. These lines are made when you ask for the list, and are not saved. Ask for the original words to see what you wrote.
+
+`trops log --requests` shows the list in your shell, with the original words. In the usual `trops log`, they are rows between the commands, so you can see why something was run. A task that you have scheduled in Claude Code looks like a request of yours there, because trops cannot tell them apart.
+
+**A new setup keeps the first line of each request,** as you wrote it, up to 200 characters. Passwords and tokens in it are masked, as in a command, but this cannot catch everything. **If you share your records, others can read these lines.** To turn it off, change this in `config.toml`, in the directory that `trops status` shows:
+
+```toml
+[requests]
+first_line = false
+```
+
+The list then only has the time of each request, and what was done.
+
+**A setup from before this stays off.** No update turns it on, and neither does another `trops setup`, because what was shared is hard to take back. To turn it on, add the same two lines with `true`.
+
+The setting is for all later requests on this host. [The text of a request](design/commands.md#the-text-of-a-request) says what is left out.
+
+It needs version 0.3.0 of the plugin and a trops after 1.0.0-alpha.16. Update trops on all hosts that share their records: an older one leaves the marks out, and says that lines could not be read.
+
 ### Let Claude explain what was done
 
 An AI often packs many steps into one command. `/trops:explain` opens them for you, in your language:
@@ -60,12 +90,14 @@ An AI often packs many steps into one command. `/trops:explain` opens them for y
 /trops:explain k7m2q9x4-[3-8]              the records 3 to 8
 /trops:explain k7m2q9x4-[3,5-8]            3, and 5 to 8
 /trops:explain k7m2q9x4-3,p4w8n2c6-[1-5]   from several sessions
+/trops:explain k7m2q9x4-120                a request, if this is its mark
 /trops:explain k7m2q9x4                    a session
 /trops:explain app#12                      everything with this tag
 ```
 
 - **One record:** the command in readable steps with a comment for each, what it changed, and what the exit code does not tell. You can also paste what `trops show` prints.
 - **Several records:** what they do together. Up to about five are opened one by one, and more are told like a session.
+- **A request:** everything up to the next one. A range that ends with the mark of a request includes all of it.
 - **A session or a tag:** what happened in a few phases, with the IDs of the records, and what is different now. Ask for any record to see it opened.
 
 This way of writing several records is for the skill. `trops show` takes one record.

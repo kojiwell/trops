@@ -16,6 +16,7 @@ use crate::history::Log;
 use crate::not_recorded;
 use crate::record::{Actor, Change, Details, FileChange, FileState, Output, RecordId, Skipped};
 use crate::removed::RemovedError;
+use crate::requests;
 use crate::root::{Name, Root};
 use crate::session_log::LogError;
 use crate::table::{File, clean};
@@ -180,6 +181,15 @@ fn record_with(
             add("Masked", Some(output.masked.to_string()));
         }
         Details::Note(note) => add("Note", Some(note.text.clone())),
+        Details::Request(request) => {
+            let text = request.text.as_deref().unwrap_or("(text not kept)");
+            add("Request", Some(text.to_owned()));
+            if let Some(request) = requests::find(logs, &record.id) {
+                add("Through", Some(request.through.to_string()));
+                add("Commands", Some(request.shown_commands()));
+                add("Files", Some(request.files.to_string()));
+            }
+        }
         Details::Tag(tag) => {
             add("Tagged", Some(tag.of.to_string()));
             add("Through", tag.through.as_ref().map(ToString::to_string));

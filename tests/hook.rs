@@ -418,7 +418,8 @@ fn the_plugin_is_complete() {
             "PostToolUse",
             "PostToolUseFailure",
             "PreToolUse",
-            "SessionStart"
+            "SessionStart",
+            "UserPromptSubmit"
         ]
     );
 }

@@ -7,7 +7,9 @@ use jiff::Timestamp;
 
 use crate::command_line::is_small;
 use crate::history::Log;
-use crate::record::{Actor, Details, FileChange, Output, Record, RecordId, Session, SessionId};
+use crate::record::{
+    Actor, Details, FileChange, Output, Record, RecordId, Request, Session, SessionId,
+};
 use crate::tags::Changes;
 
 /// What to show.
@@ -112,8 +114,12 @@ pub fn select_from<'a>(
                     Some(of) if numbers.contains(of) => continue,
                     _ => vec![(record, file)],
                 },
-                Details::Note(_) => Vec::new(),
-                Details::Session(_) | Details::Output(_) | Details::Tag(_) => continue,
+                Details::Note(_) | Details::Request(Request { text: Some(_) }) => Vec::new(),
+                // Without its words, a request is only in the list of requests.
+                Details::Session(_)
+                | Details::Output(_)
+                | Details::Tag(_)
+                | Details::Request(Request { text: None }) => continue,
             };
             let tags = changes.tags_of(record);
             let is_wanted = |tag: &String| filter.tags.contains(tag);
