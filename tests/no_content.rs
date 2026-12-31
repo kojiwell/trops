@@ -285,7 +285,7 @@ fn a_file_that_was_recorded_before() {
         !log.contains("outside trops") && !log.contains("-2\n"),
         "{log}"
     );
-    assert_contains(&works(&host, &["files"]), "/work/f (no content)\n");
+    assert_contains(&works(&host, &["files", "--all"]), "/work/f (no content)\n");
     let id = files(&host)[2].of.as_ref().unwrap().to_string();
     let show = works(&host, &["show", &id]);
     assert_contains(&show, "(modified, no content, ");

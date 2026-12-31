@@ -64,7 +64,7 @@ fn a_removed_file_is_left_alone_until_it_is_added_again() {
         let log = trops(&host, &["log", path]);
         assert_contains(&text(&log.stdout), "created");
         assert_contains(&text(&log.stderr), "This file is not recorded any more.");
-        let list = text(&trops(&host, &["files"]).stdout);
+        let list = text(&trops(&host, &["files", "--all"]).stdout);
         assert_contains(&list, "/f (not recorded any more)\n");
         assert_contains(&list, "/g\n");
         let json = text(&trops(&host, &["files", "--json", path]).stdout);
@@ -79,7 +79,7 @@ fn a_removed_file_is_left_alone_until_it_is_added_again() {
         assert_eq!(of_f.len(), 3);
         assert_eq!(of_f[1].before, of_f[0].after);
         assert_eq!(of_f[2].before, of_f[1].after);
-        assert!(!text(&trops(&host, &["files"]).stdout).contains("any more"));
+        assert!(!text(&trops(&host, &["files", "--all"]).stdout).contains("any more"));
     }
 }
 

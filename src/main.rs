@@ -20,6 +20,7 @@ use trops::add::add;
 use trops::changes::{Changes, ChangesError, Key, answer_look, rules_for_one, rules_of};
 use trops::config::{Config, TropsDir};
 use trops::deletion::{self, Plan};
+use trops::file_list::LeftOut;
 use trops::files::{Found, full_path, look};
 use trops::git::Repo;
 use trops::history::Log;
@@ -146,6 +147,10 @@ enum Command {
     /// trops does not watch them, so later changes from outside are not counted.
     /// For those below the directory that you are in: trops files .
     /// To find the files that changed since then: trops files --check
+    ///
+    /// Deleted files, those whose content is not recorded because of their
+    /// directory, such as /tmp, and those that are not recorded any more are
+    /// left out. To see them too: trops files --all
     Files {
         /// Only this file, or the files below this directory, such as . or /etc
         path: Option<PathBuf>,
@@ -173,6 +178,9 @@ enum Command {
         /// error, also if a file cannot be read.
         #[arg(long, conflicts_with = "host")]
         check: bool,
+        /// Show the files that are left out too
+        #[arg(short, long, conflicts_with = "check")]
+        all: bool,
         /// Print one JSON object on each line
         #[arg(long)]
         json: bool,
@@ -493,7 +501,7 @@ struct LogOptions {
     #[arg(long, value_name = "NUMBER")]
     limit: Option<NonZeroUsize>,
     /// Show small commands too
-    #[arg(long)]
+    #[arg(short, long)]
     all: bool,
     /// Only what this session has not read yet, the oldest first
     ///
@@ -743,6 +751,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             since,
             host,
             check,
+            all,
             json,
         } => {
             let dir = trops_dir()?;
@@ -769,10 +778,14 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 return run_check(&dir, &logs, &rows, path.as_deref(), &removed, json);
             }
             let mut parts = Vec::new();
+            let mut left_out = LeftOut::default();
             for root in &roots {
                 let of_root = |row: &&Row| versions::is_session_of(row.session, root);
                 let rows: Vec<Row> = rows.iter().filter(of_root).cloned().collect();
                 let mut files = file_list::list(&rows, path.as_deref(), &removed);
+                if !all {
+                    left_out.take_from(&mut files, path.as_deref());
+                }
                 if files.is_empty() {
                     continue;
                 }
@@ -795,10 +808,14 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 parts
                     .push(heading(host.as_ref(), &roots, root) + &file_list::table(&files, &style));
             }
-            if parts.is_empty() {
-                errln!("Nothing to show.");
-            } else {
+            let left_out = left_out.message();
+            if !parts.is_empty() {
                 print(&parts.join(if json { "" } else { "\n" }))?;
+            } else if left_out.is_none() {
+                errln!("Nothing to show.");
+            }
+            if let Some(left_out) = left_out {
+                errln!("{left_out}");
             }
             let is_shown = |log: &&Log| roots.iter().any(|root| versions::is_of(log, root));
             warn_of_unreadable(logs.iter().filter(is_shown));
