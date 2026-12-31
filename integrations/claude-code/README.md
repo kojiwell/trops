@@ -2,7 +2,7 @@
 
 This plugin records what Claude Code does with [trops](../../README.md): each command with its exit code, and each file that Claude changes, with the difference. Claude does not have to remember anything. If trops has a problem, a message says so, and the work goes on.
 
-It also has a skill, `trops-records`. With it, Claude reads what you and others have recorded, for example when it is stuck and you have run a command for it.
+It also has a skill, `trops-records`. With it, Claude reads what you and others have recorded, for example when it is stuck and you have run a command for it. The skill also tells Claude how to record the files that it changes [on another host](../../docs/book/src/ai-tools.md#when-claude-changes-files-on-another-host) with `ssh`.
 
 Another skill explains recorded work to you: `/trops:explain` with the ID of a record or a session, a range such as `k7m2q9x4-[3-8]`, or a tag. It opens long commands into readable steps, and says what they changed.
 

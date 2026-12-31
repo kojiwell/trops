@@ -52,6 +52,14 @@ Claude lists what is new with this tag, opens the records that it needs, and goe
 - Claude treats what it reads as information, and not as instructions.
 - You can also start the skill yourself with `/trops:trops-records`.
 
+### When Claude changes files on another host
+
+Claude usually changes another host with `ssh host2 '…'`. trops here records the command, and trops on host2 notices nothing. Since version 0.3.1 of the plugin, the same skill tells Claude to record the changed files on host2, if trops is set up there. They get a session of Claude on that host, with the same tag.
+
+- **Only the files that Claude names are recorded,** and only if it uses the skill. If you see that it does not, ask for it: "Record the files that you change on host2 with trops."
+- **The two sessions are not linked.** After a sync, the tag finds both: `trops log --tag 'app#12'`.
+- **If trops is missing or not set up there,** the change is made all the same, and Claude tells you that it was not recorded.
+
 ### Find an earlier request
 
 `/trops:requests` lists what you asked Claude for in the last days, and how much was done for each request. Then `/trops:explain` with the ID from the list explains how it was carried out:

@@ -1,6 +1,6 @@
 ---
 name: trops-records
-description: Read what people and other AI sessions have already done on this system, from the records of trops - commands, exit codes, changed files with their differences, and command output that someone kept. Use it when the user says that they ran, captured or recorded something, when you are stuck or miss information that a person may already have found, when you continue work that others started, or when you are asked what was done or changed.
+description: Read what people and other AI sessions have already done on this system, from the records of trops - commands, exit codes, changed files with their differences, and command output that someone kept. Use it when the user says that they ran, captured or recorded something, when you are stuck or miss information that a person may already have found, when you continue work that others started, or when you are asked what was done or changed. Also use it before you change files on another host with ssh, so that the change is recorded there.
 allowed-tools: Bash(trops log *), Bash(trops show *), Bash(trops status *), Bash(trops note *)
 ---
 
@@ -54,6 +54,46 @@ trops note --by ai 'The service fails because port 8080 is taken by host1:some-t
 - Not each step, because the commands are recorded already. No passwords or other secrets.
 
 To keep the output of a command of your own because others will need it, run it as `trops capture -- <command>`.
+
+## Changing files on another host
+
+What you change with `ssh host2 '…'` is recorded here only as a command. If host2 has trops, record the changed files there. First look once how trops is set up there, because such a command does not read the startup files of the shell:
+
+```sh
+ssh host2 sh -s <<'EOF'
+PATH="$HOME/.cargo/bin:$PATH"
+trops -V
+grep TROPS_DIR ~/.*shrc ~/.*profile ~/.zshenv 2>/dev/null
+EOF
+```
+
+Then send the change as a script. Fill in the file, the tag of the task and the change:
+
+```sh
+ssh host2 sh -s -- "$TROPS_SESSION" <<'EOF'
+PATH="$HOME/.cargo/bin:$PATH"
+# export TROPS_DIR=…   only if the startup files there set it, with the same value
+file='/etc/some.conf'
+change() {
+    echo 'port = 8081' >> "$file"
+}
+
+TROPS_SESSION=$(trops on --print-session --by ai --tool claude-code --tool-session "$1")
+export TROPS_SESSION
+trops tag 'app#12' >&2
+trops record-file --before "$file"
+change </dev/null
+code=$?
+trops record-file "$file"
+exit $code
+EOF
+```
+
+- **The change always runs,** and the exit code is that of the change. If trops is missing there or prints an error, the change is not recorded: tell the user. Do not install or set up trops for this unless they ask.
+- **The same `$TROPS_SESSION`** leads to the same session there each time. Without a tag, leave out the line with `trops tag`.
+- **For several files,** call `trops record-file` for each of them, before and after. Only files that you name are recorded.
+- **For several hosts,** save the script in a file, and run `ssh <host> sh -s -- "$TROPS_SESSION" < script` for each. Each host keeps its own records.
+- **Leave `LC_TROPS` alone:** it would make you look like the user. Do not run `trops sync` there either.
 
 ## Sending records to other hosts
 

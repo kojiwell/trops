@@ -78,7 +78,7 @@ If the other servers must not receive the value at all, an administrator has to 
 
 - **The tags are those of the moment when you log in.** If you change them later, the other host does not notice. Run `trops tag` there too.
 - **If trops is off here,** nothing is passed on. After `trops off` on the other host, it stays off until the next login.
-- **Only a login is recorded.** `ssh host2 some-command`, `scp`, `sftp` and `rsync` start no session, and print nothing more than before.
+- **Only a login is recorded.** `ssh host2 some-command`, `scp`, `sftp` and `rsync` start no session, and print nothing more than before. For the files that Claude Code changes in this way, [its plugin has a way to record them](ai-tools.md#when-claude-changes-files-on-another-host).
 - **The workspace is not passed on.** The records on the other host go to the ones without a workspace. To use a workspace, run `trops off` and `trops on <workspace>` there.
 - **tmux on the other host:** trops is on in the shell of the login, and not in the windows of tmux. This is the same for a tmux that already runs and for a new one. Run `trops on` in a window to record it.
 - **To a third host:** it works in the same way if the line is also in `~/.ssh/config` on the second one. The third host then gets the session of the second one. Without the line, the second host only takes the tags, and passes nothing on.
