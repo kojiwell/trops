@@ -64,6 +64,10 @@
   .row:focus-visible { outline-color: var(--t-ink); outline-offset: -2px; }
   .head { cursor: default; color: var(--t-soft); margin-top: 10px; }
   .head:hover { background: none; }
+  /* An example without details: its rows cannot be chosen. */
+  .still .row { cursor: default; }
+  .still .row:not(.this):hover { background: none; }
+  .still .this { background: var(--t-on); border-left-color: currentColor; }
   .detail { min-height: 23.5em; }
   .cap { font-size: 14px; color: var(--soft); margin: 14px 0 0; max-width: 88ch; text-wrap: pretty; }
 
@@ -73,6 +77,14 @@
   h3 { font-size: 20px; line-height: 1.35; letter-spacing: -0.02em; margin-bottom: 10px; text-wrap: balance; }
   .feat p { color: var(--soft); }
   .feat p + p { margin-top: 12px; }
+  .feat .wide { grid-template-columns: minmax(0, 1fr); }
+  .wide p { max-width: 88ch; }
+  .wide .log { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+  /* What Claude answers. */
+  .say { padding: 18px 20px; min-width: 0; }
+  .feat .say > * { color: inherit; padding: 0; margin: 0 0 14px; }
+  .feat .say > .p { color: var(--t-soft); }
+  .feat .say > :last-child { margin-bottom: 0; }
 
   .start { padding: 48px 0 88px; border-top: 1px solid var(--line); }
   .start ol { list-style: none; padding: 0; margin-top: 32px; display: grid; gap: 24px; }
@@ -84,6 +96,7 @@
 
   @media (max-width: 1080px) {
     .log { grid-template-columns: minmax(0, 1fr); }
+    .wide .log { grid-template-columns: minmax(0, 1fr); }
     .rows { border-right: 0; border-bottom: 1px solid var(--t-line); }
   }
   @media (max-width: 820px) {
@@ -229,6 +242,42 @@ Duration:  12 ms</pre>
 <span class="p">$</span> claude plugin install trops@trops
 <span class="p">$</span> trops log --by ai</pre></div>
       </section>
+      <section class="wide">
+        <div>
+          <h3>Ask Claude what a command did, and why</h3>
+          <p>An agent often packs many steps into one long line. Give its ID to <code>/trops:explain</code> in Claude Code. Claude reads the record, opens the command step by step, and tells you why it was run and what to look out for.</p>
+          <p><a href="book/ai-tools.html#let-claude-explain-what-was-done">Let Claude explain what was done</a></p>
+        </div>
+        <div class="term log still">
+          <div class="rows">
+            <div class="p">$ trops log --tag 'app#15'</div>
+            <div class="row head"><span>TIME</span><span>ID</span><span>BY</span><span>COMMAND</span></div>
+            <div class="row h"><span>14:20:08</span><span>m3x8kq2d-2</span><span>human</span><span>(request) Give the app 4 workers on web1 and web2</span></div>
+            <div class="row a"><span>14:20:15</span><span>m3x8kq2d-3</span><span>some-agent</span><span>ssh web1 'grep -n workers app.conf; nproc'</span></div>
+            <div class="row a this"><span>14:20:31</span><span>m3x8kq2d-4</span><span>some-agent</span><span>for h in web1 web2; do ssh $h 'set -e; cp app.conf app.conf.bak; sed -i "s/^workers = .*/workers = 4/" app.conf; appctl check || { mv app.conf.bak app.conf; exit 1; }; appctl restart' || break; done</span></div>
+            <div class="row a"><span>14:20:52</span><span>m3x8kq2d-5</span><span>some-agent</span><span>for h in web1 web2; do ssh $h 'appctl status | grep workers'; done</span></div>
+          </div>
+          <div class="say">
+            <p class="p">Claude Code &gt; /trops:explain m3x8kq2d-4</p>
+            <p><b>Set the app to 4 workers on web1 and web2, then restart it.</b> The reason is the request just before it, m3x8kq2d-2.</p>
+<pre><span class="p"># take the two servers one after the other</span>
+for h in web1 web2; do
+  ssh $h '
+    set -e  <span class="p"># stop at the first step that fails</span>
+    <span class="p"># 1. Keep a copy of the configuration</span>
+    cp app.conf app.conf.bak
+    <span class="p"># 2. Replace the line "workers = "</span>
+    sed -i "s/^workers = .*/workers = 4/" app.conf
+    <span class="p"># 3. If the check fails, put the old file back</span>
+    appctl check || { mv app.conf.bak app.conf; exit 1; }
+    <span class="p"># 4. Restart, to use the new value</span>
+    appctl restart
+  ' || break  <span class="p"># if it failed, skip the next server</span>
+done</pre>
+            <p><b>Worth knowing:</b> exit code 0 does not prove success. If a server fails, <span class="a">break</span> ends the loop, and the loop still reports 0.</p>
+          </div>
+        </div>
+      </section>
       <section>
         <div>
           <h3>Your records stay yours</h3>
@@ -255,7 +304,7 @@ Duration:  12 ms</pre>
     </div>
   </main>
 
-  <footer><span>trops is free software under the MIT license.</span><span>Examples: real output, shortened, with other names and times.</span></footer>
+  <footer><span>trops is free software under the MIT license.</span><span>Examples: real output and a real answer of Claude, shortened, with other names and times.</span></footer>
 </div>
 <script>
   for (const row of document.querySelectorAll('[data-show]')) {
