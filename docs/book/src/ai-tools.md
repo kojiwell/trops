@@ -25,7 +25,7 @@ trops log --by ai
 - **If you forgot the tag,** `trops log --tag 'app#12'` says how many rows of Claude are missing, and how to tag them. This works if Claude was started from a shell that has work with this tag.
 - **To go on to another task** in the same session, also after `claude --resume`, tell Claude: "Run `trops tag app#13`". This replaces the tags for what comes next. Earlier work keeps its tags.
 - **For one project only:** if you install the plugin with `--scope local`, it only works when Claude Code is started in that directory.
-- **Requests:** a mark says where each of your requests begins. What you wrote is not recorded, unless you [turn that on](#find-an-earlier-request).
+- **Requests:** a mark says where each of your requests begins. With a new setup, the first line of what you wrote is kept too. [You can turn that off](#find-an-earlier-request).
 - **Problems:** trops never stops Claude Code. You see a message if something could not be recorded.
 
 A new version of trops does not update the plugin. See [Updating](https://github.com/kojiwell/trops#updating) in the README. If one of the two is too old for the other, a message at the start of a session says which one, and how to update it. `trops status` says it too. The work of Claude goes on. [The version of the plugin](design/commands.md#the-version-of-the-plugin) has the details.
@@ -64,14 +64,18 @@ Claude lists what is new with this tag, opens the records that it needs, and goe
 
 `trops log --requests` shows the same list in your shell.
 
-By default, the list only has the time of each request and what was done, because what you wrote can be private. To keep the first line too, add this to `config.toml` in the directory that `trops status` shows:
+**A new setup keeps the first line of each request.** Passwords and tokens in it are masked, as in a command, but this cannot catch everything. **If you share your records, others can read these lines.** To turn it off, change this in `config.toml`, in the directory that `trops status` shows:
 
 ```toml
 [requests]
-first_line = true
+first_line = false
 ```
 
-This is for all later requests on this host. Passwords and tokens are masked, but this cannot catch everything. **If you share your records, others can read these lines.** [The text of a request](design/commands.md#the-text-of-a-request) says what is left out.
+The list then only has the time of each request, and what was done.
+
+**A setup from before this stays off.** No update turns it on, and neither does another `trops setup`, because what was shared is hard to take back. To turn it on, add the same two lines with `true`.
+
+The setting is for all later requests on this host. [The text of a request](design/commands.md#the-text-of-a-request) says what is left out.
 
 It needs version 0.3.0 of the plugin and a trops after 1.0.0-alpha.16. Update trops on all hosts that share their records: an older one leaves the marks out, and says that lines could not be read.
 

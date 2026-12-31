@@ -18,15 +18,20 @@ struct Tool {
 }
 
 impl Tool {
+    /// With a new setup, which keeps the first line of each request.
     fn new() -> Self {
         let host = Host::new();
         Self { host, id: "1" }
     }
 
-    /// Keeps the first line of each request.
-    fn with_text() -> Self {
+    /// Set up by a version that did not know requests.
+    fn from_before() -> Self {
         let tool = Self::new();
-        tool.configure("[requests]\nfirst_line = true\n");
+        let path = tool.host.dir().join("config.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        let (before, requests) = text.split_once("[requests]\n").unwrap();
+        assert_contains(requests, "\nfirst_line = true\n");
+        fs::write(path, before).unwrap();
         tool
     }
 
@@ -148,7 +153,7 @@ fn is_anywhere(directory: &Path, text: &str) -> bool {
 
 #[test]
 fn a_request_is_everything_up_to_the_next_one() {
-    let tool = Tool::with_text();
+    let tool = Tool::new();
     tool.command("make early", 0);
     tool.request("Fix the port\nIt is wrong.");
     tool.command("ls", 0);
@@ -209,8 +214,8 @@ fn a_request_is_everything_up_to_the_next_one() {
 }
 
 #[test]
-fn the_text_is_kept_nowhere_by_default() {
-    let tool = Tool::new();
+fn without_the_setting_the_text_is_kept_nowhere() {
+    let tool = Tool::from_before();
     tool.request("Wombat");
     tool.command("make", 0);
     assert_eq!(tool.texts(), [None]);
@@ -233,8 +238,8 @@ fn the_text_is_kept_nowhere_by_default() {
 }
 
 #[test]
-fn only_the_first_line_is_kept_with_the_setting() {
-    let tool = Tool::with_text();
+fn only_the_first_line_is_kept_with_a_new_setup() {
+    let tool = Tool::new();
     tool.request("Kangaroo\nWombat");
     let pasted = "<pasted_content id=\"5346\">\nWombat\n</pasted_content id=\"5346\">\n";
     tool.request(pasted);
@@ -246,7 +251,7 @@ fn only_the_first_line_is_kept_with_the_setting() {
 
 #[test]
 fn what_no_person_sent_is_not_a_request() {
-    let tool = Tool::with_text();
+    let tool = Tool::new();
     tool.request("<task-notification>\n<task-id>1</task-id>\n</task-notification>");
     tool.request("<agent-message from=\"1\">\nDone\n</agent-message>");
     tool.call(
@@ -277,7 +282,7 @@ fn a_problem_does_not_stop_the_request() {
 
 #[test]
 fn the_other_lists_stay_as_they_were() {
-    let tool = Tool::with_text();
+    let tool = Tool::new();
     tool.command("make", 0);
     let session = tool.log()[0].id.session.to_string();
     let lists: [&[&str]; 5] = [
@@ -294,7 +299,7 @@ fn the_other_lists_stay_as_they_were() {
 
 #[test]
 fn requests_by_tag_session_and_time() {
-    let mut tool = Tool::with_text();
+    let mut tool = Tool::new();
     tool.request("One");
     let first = tool.log()[0].id.session.to_string();
     // The AI sets the tag while it works on the request.
@@ -317,4 +322,48 @@ fn requests_by_tag_session_and_time() {
     let (out, err) = tool.trops(&["log", "--requests", "--tag", "app#13"]);
     assert_eq!(out, "");
     assert_eq!(err, "No requests to an AI tool were recorded there.\n");
+}
+
+#[test]
+fn a_setup_again_does_not_turn_the_text_on_or_off() {
+    let first_lines = |tool: &Tool| {
+        tool.request("Wombat");
+        tool.texts().pop().unwrap()
+    };
+    let message = "The first line of each request to an AI is kept";
+    let off = "[requests]\nfirst_line = false\n";
+    for (lines, text) in [("", None), (off, None)] {
+        let tool = Tool::from_before();
+        tool.configure(lines);
+        let config = || fs::read(tool.host.dir().join("config.toml")).unwrap();
+        let before = config();
+        for args in [&["setup"][..], &["setup", "--workspace", "lab"]] {
+            let (out, err) = tool.trops(args);
+            assert!(!out.contains(message), "{out}");
+            assert_eq!(err, "");
+        }
+        assert_eq!(config(), before);
+        assert_eq!(first_lines(&tool), text);
+        assert!(!is_anywhere(&tool.host.dir(), "Wombat"));
+    }
+
+    let tool = Tool::new();
+    let (out, _) = tool.trops(&["setup"]);
+    assert!(!out.contains(message), "{out}");
+    assert_eq!(first_lines(&tool), Some("Wombat".into()));
+}
+
+#[test]
+fn a_new_setup_says_that_the_text_is_kept() {
+    let host = Host::new();
+    fs::remove_dir_all(host.dir()).unwrap();
+    let tool = Tool { host, id: "1" };
+    let (out, _) = tool.trops(&["setup"]);
+    let config = tool.host.dir().join("config.toml");
+    assert_contains(
+        &out,
+        &format!("set first_line = false in {}.\n", config.display()),
+    );
+    tool.request("Fix the port");
+    assert_eq!(tool.texts(), [Some("Fix the port".into())]);
 }

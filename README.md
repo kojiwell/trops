@@ -46,6 +46,8 @@ You need macOS or Linux, with:
    trops setup
    ```
 
+   If you use the [plugin for Claude Code](docs/book/src/ai-tools.md), a new setup also keeps **the first line of each request** that you send to the AI, so that you can find it again. It is masked like a command, but this cannot catch everything, and others can read it if you share your records. To turn it off, set `first_line = false` in the `config.toml` of that directory. A setup from before this stays as it was: there, it is off.
+
 3. Add one line to the end of `~/.zshrc`, or of `~/.bashrc` for bash. Then open a new terminal.
 
    ```sh

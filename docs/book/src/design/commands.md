@@ -451,12 +451,18 @@ The marks come from the plugin for Claude Code, since version 0.3.0. A new sessi
 
 #### The text of a request
 
-By default, only the mark is recorded. The text can be private, and others can read it if the records are shared. To keep the first line of later requests, add this to `config.toml`:
+The first line of a request can be kept with its mark. This is a setting in `config.toml`, for all later requests on this host:
 
 ```toml
 [requests]
 first_line = true
 ```
+
+- **A new setup writes `true`,** and says so, with the way to turn it off. The list is only really useful with the words, and commands are recorded by default too.
+- **Without the setting, it is off,** and only the mark is recorded. This is so for everyone who set trops up before it existed. They may share their records already, and have not agreed to share the words of their requests. What was sent is hard to take back.
+- **Nothing turns it on later:** no update of trops or the plugin, and not another `trops setup`. It does not change a value that is there either. The skill `/trops:requests` says how to turn it on, but does not do it by itself.
+
+What is kept:
 
 - **Masked** like a command, and cut after 200 characters. This cannot catch every secret.
 - **Pasted text is left out,** if Claude Code marks it as pasted. A short text can look as if it was typed, and then its first line is kept. If the request has nothing else, no text is kept.

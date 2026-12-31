@@ -277,8 +277,9 @@ impl Default for TagSettings {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RequestSettings {
-    /// Keep the first line of each request to an AI tool. It can be private, and
-    /// other hosts get it if the records are shared.
+    /// Keep the first line of each request to an AI tool. A new setup writes that
+    /// it is on. Without the setting it is off: whoever shared records before
+    /// there were requests has not agreed to share these too.
     pub first_line: bool,
 }
 
@@ -346,11 +347,12 @@ automatic = true
 # [tags]
 # in_commits = false
 
-# Where a request to an AI tool begins is recorded, but not what it says. To keep
-# its first line, remove the # in front of both lines. If you share your records,
-# others can read it. Versions up to 1.0.0-alpha.16 do not know these lines.
-# [requests]
-# first_line = true
+[requests]
+# Keep the first line of each request to an AI tool, so that you can find it
+# again. Passwords and tokens in it are masked, but not every one is found, and
+# others can read it if you share your records. With false, only the time is
+# kept. Versions up to 1.0.0-alpha.16 do not know this section.
+first_line = true
 "#
         )
     }

@@ -2731,6 +2731,13 @@ fn run_setup(
     } else if repo.is_shared() && !sync::is_allowed(&dir)? {
         outln!("Nothing is sent yet. trops sync shows what it would send, and asks first.");
     }
+    let config = Config::read(&dir.config())?;
+    if done.is_new && config.requests.first_line {
+        outln!(
+            "The first line of each request to an AI is kept, with its secrets masked. To turn that off, set first_line = false in {}.",
+            dir.config().display()
+        );
+    }
     if !passes_on() {
         outln!(
             "A login with SSH does not turn trops on on the other host. If you want that, add SendEnv LC_TROPS to ~/.ssh/config. The hosts that you log in to then get the ID of your session and its tags."
