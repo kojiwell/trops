@@ -83,7 +83,7 @@ fn the_advice_works() {
         TWO_ROWS,
         "small commands do not count"
     );
-    assert_contains(&with_tag(&host, &["--all"]), "3 rows without a tag");
+    assert_contains(&with_tag(&host, &["--small"]), "3 rows without a tag");
 
     let tag = |args: &[&str]| {
         let mut command = host.command(TROPS);
