@@ -33,6 +33,81 @@ pub struct Entry<'a> {
     pub removed: bool,
 }
 
+impl Entry<'_> {
+    /// Why the list leaves the file out, unless all are asked for. A file whose
+    /// content could not be kept for another reason is still there, and that it
+    /// changed can matter.
+    fn hidden(&self) -> Option<Hidden> {
+        // First, so that the number of deleted files is not about temporary ones.
+        if self.skipped == Some(Skipped::NoContent) {
+            Some(Hidden::NoContent)
+        } else if self.change == Change::Deleted {
+            Some(Hidden::Deleted)
+        } else if self.removed {
+            Some(Hidden::Removed)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hidden {
+    NoContent,
+    Deleted,
+    Removed,
+}
+
+/// How many files were left out.
+#[derive(Debug, Default)]
+pub struct LeftOut(Vec<Hidden>);
+
+impl LeftOut {
+    /// Takes out the files that only `--all` shows. The one that was named
+    /// itself stays.
+    pub fn take_from(&mut self, files: &mut Vec<Entry>, named: Option<&Path>) {
+        files.retain(|file| match file.hidden() {
+            Some(why) if named != Some(Path::new(file.path)) => {
+                self.0.push(why);
+                false
+            }
+            _ => true,
+        });
+    }
+
+    /// Nothing if all files are shown.
+    pub fn message(&self) -> Option<String> {
+        let reasons = [
+            (Hidden::NoContent, "no content"),
+            (Hidden::Deleted, "deleted"),
+            (Hidden::Removed, "not recorded any more"),
+        ];
+        let reasons = reasons.map(|(why, name)| {
+            let count = self.0.iter().filter(|hidden| **hidden == why).count();
+            (count, name)
+        });
+        let reasons = reasons.iter().filter(|(count, _)| *count > 0);
+        match self.0.len() {
+            0 => None,
+            1 => {
+                let names: String = reasons.map(|(_, name)| *name).collect();
+                Some(format!(
+                    "One file is not shown ({names}). Use --all to see it."
+                ))
+            }
+            all => {
+                let parts: Vec<_> = reasons
+                    .map(|(count, name)| format!("{count} {name}"))
+                    .collect();
+                let parts = parts.join(", ");
+                Some(format!(
+                    "{all} files are not shown ({parts}). Use --all to see them."
+                ))
+            }
+        }
+    }
+}
+
 /// Each file once, the one that changed last at the end. `below` is a file or
 /// a directory.
 pub fn list<'a>(rows: &[Row<'a>], below: Option<&Path>, removed: &Removed) -> Vec<Entry<'a>> {

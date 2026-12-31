@@ -1045,7 +1045,10 @@ fn files_of_another_host() {
     };
 
     // The list, all of it and for a directory that is not here.
-    let (files, _) = run(&["files", "--host", "host2"]);
+    let (files, said) = run(&["files", "--host", "host2"]);
+    assert_eq!(files.lines().count(), 4, "{files}");
+    assert_contains(&said, "One file is not shown (deleted).");
+    let (files, _) = run(&["files", "--host", "host2", "-a"]);
     assert_eq!(files.lines().count(), 5, "{files}");
     assert_contains(&files, &format!("{gone} (deleted)"));
     assert_contains(&files, &format!("{key} (secret)"));
@@ -1058,7 +1061,7 @@ fn files_of_another_host() {
         .args(["files", "--host", "host2", "."])
         .current_dir(&etc)
         .output();
-    assert_eq!(text(&here.unwrap().stdout).lines().count(), 5);
+    assert_eq!(text(&here.unwrap().stdout).lines().count(), 4);
     let (json, _) = run(&["files", "--host", "host2", "--json", &conf]);
     assert_contains(&json, r#""host":"host2""#);
     // Without the option, there is only this host.

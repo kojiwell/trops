@@ -230,7 +230,7 @@ trops remove --keep-records notes.txt   # only stop recording it
 - **What was not sent yet** is gone completely, also from the Git history on this host. Content that another record still needs stays, for example if another file had the same.
 - **What was already sent** is deleted from the newest state of the shared repository with the next sync, so no host shows it after its own next sync. It stays in the Git history of the shared repository, and in the copies of other hosts. trops says so. If there was a password in such a file, change the password. See [Deleted records](sharing.md#deleted-records-decided).
 - **To record it again:** `trops add <file>` records the file as it is now, and its changes from then on. This also works for one file below a directory that was removed. `trops add <directory>` takes the directory off the list, and records nothing by itself.
-- **`--keep-records`** only stops recording. `trops log <file>` still shows the earlier records, and `trops files` marks the file with `not recorded any more`.
+- **`--keep-records`** only stops recording. `trops log <file>` still shows the earlier records, and `trops files --all` marks the file with `not recorded any more`.
 - **It counts for this host and user,** in every workspace. Records of other hosts and users are not touched. It does not need `trops on`.
 - **It can be stopped at any point.** The next `trops remove` or `trops sync` finishes it, and `trops status` shows a warning until then.
 - **An AI uses it only when the user asks for it.** [The skill](human-and-ai.md#how-the-skill-reads-the-records-decided) says so.
@@ -361,7 +361,7 @@ trops tag --id k7m2q9x4 --add 'app#13' --remove 'app#12'   # another tag instead
 
 ## What `trops log` shows
 
-By default it is a tidy table that leaves out small commands such as `ls`. `--all` shows everything.
+By default it is a tidy table that leaves out small commands such as `ls`. `-a` or `--all` shows everything.
 
 ```text
 TIME      ID  EXIT  COMMAND              FILES
@@ -566,14 +566,18 @@ If an AI works on the task without its tag, `--tag` does not find that work. tro
 
 ```text
 LAST CHANGE  CHANGES  FILE
-12-23 09:12  1        /etc/some-tool.conf (deleted)
+12-23 09:12  1        /etc/some-tool/key (secret)
 12-24 11:30  2        /etc/hosts
+12 files are not shown (9 no content, 3 deleted). Use --all to see them.
 ```
 
 - These are the files that changed while trops was on, or were added with `trops add`. trops does not watch them, so later changes from outside are not counted. To find those: [`trops files --check`](#recorded-files-that-changed-outside-trops-decided).
 - Deleted files, and those without recorded content, are marked.
+- **Left out by default** are files with `no content`, `deleted` ones, and those with `not recorded any more`. They are often temporary files, and there are many of them. `-a` or `--all` shows them. trops says on the error output how many there were, and why. A deleted file without content counts as `no content`.
+- **Files with another mark are shown,** such as `secret`, `unreadable`, `too large` or `binary`. They were there after their last change, and only their content could not be kept.
+- **A file that is named itself** is always shown, as in `trops files /tmp/some-tool.conf`.
 - `trops files .` shows only the files below the directory that you are in, and `trops files /etc` those below `/etc`.
-- `--session`, `--tag`, `--by` and `--since` choose changes, and only those are counted. `--json` prints one file on each line.
+- `--session`, `--tag`, `--by` and `--since` choose changes, and only those are counted. `--json` prints one file on each line, and leaves out the same files.
 
 ### Recorded files that changed outside trops (Decided)
 
@@ -595,7 +599,7 @@ LAST RECORD  DIFFERENCE                       FILE
 | `unreadable` | This user may not read the file, or an error stopped it, so trops cannot tell whether it changed. |
 
 - **It only looks when it is asked,** and it only shows. Nothing is recorded, so the next check shows the same. `trops diff <file>` shows the new content together with the last recorded change, and `trops add <file>` records the file as it is now.
-- **Which files:** those that `trops files` lists for this host, user and workspace. A path, `--tag`, `--session`, `--by` and `--since` choose files, and each one is compared with its newest version, also if that one has another tag. Files that were taken out with `trops remove` are not checked. `--host` cannot be used with it, because the files of another host are not here.
+- **Which files:** those that `trops files --all` lists for this host, user and workspace. A path, `--tag`, `--session`, `--by` and `--since` choose files, and each one is compared with its newest version, also if that one has another tag. Files that were taken out with `trops remove` are not checked. `--host` cannot be used with it, because the files of another host are not here.
 - **Files without recorded content,** such as secret or large ones, are compared by owner, group and mode. trops says on the error output how many there were. A change of only their content is not found. The same goes for a file that is on the list of secret files now, because trops does not open it.
 - **Files that only root can read:** `sudo` is not used, because it is only for commands that were started with it. If their content was recorded, they are `unreadable`. If not, their owner, group and mode are compared.
 - **Links are followed,** as when a file is recorded.

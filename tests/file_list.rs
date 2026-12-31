@@ -41,10 +41,8 @@ fn each_file_is_listed_once() {
     );
     host.shell("zsh", "trops on\ntrops tag app#12\necho c >>f");
 
-    assert_eq!(
-        list(&host, &[]),
-        ["1 dir/g", "2 gone (deleted)", "1 .env (secret)", "3 f"]
-    );
+    let all = ["1 dir/g", "2 gone (deleted)", "1 .env (secret)", "3 f"];
+    assert_eq!(list(&host, &["--all"]), all);
     let (table, _) = files(&host, &[]);
     assert!(table.starts_with("LAST CHANGE  CHANGES  FILE\n"), "{table}");
     assert_eq!(list(&host, &["dir"]), ["1 dir/g"]);
@@ -61,6 +59,46 @@ fn each_file_is_listed_once() {
         (&json["changes"], &json["change"]),
         (&3.into(), &"modified".into())
     );
+}
+
+#[test]
+fn files_that_are_gone_or_have_no_content_are_left_out() {
+    let host = Host::new();
+    let home = host.home.path().canonicalize().unwrap();
+    fs::create_dir(home.join("work")).unwrap();
+    host.shell(
+        "zsh",
+        "trops no-content add work\ntrops on\necho a >f\necho A=1 >.env\necho a >gone\necho a >old",
+    );
+    host.shell("zsh", "trops on\nrm gone\ntrops remove --keep-records old");
+    // Nothing to say as long as nothing is left out.
+    assert_eq!(files(&host, &["f"]).1, "");
+
+    // A file without content counts as such, also if it is gone.
+    host.shell("zsh", "trops on\necho a >work/a\necho a >work/b\nrm work/b");
+    assert_eq!(list(&host, &[]), ["1 f", "1 .env (secret)"]);
+    let message = "4 files are not shown (2 no content, 1 deleted, 1 not recorded any more). \
+                   Use --all to see them.\n";
+    assert_eq!(files(&host, &[]).1, message);
+    for all in ["-a", "--all"] {
+        assert_eq!(list(&host, &[all]).len(), 6);
+        assert_eq!(files(&host, &[all]).1, "");
+    }
+    let (json, said) = files(&host, &["--json"]);
+    assert_eq!((json.lines().count(), said.as_str()), (2, message));
+    assert_eq!(files(&host, &["--json", "-a"]).0.lines().count(), 6);
+
+    // All below a directory are left out, but not a file that is named itself.
+    let (table, said) = files(&host, &["work"]);
+    assert_eq!(table, "");
+    assert_eq!(
+        said,
+        "2 files are not shown (2 no content). Use --all to see them.\n"
+    );
+    assert_eq!(list(&host, &["work/a"]), ["1 work/a (no content)"]);
+    assert_eq!(list(&host, &["gone"]), ["2 gone (deleted)"]);
+    assert_eq!(list(&host, &["old"]), ["1 old (not recorded any more)"]);
+    assert_eq!(files(&host, &["--by", "ai"]).1, "Nothing to show.\n");
 }
 
 #[test]
