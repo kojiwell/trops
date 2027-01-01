@@ -17,7 +17,7 @@ use crate::changes::Key;
 use crate::command_line::captured;
 use crate::config::TropsDir;
 use crate::git;
-use crate::hook::ClaudeCode;
+use crate::hook;
 use crate::record::SessionId;
 use crate::session::SessionError;
 
@@ -63,7 +63,7 @@ pub fn is_hooked(dir: &TropsDir, session: &SessionId) -> Result<bool, SessionErr
         shell_of(&dir.recording_shell(session)).is_some_and(is_around_us)
         || is_in_a_call(dir, session)
         // For a command in the background, the call has ended already.
-        || ClaudeCode::around_us(dir)?.as_ref() == Some(session),
+        || hook::around_us(dir)?.as_ref() == Some(session),
     )
 }
 

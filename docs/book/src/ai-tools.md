@@ -149,6 +149,44 @@ An AI must not decide what leaves this host. When it runs `trops sync` before a 
 - If Claude Code does not say the exit code of a failed command, trops records 1, or 130 if it was interrupted.
 - New files that a script creates are not found, as in your own shell. Files that were recorded before are.
 
+## Antigravity
+
+A ready-made plugin is also available for Antigravity (CLI, App, and IDE). Install trops and run `trops setup` first, and then:
+
+```sh
+agy plugin install https://github.com/kojiwell/trops/tree/main/integrations/antigravity
+```
+
+Or from a local checkout of trops:
+
+```sh
+agy plugin install ./integrations/antigravity
+```
+
+Start a new Antigravity session. To see what it did:
+
+```sh
+trops log --by ai
+```
+
+- **Commands and edits** (`run_command`, `write_file`, and `edit_file`) are recorded with their exit code and file differences.
+- **Session:** each Antigravity conversation gets a trops session (`AI (antigravity)`). Subagents share the same session as the top-level conversation. If you start Antigravity from a shell where trops is on, it inherits the tags and the workspace of that shell.
+- **Commands inside Antigravity** (`trops status`, `trops tag`, `trops note`, `trops log`, and `trops capture`) find the Antigravity session automatically through `ANTIGRAVITY_CONVERSATION_ID`. A shell where you run `trops on` yourself stays separate.
+- **For one project only:** place `integrations/antigravity` in `.agents/plugins/trops` at the root of your workspace.
+- **Requests:** a mark says where each request begins. With a new setup, the first line of what you wrote is kept too, masked like a command. The same `[requests]` setting in `config.toml` turns it off or on.
+- **Skills:** the plugin provides `/trops-records`, `/trops-explain`, `/trops-diagnose`, and `/trops-requests`, which work in the same way as the Claude Code skills described above.
+- **Problems:** trops never stops Antigravity. If trops is missing, not set up, or too old, a message at the start of the session says so.
+- **Exit codes:** Antigravity reports a command's exit code in the text of its result rather than a separate field. A background task is recorded with exit code 0 when it starts; if the exit code cannot be read from the result text, trops records 1 (or 130 if interrupted) so failures are not missed.
+
+To turn it off, and on again:
+
+```sh
+agy plugin disable trops
+agy plugin enable trops
+```
+
+`agy plugin uninstall trops` removes it. The records stay.
+
 ## Another AI tool
 
 Any tool works if it can run a program at these moments:

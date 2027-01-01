@@ -85,9 +85,10 @@ function __trops_start {
     # A person works here, even if this shell comes from an AI tool, for example
     # through tmux. An AI that is started from here has another ID. It also stays
     # after trops off, because the shell does not become that of the AI then.
-    if [ -n "${CLAUDE_CODE_SESSION_ID-}" ]; then
-        export TROPS_NOT_FROM=$CLAUDE_CODE_SESSION_ID
-    fi
+    local not_from=
+    [ -z "${CLAUDE_CODE_SESSION_ID-}" ] || not_from=$CLAUDE_CODE_SESSION_ID
+    [ -z "${ANTIGRAVITY_CONVERSATION_ID-}" ] || not_from="${not_from:+$not_from,}$ANTIGRAVITY_CONVERSATION_ID"
+    [ -z "$not_from" ] || export TROPS_NOT_FROM=$not_from
     __trops_pass_on
 }
 
@@ -113,7 +114,7 @@ function __trops_pass_on {
 function __trops_is_login {
     # A shell below one that records has the value from there, and it also has
     # TROPS_SESSION. SSH does not pass that on, but sudo removes it.
-    [ -z "${TROPS_SESSION-}${SUDO_USER-}${CLAUDE_CODE_SESSION_ID-}" ] || return
+    [ -z "${TROPS_SESSION-}${SUDO_USER-}${CLAUDE_CODE_SESSION_ID-}${ANTIGRAVITY_CONVERSATION_ID-}" ] || return
     # `-c` is for programs that only want to know the environment.
     [ -z "${BASH_EXECUTION_STRING-}${ZSH_EXECUTION_STRING-}" ] || return
     # In tmux and the like, the terminal is not the one of the login.

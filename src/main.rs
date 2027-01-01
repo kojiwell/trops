@@ -24,7 +24,7 @@ use trops::file_list::LeftOut;
 use trops::files::{Found, full_path, look};
 use trops::git::Repo;
 use trops::history::Log;
-use trops::hook::{ClaudeCode, Work};
+use trops::hook::{self, Antigravity, AntigravityNotice, ClaudeCode, Work};
 use trops::mask::mask;
 use trops::no_content::{self, NoContent};
 use trops::other_host;
@@ -457,6 +457,7 @@ enum Command {
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum HookTool {
     ClaudeCode,
+    Antigravity,
 }
 
 #[derive(Args)]
@@ -1037,6 +1038,9 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::Hook {
             tool: HookTool::ClaudeCode,
         } => claude_code_hook(),
+        Command::Hook {
+            tool: HookTool::Antigravity,
+        } => antigravity_hook(),
         Command::BeforeShell {
             session,
             cwd,
@@ -1142,13 +1146,14 @@ fn claude_code_hook() {
         // Without a message: nothing may stand in the way of the request, and the
         // next command has the same problem and says so.
         if call.is_request() {
-            if let Ok(parent) = shell_session() {
+            if let Ok(parent) = enclosing_session(&dir, HookTool::ClaudeCode) {
                 let _ = call.record_request(&dir, parent.as_ref());
             }
             return Ok(());
         }
         let mut result = || -> Result<(), Box<dyn Error>> {
-            let session = call.session(&dir, shell_session()?.as_ref())?;
+            let parent = enclosing_session(&dir, HookTool::ClaudeCode)?;
+            let session = call.session(&dir, parent.as_ref())?;
             if !call.is_start() {
                 told = call.record(&work(&dir, &session))?;
                 return Ok(());
@@ -1177,6 +1182,158 @@ fn claude_code_hook() {
     }
 }
 
+/// Never fails, because the tool could then stop what the AI is doing.
+fn antigravity_hook() {
+    let mut messages = Vec::new();
+    let mut is_start = false;
+    let mut is_request = false;
+    let mut is_before = false;
+    let mut told = None;
+    let mut notice_dir: Option<TropsDir> = None;
+    let mut run = || -> Result<(), (bool, Box<dyn Error>)> {
+        let visible = |error: Box<dyn Error>| (true, error);
+        let dir = trops_dir().map_err(visible)?;
+        if dir.config().exists() {
+            notice_dir = Some(dir.clone());
+        }
+        let mut json = Vec::new();
+        io::stdin()
+            .read_to_end(&mut json)
+            .map_err(|error| visible(error.into()))?;
+        let call = Antigravity::read(&json).map_err(|error| visible(error.into()))?;
+        is_start = call.is_start();
+        is_request = call.is_request();
+        is_before = call.is_before();
+        if is_start {
+            // A fresh session clears a notice that was already shown, while an
+            // unshown notice from earlier is still shown once below.
+            if dir.config().exists() {
+                AntigravityNotice::clear_if_shown(&dir);
+                if let Some(pending) = AntigravityNotice::take_unshown(&dir) {
+                    messages.push(format_antigravity_notice(&pending));
+                }
+            }
+            if let Some(plugin) = Plugin::from_env_antigravity() {
+                messages.extend(plugin.problem().map(|problem| format!("trops: {problem}")));
+                if dir.config().exists() {
+                    let _ = plugin.save(&dir);
+                }
+            }
+        }
+        // It was said at the start. Saying it for each command would disturb.
+        if !is_start && !dir.config().exists() {
+            return Ok(());
+        }
+        // `PreInvocation` is the next hook event after `PostToolUse` that can
+        // show a message to the user without stopping or failing the turn.
+        if is_request {
+            if let Some(pending) = AntigravityNotice::take_unshown(&dir) {
+                messages.push(format_antigravity_notice(&pending));
+            }
+            if let Ok(parent) = enclosing_session(&dir, HookTool::Antigravity) {
+                let _ = call.record_request(&dir, parent.as_ref());
+            }
+            return Ok(());
+        }
+        let mut result = || -> Result<(), Box<dyn Error>> {
+            let parent = enclosing_session(&dir, HookTool::Antigravity)?;
+            let session = call.session(&dir, parent.as_ref())?;
+            if !is_start {
+                told = call.record(&work(&dir, &session))?;
+            }
+            Ok(())
+        };
+        // The same problem comes again after the command.
+        result().map_err(|error| (!is_before, error))
+    };
+    let outcome = run();
+    let can_show_now = is_start || is_request;
+    let mut deferred = Vec::new();
+    if let Err((true, error)) = outcome {
+        let text = format!("trops could not record this: {error}");
+        if can_show_now {
+            messages.push(text);
+        } else {
+            deferred.push(text);
+        }
+    }
+    if let Some(message) = told {
+        if can_show_now {
+            messages.push(format_antigravity_notice(&message));
+        } else {
+            deferred.push(message);
+        }
+    }
+    if !deferred.is_empty()
+        && let Some(dir) = &notice_dir
+    {
+        let _ = AntigravityNotice::save(dir, deferred.join("\n"));
+    }
+    if is_before {
+        outln!("{}", serde_json::json!({ "decision": "allow" }));
+    } else if can_show_now && !messages.is_empty() {
+        let message = messages.join("\n");
+        outln!(
+            "{}",
+            serde_json::json!({
+                "injectSteps": [
+                    {
+                        "systemMessage": {
+                            "systemMessage": message,
+                            "metadata": {
+                                "user_markdown": message
+                            }
+                        }
+                    }
+                ]
+            })
+        );
+    } else {
+        outln!("{{}}");
+    }
+}
+
+fn format_antigravity_notice(message: &str) -> String {
+    if message.starts_with("trops") {
+        message.to_owned()
+    } else {
+        format!("trops: {message}")
+    }
+}
+
+/// The enclosing session when a hook starts or updates an AI session, ignoring
+/// the tool that is calling the hook itself so nested AI tools link to their
+/// outer tool.
+fn enclosing_session(
+    dir: &TropsDir,
+    current: HookTool,
+) -> Result<Option<SessionId>, Box<dyn Error>> {
+    let shell = shell_session()?;
+    let other_ai = match current {
+        HookTool::ClaudeCode => Antigravity::around_us(dir)?,
+        HookTool::Antigravity => ClaudeCode::around_us(dir)?,
+    };
+    let mut ai_candidates = Vec::new();
+    if let Some(id) = other_ai {
+        ai_candidates.push(id);
+    }
+    if let Some(id) = &shell
+        && let Ok(Actor::Ai { tool }) = session::actor(dir, id)
+    {
+        let own = match current {
+            HookTool::ClaudeCode => ClaudeCode::TOOL,
+            HookTool::Antigravity => Antigravity::TOOL,
+        };
+        if tool != own {
+            ai_candidates.push(id.clone());
+        }
+    }
+    if let Some(inner) = hook::innermost(dir, ai_candidates) {
+        return Ok(Some(inner));
+    }
+    Ok(shell)
+}
+
 fn changes<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Changes<'a> {
     Changes {
         dir,
@@ -1194,13 +1351,23 @@ fn home() -> Option<PathBuf> {
 fn current_session() -> Result<Option<SessionId>, Box<dyn Error>> {
     let shell = shell_session()?;
     let dir = trops_dir()?;
+    let mut ai_candidates = Vec::new();
+    if let Some(id) = ClaudeCode::around_us(&dir)? {
+        ai_candidates.push(id);
+    }
+    if let Some(id) = Antigravity::around_us(&dir)? {
+        ai_candidates.push(id);
+    }
     if let Some(id) = &shell
         && let Ok(Actor::Ai { .. }) = session::actor(&dir, id)
     {
-        return Ok(shell);
+        ai_candidates.push(id.clone());
+    }
+    if let Some(inner) = hook::innermost(&dir, ai_candidates) {
+        return Ok(Some(inner));
     }
     // An AI may only know the session of the person who started it.
-    Ok(ClaudeCode::around_us(&dir)?.or(shell))
+    Ok(shell)
 }
 
 /// The session in the environment. For an AI that has none of its own yet, it is
@@ -2697,8 +2864,16 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     if has_old_setup(on) {
         errln!("trops: warning: {OLD_SETUP}");
     }
-    if let Some(problem) = Plugin::load(&dir).and_then(|plugin| plugin.problem()) {
-        errln!("trops: warning: {problem}");
+    for plugin in [Plugin::load(&dir), Plugin::load_antigravity(&dir)]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(problem) = plugin.problem() {
+            errln!("trops: warning: {problem}");
+        }
+    }
+    if let Some(notice) = AntigravityNotice::load(&dir) {
+        errln!("trops: warning: {}", notice.message);
     }
     print_ai_sessions(&dir, current.as_ref())
 }

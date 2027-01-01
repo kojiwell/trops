@@ -181,6 +181,22 @@ impl TropsDir {
         self.0.join("state/plugin.json")
     }
 
+    /// The plugin for Antigravity that was in use last.
+    pub fn antigravity_plugin(&self) -> PathBuf {
+        self.0.join("state/plugin-antigravity.json")
+    }
+
+    /// The last notice or error from an Antigravity hook that could not be shown
+    /// right away.
+    pub fn antigravity_notice(&self) -> PathBuf {
+        self.0.join("state/antigravity-notice.json")
+    }
+
+    /// The salted hash of the last request recorded for an Antigravity session.
+    pub fn last_request(&self, session: &SessionId) -> PathBuf {
+        self.0.join(format!("state/requests/{session}"))
+    }
+
     /// How far each AI session has read.
     pub fn read_state(&self) -> PathBuf {
         self.0.join("state/read")

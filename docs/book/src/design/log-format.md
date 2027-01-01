@@ -148,6 +148,9 @@ $TROPS_DIR/
 ├── state/read/      # how far each AI session has read
 ├── state/tools/  # which session belongs to a session of an AI tool
 ├── state/started-from/ # which sessions each one was started from, if they are on this host
+├── state/plugin-antigravity.json # the plugin for Antigravity that was in use last
+├── state/antigravity-notice.json # the last error or message from a hook of Antigravity
+├── state/requests/ # per-session random salt and salted hash of the last Antigravity request
 ├── state/tags/      # the tags that are set in each session
 ├── state/before/    # files as they were before the command that is running
 ├── state/output/ # captured output of the command that is running
