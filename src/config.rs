@@ -186,7 +186,13 @@ impl TropsDir {
         self.0.join("state/plugin-antigravity.json")
     }
 
-    /// The hash of the last request recorded for an AI session.
+    /// The last notice or error from an Antigravity hook that could not be shown
+    /// right away.
+    pub fn antigravity_notice(&self) -> PathBuf {
+        self.0.join("state/antigravity-notice.json")
+    }
+
+    /// The salted hash of the last request recorded for an Antigravity session.
     pub fn last_request(&self, session: &SessionId) -> PathBuf {
         self.0.join(format!("state/requests/{session}"))
     }

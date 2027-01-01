@@ -1,24 +1,28 @@
 //! What the hooks of AI tools report: commands, and edits without a command.
 
+use std::collections::HashSet;
 use std::env;
-use std::fs;
-use std::io;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
 
 use crate::add::{AddError, add_with};
 use crate::changes::{Changes, ChangesError, Key, rules_of};
 use crate::config::{Config, TropsDir};
 use crate::deletion;
 use crate::files::full_path;
-use crate::git;
 use crate::output::{self, OutputError};
 use crate::record::{Command, SessionId};
 use crate::removed::Removed;
 use crate::requests;
 use crate::session::{self, SessionError};
+use crate::session_log;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HookError {
@@ -146,12 +150,85 @@ fn full(file: &Path) -> PathBuf {
 }
 
 /// The trops session of whichever AI tool started this program, if its hooks
-/// have started one.
+/// have started one. When AI tools are nested, returns the innermost session.
 pub fn around_us(dir: &TropsDir) -> Result<Option<SessionId>, SessionError> {
+    let mut candidates = Vec::new();
     if let Some(session) = ClaudeCode::around_us(dir)? {
-        return Ok(Some(session));
+        candidates.push(session);
     }
-    Antigravity::around_us(dir)
+    if let Some(session) = Antigravity::around_us(dir)? {
+        candidates.push(session);
+    }
+    Ok(innermost(dir, candidates))
+}
+
+/// Picks the innermost session among `candidates`. A session started inside
+/// another candidate wins; if none is an ancestor of another, the one that
+/// started most recently wins (breaking ties in favor of later candidates).
+pub fn innermost(dir: &TropsDir, candidates: Vec<SessionId>) -> Option<SessionId> {
+    let mut unique = Vec::new();
+    for id in candidates {
+        if !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    if unique.len() <= 1 {
+        return unique.into_iter().next();
+    }
+    let inner: Vec<SessionId> = unique
+        .iter()
+        .filter(|id| {
+            !unique
+                .iter()
+                .any(|other| other != *id && is_ancestor(dir, id, other))
+        })
+        .cloned()
+        .collect();
+    let pool = if inner.is_empty() { unique } else { inner };
+    if pool.len() == 1 {
+        return pool.into_iter().next();
+    }
+    pool.into_iter().max_by_key(|id| started_at(dir, id))
+}
+
+/// Whether `ancestor` appears in the parent or `started-from` chain of
+/// `descendant`.
+fn is_ancestor(dir: &TropsDir, ancestor: &SessionId, descendant: &SessionId) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![descendant.clone()];
+    while let Some(current) = stack.pop() {
+        if !seen.insert(current.clone()) {
+            continue;
+        }
+        let mut parents = session::started_from(dir, &current);
+        if let Ok((_, session)) = session_log::first(&dir.live_log(&current))
+            && let Some(parent) = session.parent
+        {
+            parents.push(parent);
+        }
+        for parent in parents {
+            if &parent == ancestor {
+                return true;
+            }
+            stack.push(parent);
+        }
+    }
+    false
+}
+
+fn started_at(dir: &TropsDir, id: &SessionId) -> Option<Timestamp> {
+    session_log::first(&dir.live_log(id))
+        .ok()
+        .map(|(record, _)| record.time)
+}
+
+/// Whether `TROPS_NOT_FROM` excludes this tool session ID. Multiple IDs are
+/// separated by commas when a human shell was started inside nested AI tools.
+fn is_excluded(tool_session: &str) -> bool {
+    env::var("TROPS_NOT_FROM").ok().is_some_and(|list| {
+        list.split(',')
+            .any(|item| !item.is_empty() && item == tool_session)
+    })
 }
 
 /// What Claude Code tells a hook. Only the parts that are needed.
@@ -207,7 +284,7 @@ impl ClaudeCode {
         };
         // A person works here, for example in tmux that the AI has started. It
         // is set by `trops on` in a shell.
-        if id("TROPS_NOT_FROM") == Some(tool_session.clone()) {
+        if is_excluded(&tool_session) {
             return Ok(None);
         }
         session::find_of_tool(dir, Self::TOOL, &tool_session)
@@ -409,9 +486,7 @@ impl Antigravity {
         let tool_session = root.as_deref().unwrap_or(&conversation);
         // A person works here, for example in tmux that the AI has started. It
         // is set by `trops on` in a shell.
-        if let Some(not_from) = id("TROPS_NOT_FROM")
-            && (not_from == conversation || not_from == tool_session)
-        {
+        if is_excluded(&conversation) || is_excluded(tool_session) {
             return Ok(None);
         }
         session::find_of_tool(dir, Self::TOOL, tool_session)
@@ -459,17 +534,14 @@ impl Antigravity {
             return Ok(());
         }
         let session = self.session(dir, parent)?;
-        let hash = git::blob_id(prompt.as_bytes());
         let state = dir.last_request(&session);
-        let previous = fs::read_to_string(&state).ok();
-        let is_new = self.invocation_num == Some(0) || previous.as_deref() != Some(hash.as_str());
+        let (salt, previous) = read_request_state(&state);
+        let digest = salted_hash(&salt, prompt.as_bytes());
+        let is_new = self.invocation_num == Some(0) || previous.as_deref() != Some(digest.as_str());
         if !is_new {
             return Ok(());
         }
-        if let Some(parent_dir) = state.parent() {
-            let _ = fs::create_dir_all(parent_dir);
-        }
-        let _ = fs::write(&state, &hash);
+        let _ = write_request_state(&state, &salt, &digest);
         let config = Config::read(&dir.config());
         let is_kept = config.is_ok_and(|config| config.requests.first_line);
         let text = is_kept.then(|| requests::first_line(prompt)).flatten();
@@ -604,4 +676,134 @@ fn is_background_result(result: &str) -> bool {
 fn is_interrupted(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("interrupt") || lower.contains("cancel")
+}
+
+/// How long an Antigravity hook notice stays visible in `trops status`.
+const NOTICE_REMEMBERED_FOR: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// The last error or message from an Antigravity hook that ran on an event
+/// (such as `PostToolUse`) which cannot show a message to the user directly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AntigravityNotice {
+    pub message: String,
+    pub time: Timestamp,
+    #[serde(default)]
+    pub shown: bool,
+}
+
+impl AntigravityNotice {
+    pub fn save(dir: &TropsDir, message: String) -> io::Result<()> {
+        let notice = Self {
+            message,
+            time: Timestamp::now(),
+            shown: false,
+        };
+        notice.write(dir)
+    }
+
+    pub fn load(dir: &TropsDir) -> Option<Self> {
+        let notice: Self =
+            serde_json::from_slice(&fs::read(dir.antigravity_notice()).ok()?).ok()?;
+        (Timestamp::now().duration_since(notice.time) < NOTICE_REMEMBERED_FOR).then_some(notice)
+    }
+
+    /// Returns the message once for the next hook event that can show it to the
+    /// user, marking it as shown while keeping it for `trops status`.
+    pub fn take_unshown(dir: &TropsDir) -> Option<String> {
+        let mut notice = Self::load(dir)?;
+        if notice.shown {
+            return None;
+        }
+        notice.shown = true;
+        let _ = notice.write(dir);
+        Some(notice.message)
+    }
+
+    /// Removes a notice that was already shown once a new session starts.
+    pub fn clear_if_shown(dir: &TropsDir) {
+        if Self::load(dir).is_some_and(|notice| notice.shown) {
+            let _ = fs::remove_file(dir.antigravity_notice());
+        }
+    }
+
+    fn write(&self, dir: &TropsDir) -> io::Result<()> {
+        let path = dir.antigravity_notice();
+        let parent = path.parent().expect("it is in the trops directory");
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+        let new = path.with_extension(format!("{}.new", std::process::id()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&new)?;
+        file.write_all(&serde_json::to_vec(self)?)?;
+        fs::rename(new, path)
+    }
+}
+
+/// Reads the per-session random salt and last salted prompt digest, or makes a
+/// new random salt if none was saved yet.
+fn read_request_state(path: &Path) -> ([u8; 16], Option<String>) {
+    if let Ok(text) = fs::read_to_string(path) {
+        let mut lines = text.lines();
+        if let (Some(salt_hex), Some(digest)) = (lines.next(), lines.next())
+            && let Some(salt) = parse_salt(salt_hex)
+            && !digest.is_empty()
+        {
+            return (salt, Some(digest.to_owned()));
+        }
+    }
+    let mut salt = [0u8; 16];
+    let _ = getrandom::fill(&mut salt);
+    (salt, None)
+}
+
+fn write_request_state(path: &Path, salt: &[u8; 16], digest: &str) -> io::Result<()> {
+    let parent = path.parent().expect("it is in the trops directory");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)?;
+    let new = path.with_extension(format!("{}.new", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&new)?;
+    let content = format!("{}\n{digest}\n", hex(salt));
+    file.write_all(content.as_bytes())?;
+    fs::rename(new, path)
+}
+
+fn salted_hash(salt: &[u8; 16], prompt: &[u8]) -> String {
+    let mut sha1 = Sha1::new();
+    sha1.update(salt);
+    sha1.update([0]);
+    sha1.update(prompt);
+    hex(&sha1.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn parse_salt(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 32 {
+        return None;
+    }
+    let mut salt = [0u8; 16];
+    for (index, byte) in salt.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(salt)
 }

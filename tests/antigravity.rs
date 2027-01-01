@@ -359,6 +359,367 @@ fn files_changed_by_a_script_during_a_command() {
 }
 
 #[test]
+fn errors_and_messages_after_start_are_shown_once_and_in_status() {
+    let tool = Tool::new();
+    let home = tool.host.home.path().canonicalize().unwrap();
+    let status_err = || {
+        let output = tool.host.command(TROPS).arg("status").output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+
+    // 1. An error after SessionStart (missing cwd on PostToolUse) is kept in state/.
+    assert_eq!(tool.call("SessionStart", &["start"], json!({})), json!({}));
+    assert_eq!(
+        tool.call(
+            "PostToolUse",
+            &[],
+            with(run_cmd("e1", "make"), json!({"cwd": null}))
+        ),
+        json!({})
+    );
+    assert!(
+        tool.host
+            .dir()
+            .join("state/antigravity-notice.json")
+            .exists()
+    );
+    assert_contains(&status_err(), "in which directory");
+
+    // A second error overwrites the earlier one so only the last is kept.
+    let raw = tool.call_raw("not json", &[]);
+    assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), json!({}));
+    assert_contains(&status_err(), "cannot understand the call of the hook");
+
+    // The next PreInvocation shows it once without stopping or failing the turn.
+    let shown = tool.call(
+        "PreInvocation",
+        &[],
+        json!({"invocationNum": 1, "lastUserInput": "Go on"}),
+    );
+    assert_contains(
+        injected_message(&shown).unwrap(),
+        "cannot understand the call of the hook",
+    );
+    assert_contains(
+        shown["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"]
+            .as_str()
+            .unwrap(),
+        "cannot understand the call of the hook",
+    );
+    assert!(shown.get("terminationBehavior").is_none());
+    assert!(shown["injectSteps"][0].get("errorMessage").is_none());
+
+    // Subsequent PreInvocation does not repeat it, while `trops status` still shows it.
+    assert_eq!(
+        tool.call(
+            "PreInvocation",
+            &[],
+            json!({"invocationNum": 2, "lastUserInput": "Go on"}),
+        ),
+        json!({})
+    );
+    assert_contains(&status_err(), "cannot understand the call of the hook");
+
+    // A fresh SessionStart clears the already-shown notice.
+    assert_eq!(tool.call("SessionStart", &["start"], json!({})), json!({}));
+    assert_eq!(status_err(), "");
+
+    // 2. A message returned by `call.record()` (busy file notice) is also kept,
+    // shown once on PreInvocation, and shown in `trops status`.
+    let busy = home.join("busy.log");
+    let write_call = json!({
+        "toolCall": {
+            "id": "b0",
+            "name": "write_file",
+            "args": { "Path": busy, "Content": "start\n" }
+        }
+    });
+    assert_eq!(
+        tool.call("PreToolUse", &["pre"], write_call.clone()),
+        json!({"decision": "allow"})
+    );
+    fs::write(&busy, "start\n").unwrap();
+    assert_eq!(tool.call("PostToolUse", &[], write_call), json!({}));
+
+    for n in 0..5 {
+        let cmd = run_cmd(&format!("busy-{n}"), "make");
+        assert_eq!(
+            tool.call("PreToolUse", &["pre"], cmd.clone()),
+            json!({"decision": "allow"})
+        );
+        fs::write(&busy, format!("line {n}\n")).unwrap();
+        let after = with(cmd, json!({"result": "Command exited with code 0.\n"}));
+        assert_eq!(tool.call("PostToolUse", &[], after), json!({}));
+    }
+    assert_contains(&status_err(), "busy.log seems to change all the time");
+    let busy_shown = tool.call(
+        "PreInvocation",
+        &[],
+        json!({"invocationNum": 0, "lastUserInput": "Next"}),
+    );
+    assert_contains(
+        injected_message(&busy_shown).unwrap(),
+        "busy.log seems to change all the time",
+    );
+    assert_eq!(
+        tool.call(
+            "PreInvocation",
+            &[],
+            json!({"invocationNum": 1, "lastUserInput": "Next"}),
+        ),
+        json!({})
+    );
+}
+
+#[test]
+fn nested_ai_tools_choose_the_inner_tool() {
+    let call_hook = |host: &Host, tool_name: &str, env: &[(&str, &str)], payload: Value| {
+        let mut cmd = host.command(TROPS);
+        cmd.args(["hook", tool_name])
+            .envs(env.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+    };
+    let run_trops = |host: &Host, env: &[(&str, &str)], args: &[&str]| {
+        let output = host
+            .command(TROPS)
+            .args(args)
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap()
+    };
+
+    // Direction A: Claude Code -> Antigravity (outer AI's TROPS_SESSION is set too).
+    let host_a = Host::new();
+    let home_a = host_a.home.path().canonicalize().unwrap();
+    call_hook(
+        &host_a,
+        "claude-code",
+        &[],
+        json!({"session_id": "claude-outer", "cwd": home_a, "hook_event_name": "SessionStart"}),
+    );
+    let claude_a = host_a.logs()[0][0].id.session.to_string();
+    call_hook(
+        &host_a,
+        "antigravity",
+        &[
+            ("CLAUDE_CODE_SESSION_ID", "claude-outer"),
+            ("TROPS_SESSION", &claude_a),
+        ],
+        json!({
+            "conversationId": "agy-inner",
+            "rootConversationId": "agy-inner",
+            "cwd": home_a,
+            "hookEventName": "SessionStart"
+        }),
+    );
+    let agy_a = host_a
+        .logs()
+        .into_iter()
+        .find(|log| {
+            log[0].actor
+                == Actor::Ai {
+                    tool: "antigravity".into(),
+                }
+        })
+        .unwrap()[0]
+        .id
+        .session
+        .to_string();
+    let nested_env_a = [
+        ("CLAUDE_CODE_SESSION_ID", "claude-outer"),
+        ("ANTIGRAVITY_CONVERSATION_ID", "agy-inner"),
+        ("TROPS_SESSION", &claude_a),
+    ];
+    let status_a = run_trops(&host_a, &nested_env_a, &["status"]);
+    assert_contains(&status_a, &format!("Session:   {agy_a}"));
+    assert_contains(&status_a, "By:        AI (antigravity)");
+    run_trops(&host_a, &nested_env_a, &["note", "--by", "ai", "inner agy"]);
+    let agy_log_a = host_a
+        .logs()
+        .into_iter()
+        .find(|log| log[0].id.session.to_string() == agy_a)
+        .unwrap();
+    assert!(
+        agy_log_a
+            .iter()
+            .any(|r| matches!(&r.details, Details::Note(n) if n.text == "inner agy"))
+    );
+
+    // Direction B: Antigravity -> Claude Code (with TROPS_SESSION empty or outer AI's).
+    let host_b = Host::new();
+    let home_b = host_b.home.path().canonicalize().unwrap();
+    call_hook(
+        &host_b,
+        "antigravity",
+        &[],
+        json!({
+            "conversationId": "agy-outer",
+            "rootConversationId": "agy-outer",
+            "cwd": home_b,
+            "hookEventName": "SessionStart"
+        }),
+    );
+    let agy_b = host_b.logs()[0][0].id.session.to_string();
+    call_hook(
+        &host_b,
+        "claude-code",
+        &[
+            ("ANTIGRAVITY_CONVERSATION_ID", "agy-outer"),
+            ("TROPS_SESSION", &agy_b),
+        ],
+        json!({"session_id": "claude-inner", "cwd": home_b, "hook_event_name": "SessionStart"}),
+    );
+    let claude_b = host_b
+        .logs()
+        .into_iter()
+        .find(|log| {
+            log[0].actor
+                == Actor::Ai {
+                    tool: "claude-code".into(),
+                }
+        })
+        .unwrap()[0]
+        .id
+        .session
+        .to_string();
+    for outer_session in ["", &*agy_b] {
+        let nested_env_b = [
+            ("ANTIGRAVITY_CONVERSATION_ID", "agy-outer"),
+            ("CLAUDE_CODE_SESSION_ID", "claude-inner"),
+            ("TROPS_SESSION", outer_session),
+        ];
+        let status_b = run_trops(&host_b, &nested_env_b, &["status"]);
+        assert_contains(&status_b, &format!("Session:   {claude_b}"));
+        assert_contains(&status_b, "By:        AI (claude-code)");
+        run_trops(
+            &host_b,
+            &nested_env_b,
+            &["note", "--by", "ai", "inner claude"],
+        );
+    }
+    let claude_log_b = host_b
+        .logs()
+        .into_iter()
+        .find(|log| log[0].id.session.to_string() == claude_b)
+        .unwrap();
+    let claude_notes = claude_log_b
+        .iter()
+        .filter(|r| matches!(&r.details, Details::Note(n) if n.text == "inner claude"))
+        .count();
+    assert_eq!(claude_notes, 2);
+
+    // A human shell opened inside nested Claude Code + Antigravity stays separate
+    // from both AI tools (`__trops_start` in src/shell/common.sh).
+    for shell in SHELLS {
+        let env = [
+            ("CLAUDE_CODE_SESSION_ID", "claude-outer"),
+            ("ANTIGRAVITY_CONVERSATION_ID", "agy-inner"),
+            ("TROPS_SESSION", &claude_a),
+        ];
+        let lines = "trops on\ntrops note 'human in nested ai'\ntrops off\ntrops status";
+        let run = host_a.shell_with(shell, &env, lines);
+        assert_contains(&run.out, "Recording: off in this shell");
+    }
+    let human_notes = host_a
+        .logs()
+        .into_iter()
+        .filter(|log| log[0].actor == Actor::Human)
+        .flat_map(|log| log.into_iter())
+        .filter(|r| matches!(&r.details, Details::Note(n) if n.text == "human in nested ai"))
+        .count();
+    assert_eq!(human_notes, SHELLS.len());
+}
+
+#[test]
+fn request_state_uses_random_salt_and_hides_prompt() {
+    let tool = Tool::new();
+    let config_path = tool.host.dir().join("config.toml");
+    let config = fs::read_to_string(&config_path)
+        .unwrap()
+        .replace("first_line = true", "first_line = false");
+    fs::write(&config_path, config).unwrap();
+
+    let secret_prompt = "sensitive-project-prompt-42";
+    let mut unsalted_sha1 = Sha1::new();
+    unsalted_sha1.update(secret_prompt.as_bytes());
+    let unsalted_sha1_hex: String = unsalted_sha1
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let git_blob = trops::git::blob_id(secret_prompt.as_bytes());
+
+    for conv in ["conv-salt-a", "conv-salt-b"] {
+        assert_eq!(
+            tool.call(
+                "PreInvocation",
+                &[],
+                json!({
+                    "conversationId": conv,
+                    "rootConversationId": conv,
+                    "invocationNum": 0,
+                    "lastUserInput": secret_prompt
+                })
+            ),
+            json!({})
+        );
+    }
+    // Same prompt again within conv-salt-a (invocationNum 1) is still deduplicated.
+    assert_eq!(
+        tool.call(
+            "PreInvocation",
+            &[],
+            json!({
+                "conversationId": "conv-salt-a",
+                "rootConversationId": "conv-salt-a",
+                "invocationNum": 1,
+                "lastUserInput": secret_prompt
+            })
+        ),
+        json!({})
+    );
+
+    let logs = tool.host.logs();
+    assert_eq!(logs.len(), 2);
+    let mut states = Vec::new();
+    for log in &logs {
+        let requests: Vec<_> = log
+            .iter()
+            .filter_map(|r| match &r.details {
+                Details::Request(req) => Some(&req.text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(requests, [&None]);
+        let state = fs::read_to_string(
+            tool.host
+                .dir()
+                .join(format!("state/requests/{}", log[0].id.session)),
+        )
+        .unwrap();
+        assert!(!state.contains(secret_prompt), "{state}");
+        assert!(!state.contains(&unsalted_sha1_hex), "{state}");
+        assert!(!state.contains(&git_blob), "{state}");
+        states.push(state);
+    }
+    // Different random salts per session mean identical prompts produce different state files.
+    assert_ne!(states[0], states[1]);
+}
+
+#[test]
 fn requests_and_subagents() {
     let tool = Tool::new();
     // Turn 1: invocation 0 records, invocation 1 with same prompt is skipped.

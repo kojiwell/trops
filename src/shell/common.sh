@@ -85,11 +85,10 @@ function __trops_start {
     # A person works here, even if this shell comes from an AI tool, for example
     # through tmux. An AI that is started from here has another ID. It also stays
     # after trops off, because the shell does not become that of the AI then.
-    if [ -n "${CLAUDE_CODE_SESSION_ID-}" ]; then
-        export TROPS_NOT_FROM=$CLAUDE_CODE_SESSION_ID
-    elif [ -n "${ANTIGRAVITY_CONVERSATION_ID-}" ]; then
-        export TROPS_NOT_FROM=$ANTIGRAVITY_CONVERSATION_ID
-    fi
+    local not_from=
+    [ -z "${CLAUDE_CODE_SESSION_ID-}" ] || not_from=$CLAUDE_CODE_SESSION_ID
+    [ -z "${ANTIGRAVITY_CONVERSATION_ID-}" ] || not_from="${not_from:+$not_from,}$ANTIGRAVITY_CONVERSATION_ID"
+    [ -z "$not_from" ] || export TROPS_NOT_FROM=$not_from
     __trops_pass_on
 }
 
