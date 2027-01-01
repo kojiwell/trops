@@ -19,7 +19,10 @@ use trops::record::{Actor, Details, HowFound, Record};
 /// Every version of the Antigravity plugin, with a hash of its files.
 ///
 /// Add a line for each change. Do not change the lines of earlier versions.
-const VERSIONS: &[(&str, &str)] = &[("0.1.0", "386da9b2c9799417c5505489563317b02c0fda53")];
+const VERSIONS: &[(&str, &str)] = &[
+    ("0.1.0", "386da9b2c9799417c5505489563317b02c0fda53"),
+    ("0.1.1", "59b462f315c371e8ce88f01d8eed0345076c2e8b"),
+];
 
 struct Tool {
     host: Host,
