@@ -1,12 +1,14 @@
 # trops
 
-trops records the commands you run and the files you change, without you having to think about it. Later, you can look back at what was done, when, on which host, and for which task.
+trops keeps one log of what you and your AI agents do in the shell: the commands, and the files that change. Any of you can look back at the work, and go on from there.
 
 > **Status:** early work. Recording and looking back works on one host. Working with AI works too. Records can be [shared between hosts](docs/book/src/sharing-records.md) through a Git repository, on a server or in a folder on NFS.
 
 ## What trops is for, and what it is not for
 
-**trops is for sharing what you know with people and AI agents that you trust:** to hand over work, to explain what was done and why, to work together, and to look back.
+**trops is for sharing what you know with people and AI agents that you trust:** to hand over work, to explain what was done and why, to work together, and to look back. It is just as much for you alone, to find out later what you did and why.
+
+**Your records stay on your host until you share them.** trops sends nothing before you allow it. [Once you have](docs/book/src/sharing-records.md#before-the-first-send), new records are sent by themselves, unless you choose to send them by hand. When an AI agent reads your records, what it reads goes to the model that you use, and so usually to its provider.
 
 **It is not for audits, or for watching people and AI agents.** The records are only as honest as those who make them. Anyone can turn trops off, leave something out, or change and delete their own records. That is on purpose: you decide what you record and what you share.
 
