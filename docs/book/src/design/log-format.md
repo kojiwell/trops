@@ -2,7 +2,7 @@
 
 ## One log line
 
-Each session has one log file. Each line is one record, written as a JSON object (JSON Lines). Lines are only added, never changed, with one exception: `trops remove` [deletes records](commands.md#deleting-records) of files. It overwrites their lines with spaces. So all other lines stay where they are, their numbers stay the same, and a program that has the log open can go on. An empty line of this kind still counts as one number, so the number of a deleted record is not used again. Whoever reads a log skips empty lines.
+Each session has one log file. Each line is one record, written as a JSON object (JSON Lines). Lines are only added, never changed, with one exception: `trops remove` [deletes records](commands.md#deleting-records). It overwrites their lines with spaces. Of a `request`, it only overwrites the field `text`, so the line still marks where the request begins. So all other lines stay where they are, their numbers stay the same, and a program that has the log open can go on. An empty line of this kind still counts as one number, so the number of a deleted record is not used again. Whoever reads a log skips empty lines.
 
 To look at a log by hand, use `jq`. See [Reading a log by hand](../reading-a-log.md).
 
@@ -160,6 +160,7 @@ $TROPS_DIR/
 - Host and workspace names can have letters, digits, `-`, `_` and `.`. The domain of the host is left out.
 - All files that one command changed are committed together: first as they were before it, then as they are after it. The second commit has [the tags](commands.md#tags-and-the-issues-of-a-git-server-decided) in its message. The content is stored exactly as it is, without changing line ends.
 - Git does not tidy up the repository by itself, because this lost commits when it ran at the same time as the next commit.
+- Kept output is committed when it is recorded, and the logs at the next sync. If `trops remove` deletes an output, its file goes too.
 - A deleted file is removed from `files/`. Its versions stay in the history, unless [`trops remove`](commands.md#deleting-records) deletes its records.
 - In `files/`, a directory called `.git` is written as `_git`, because Git does not accept that name inside a repository.
 - In `state/removed.json`, a directory ends with `/`, and an entry that starts with `!` is recorded although it is below such a directory. Earlier versions ignore both kinds.

@@ -62,10 +62,10 @@ What has been sent to a shared repository is hard to take back. So trops shows w
 
 ### Deleted records (Decided)
 
-[`trops remove`](commands.md#deleting-records) deletes the records of files, and their content. What this means for Git depends on whether it was sent:
+[`trops remove`](commands.md#deleting-records) deletes single records, or those of files with their content. [Deleting records for good](../deleting-records.md) explains it for users. What this means for Git depends on whether it was sent:
 
 - **Commits that were not sent yet** are replaced by copies without the deleted content. The time and the message stay, but a message with the name of a deleted file does not: it becomes `Record a file`, without the tags. Commits with nothing else in them are left out. Then everything that nothing leads to any more is removed from the repository on this host. Content that a record still mentions stays, also if no commit has it.
-- **Commits that were sent** are not changed. A new commit takes the files away, and empties the lines in the logs. The next sync sends it. So the history of the shared branch only goes forward, and no other host has a problem with it.
+- **Commits that were sent** are not changed. A new commit takes the files and the kept output away, and empties the lines in the logs. The next sync sends it. So the history of the shared branch only goes forward, and no other host has a problem with it.
 - **If a push was stopped,** nobody knows whether it has arrived. Its commits count as sent until the next sync. If they are not there, they are replaced then.
 - **Another repository or branch** does not get what was deleted, although it is in the history of the earlier one. Before these commits are sent, trops takes it out. This works on the host where it was deleted. The history on other hosts still has it.
 - **What stays:** the history of the shared repository, and the copies of it on all hosts. trops does not change them.

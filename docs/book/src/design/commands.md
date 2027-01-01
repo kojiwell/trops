@@ -95,6 +95,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops capture --last` | Keep the output of the last command |
 | `trops note '<text>'` | Add a note; `--by ai` when an AI writes it |
 | `trops add <file>` | Record a file now |
+| `trops remove <ID>` | [Delete a record](#deleting-records): a command with its kept output, an output, a note, or the words of a request; `--dry-run` and `--yes` as below |
 | `trops remove <path>` | [Delete the records](#deleting-records) of a file, or of all files below a directory, and stop recording them; `--dry-run` only shows what would be deleted, `--yes` does not ask, and `--keep-records` only stops recording |
 | `trops no-content add <directory>` | Record changes below a directory without the content; also `remove` and `list` |
 | `trops setup` | Set up this host; `--workspace <name>`, `--remote <url>` and `--branch <name>` are optional, and `--yes` allows the first send |
@@ -214,7 +215,36 @@ Run it without `sudo`, also for files of root. `sudo` removes the variable with 
 
 ## Deleting records
 
-`trops remove` is for files that were recorded by mistake, such as a file with private content, or the temporary files of an AI.
+`trops remove` is for what was recorded by mistake, such as a command with a password, a file with private content, or the temporary files of an AI. [Deleting records for good](../deleting-records.md) says what is gone afterwards, and what is not.
+
+### Single records (Decided)
+
+```sh
+trops remove --dry-run k7m2q9x4-12   # only show what would be deleted
+trops remove k7m2q9x4-12             # show it, and delete it after a question
+```
+
+```text
+To delete: 1 command and 1 output
+  k7m2q9x4-12 (command, 2026-12-24 10:12:03)
+    trops capture -- some-tool login plum
+  k7m2q9x4-13 (output of k7m2q9x4-12, 14 bytes)
+    Welcome, plum
+1 other record has the same text, and stays: k7m2q9x4-9
+Delete these records? They cannot be brought back. [y/N]
+```
+
+- **What can be deleted:** a command together with its kept output, an output alone, a note, and the words of a request. Several IDs, also together with files, are deleted in one step.
+- **A request** keeps its mark, because it says which records belong to it. Without its words, it looks like one that was recorded [without them](#the-text-of-a-request).
+- **What cannot be deleted:** the start of a session, a change of tags, and a single change of a file. trops says what to do instead. If one of the IDs cannot be deleted, nothing is.
+- **Only records of this host and user.** For others, trops says on which host they were recorded.
+- **The records of files that the command changed stay.** trops names the files. `trops log` then shows these changes without a command.
+- **Other records with the same text stay,** and are named: the same command line, or the line `trops note '...'` of a note.
+- **A whole ID means the record.** For a file with such a name, write `./k7m2q9x4-12`. A number alone, which `trops show` takes, is not enough.
+- **What is in the records** is shown in a terminal only. In a pipe, a file or the output of an AI tool, the text is left out, because the secret would get there too.
+- **`trops log` does not show** that something was deleted. The numbers of the other records stay the same.
+
+### Files
 
 ```sh
 trops remove --dry-run notes.txt   # only show what would be deleted
@@ -228,11 +258,15 @@ trops remove --keep-records notes.txt   # only stop recording it
 - **From then on,** no change of the file is recorded, whoever makes it: a command, an editor or an AI. If a command changes it, trops only remembers the ID of the command and the path, on this host, so that [`trops show`](#looking-at-one-record-or-one-file) can say so. This is never sent.
 - **A directory** counts with everything below it, also what does not exist any more. Files that are created there later are not recorded either. Another name of the same directory, through a link, counts as well.
 - **The commands stay.** trops says how many of them contain the name of a deleted file or directory. Kept output and notes stay, too.
-- **What was not sent yet** is gone completely, also from the Git history on this host. Content that another record still needs stays, for example if another file had the same.
-- **What was already sent** is deleted from the newest state of the shared repository with the next sync, so no host shows it after its own next sync. It stays in the Git history of the shared repository, and in the copies of other hosts. trops says so. If there was a password in such a file, change the password. See [Deleted records](sharing.md#deleted-records-decided).
+- **It counts for this host and user,** in every workspace. Records of other hosts and users are not touched.
 - **To record it again:** `trops add <file>` records the file as it is now, and its changes from then on. This also works for one file below a directory that was removed. `trops add <directory>` takes the directory off the list, and records nothing by itself.
 - **`--keep-records`** only stops recording. `trops log <file>` still shows the earlier records, and `trops files --all` marks the file with `not recorded any more`.
-- **It counts for this host and user,** in every workspace. Records of other hosts and users are not touched. It does not need `trops on`.
+
+### For both
+
+- **What was not sent yet** is gone completely, also from the Git history on this host. Content that another record still needs stays, for example if another file had the same.
+- **What was already sent** is deleted from the newest state of the shared repository with the next sync, so no host shows it after its own next sync. It stays in the Git history of the shared repository, and in the copies of other hosts. trops says so. If there was a password in it, change the password. See [Deleted records](sharing.md#deleted-records-decided).
+- **It does not need `trops on`,** and a session that is on goes on recording.
 - **It can be stopped at any point.** The next `trops remove` or `trops sync` finishes it, and `trops status` shows a warning until then.
 - **An AI uses it only when the user asks for it.** [The skill](human-and-ai.md#how-the-skill-reads-the-records-decided) says so.
 

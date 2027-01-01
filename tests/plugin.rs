@@ -28,6 +28,7 @@ const VERSIONS: &[(&str, &str)] = &[
     ("0.3.0", "9a19a1c6bda14357406a198c9884caac9e979bf6"),
     ("0.3.1", "8f3989a3a33fe108beb0c81b2cd6d12391b740d2"),
     ("0.4.0", "e98bfa2c09fc38c047b641dcf93dac446f247774"),
+    ("0.4.1", "685e2be1ea85c2604b537fe19397c9d8389e5504"),
 ];
 
 #[test]

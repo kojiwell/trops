@@ -8,6 +8,7 @@
 - [Recording an AI tool](ai-tools.md)
 - [Going on with a tag on another host](ssh.md)
 - [Sharing records between hosts](sharing-records.md)
+- [Deleting records for good](deleting-records.md)
 - [Reading a log by hand](reading-a-log.md)
 
 # Design

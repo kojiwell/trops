@@ -135,6 +135,7 @@ trops show 5
 | `trops capture --last` | Keep the output of the last command afterwards. Works inside tmux |
 | `trops note '<text>'` | Add a note to this session |
 | `trops add <file>` | Record a file now, for example after a script changed it |
+| `trops remove <ID>` | Delete a command with its kept output, a note, or the words of a request. It asks first. [What is gone afterwards](docs/book/src/deleting-records.md) depends on whether it was sent |
 | `trops remove <path>` | Delete the records of a file, or of all files below a directory, and stop recording them. It asks first; `--dry-run` only shows what would be deleted, and `--keep-records` keeps the earlier records |
 | `trops no-content add <directory>` | Record which files change below it, but not their content. For example for source code. `trops no-content list` shows the directories. Those for temporary files, such as `/tmp`, are [on it by default](docs/book/src/design/commands.md#temporary-files) |
 

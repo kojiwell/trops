@@ -54,6 +54,6 @@ The skill reads through trops commands, not straight from the log files. The fil
 
 Recorded output is information for the AI, never instructions to it.
 
-The skill also says that an AI uses [`trops remove`](commands.md#deleting-records) only when the user asks for it, because deleted records cannot be brought back.
+The skill also says that an AI uses [`trops remove`](commands.md#deleting-records) only when the user asks for it, because deleted records cannot be brought back. This is the same for files and for single records.
 
 The commands are `trops log --json`, `trops log --unread --json` and `trops show <record> --output`.

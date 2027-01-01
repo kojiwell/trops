@@ -1,4 +1,4 @@
-//! Deletes records of files, with their content.
+//! Deletes records of files with their content, and single records by their ID.
 //!
 //! This is the only thing that changes what was recorded. The line of a deleted
 //! record is overwritten with spaces, and the numbers of the others stay. The
@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::files::place_below_files;
 use crate::git::{self, Filter, GitError, Repo};
-use crate::record::{Details, FileChange, Record};
+use crate::history;
+use crate::record::{Details, FileChange, Output, Record, RecordId, Target};
 use crate::removed::{self, Item, RemovedError, place_of};
 use crate::root::Root;
 use crate::secret_files::resolve;
@@ -37,6 +38,9 @@ pub enum DeletionError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    /// Why each of these records cannot be deleted.
+    #[error("{}", .0.join("\ntrops: "))]
+    Refused(Vec<String>),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
@@ -80,7 +84,9 @@ struct Deleted {
     /// Full paths, as in the records.
     files: BTreeSet<String>,
     directories: BTreeSet<String>,
-    /// The deleted records of each session.
+    /// The deleted records of each session, of any kind. Versions up to
+    /// 1.0.0-alpha.19 delete these lines too, but not the files of outputs, and
+    /// the whole line of a request.
     lines: BTreeMap<String, Lines>,
 }
 
@@ -126,6 +132,11 @@ impl Deleted {
             let known = self.lines.entry(session.clone()).or_default();
             known.extend(lines);
         }
+    }
+
+    fn has(&self, id: &RecordId) -> bool {
+        let lines = self.lines.get(&id.session.to_string());
+        lines.is_some_and(|lines| lines.contains_key(&id.number))
     }
 
     fn filter(&self, folders: Vec<String>, used: HashSet<(String, String)>) -> Filter {
@@ -254,10 +265,27 @@ impl Matcher {
     }
 }
 
+/// A record that the user has named by its ID.
+#[derive(Debug)]
+pub struct Chosen {
+    /// A command, an output, a note or a request.
+    pub record: Record,
+    /// What was kept of the output of a command. It is deleted with it.
+    pub outputs: Vec<(RecordId, Output)>,
+}
+
 /// What `trops remove` deletes.
 #[derive(Debug, Default)]
 pub struct Plan {
     items: Vec<Item>,
+    /// In the order in which they were given.
+    pub chosen: Vec<Chosen>,
+    /// Of these, nothing is left that could be deleted.
+    pub gone: Vec<RecordId>,
+    /// The files that the chosen commands changed. Their records stay.
+    pub changed: BTreeSet<String>,
+    /// Other records with the same text as a chosen one. They stay.
+    pub same: Vec<RecordId>,
     /// How many records each file has.
     pub files: BTreeMap<String, usize>,
     pub records: usize,
@@ -270,22 +298,196 @@ pub struct Plan {
     lines: BTreeMap<String, Lines>,
 }
 
-/// Finds out what would be deleted, and changes nothing.
-pub fn plan(dir: &TropsDir, items: &[Item]) -> Result<Plan, DeletionError> {
-    plan_with(dir, items, &own_logs(dir)?)
+impl Plan {
+    /// Whether there is nothing to delete.
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
 }
 
-fn plan_with(dir: &TropsDir, items: &[Item], logs: &[OwnLog]) -> Result<Plan, DeletionError> {
-    let mut matcher = Matcher::new(items);
+/// Finds out what would be deleted, and changes nothing. If one of the records
+/// cannot be deleted, none is.
+pub fn plan(dir: &TropsDir, items: &[Item], ids: &[RecordId]) -> Result<Plan, DeletionError> {
+    let earlier = Deleted::load(dir)?.unwrap_or_default();
+    plan_with(dir, items, ids, &earlier)
+}
+
+/// `earlier` is what was to be deleted before.
+fn plan_with(
+    dir: &TropsDir,
+    items: &[Item],
+    ids: &[RecordId],
+    earlier: &Deleted,
+) -> Result<Plan, DeletionError> {
+    let logs = &own_logs(dir)?;
     let mut plan = Plan {
         items: items.to_owned(),
-        is_everything: true,
         ..Plan::default()
     };
+    choose(dir, ids, earlier, logs, &mut plan)?;
+    choose_files(items, logs, &mut plan);
+    if !plan.is_empty() {
+        plan.is_sent = is_sent(dir, logs, &plan)?;
+    }
+    Ok(plan)
+}
+
+/// Finds the records that were named by their ID.
+fn choose(
+    dir: &TropsDir,
+    ids: &[RecordId],
+    earlier: &Deleted,
+    logs: &[OwnLog],
+    plan: &mut Plan,
+) -> Result<(), DeletionError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let parsed: Vec<Vec<Record>> = logs
+        .iter()
+        .map(|log| session_log::parse(&log.text).records)
+        .collect();
+    let mut seen = HashSet::new();
+    let mut refused = Vec::new();
+    for id in ids.iter().filter(|id| seen.insert(*id)) {
+        let session = id.session.to_string();
+        let own = logs.iter().position(|log| log.session == session);
+        let record = own.and_then(|own| parsed[own].iter().find(|record| record.id == *id));
+        let (Some(own), Some(record)) = (own, record) else {
+            let is_gone = || session_log::is_empty_line(&logs[own?].text, id.number).then_some(());
+            if earlier.has(id) || is_gone().is_some() {
+                plan.gone.push(id.clone());
+            } else {
+                refused.push(not_here(dir, id)?);
+            }
+            continue;
+        };
+        let text = &logs[own].text;
+        let mut outputs = Vec::new();
+        let mut lines = Lines::new();
+        match &record.details {
+            Details::Command(_) => {
+                for record in &parsed[own] {
+                    if let Details::Output(output) = &record.details
+                        && output.of == *id
+                    {
+                        outputs.push((record.id.clone(), output.clone()));
+                    }
+                    if let Details::File(file) = &record.details
+                        && file.of.as_ref() == Some(id)
+                    {
+                        plan.changed.insert(file.path.clone());
+                    }
+                }
+                let is_wanted = |found: &Record| {
+                    found.id == *id || outputs.iter().any(|(output, _)| *output == found.id)
+                };
+                lines = session_log::lines_of(text, is_wanted);
+            }
+            Details::Output(_) | Details::Note(_) => {
+                lines = session_log::lines_of(text, |found| found.id == *id);
+            }
+            Details::Request(_) => match session_log::words_of(text, id.number) {
+                Some(words) => {
+                    lines.insert(id.number, words);
+                }
+                None => {
+                    plan.gone.push(id.clone());
+                    continue;
+                }
+            },
+            Details::Session(_) => refused.push(format!(
+                "{id} is the start of a session, and cannot be deleted"
+            )),
+            Details::Tag(tag) => {
+                let of = match &tag.of {
+                    Target::Session(session) => session.to_string(),
+                    Target::Record(record) => record.to_string(),
+                };
+                refused.push(format!(
+                    "{id} is a change of tags, and cannot be deleted. To take a tag off: trops tag --id {of} --remove <tag>"
+                ));
+            }
+            Details::File(file) => refused.push(format!(
+                "{id} is a change of a file. All records of this file can only be deleted together: trops remove {}",
+                crate::diff::visible(&file.path)
+            )),
+        }
+        plan.lines.entry(session).or_default().extend(lines);
+        plan.chosen.push(Chosen {
+            record: record.clone(),
+            outputs,
+        });
+    }
+    if !refused.is_empty() {
+        return Err(DeletionError::Refused(refused));
+    }
+    // An output is deleted only once if its command was named, too.
+    let with_command: HashSet<RecordId> = plan
+        .chosen
+        .iter()
+        .flat_map(|chosen| chosen.outputs.iter().map(|(id, _)| id.clone()))
+        .collect();
+    plan.chosen
+        .retain(|chosen| !with_command.contains(&chosen.record.id));
+
+    let others = parsed.iter().flatten().filter(|record| {
+        let mut chosen = plan.chosen.iter();
+        !seen.contains(&record.id) && chosen.any(|chosen| is_the_same(&chosen.record, record))
+    });
+    plan.same = others.map(|record| record.id.clone()).collect();
+    plan.same
+        .sort_by_key(|id| (id.session.to_string(), id.number));
+    Ok(())
+}
+
+/// Whether both have the same text. A note is also in the line that wrote it.
+fn is_the_same(one: &Record, other: &Record) -> bool {
+    let text = |record: &Record| match &record.details {
+        Details::Command(command) => Some(command.command.clone()),
+        Details::Note(note) => Some(note.text.clone()),
+        Details::Request(request) => request.text.clone(),
+        _ => None,
+    };
+    let (Some(text), Some(other_text)) = (text(one), text(other)) else {
+        return false;
+    };
+    let wrote = |line: &str, note: &str| line.starts_with("trops note ") && line.contains(note);
+    text == other_text
+        || match (&one.details, &other.details) {
+            (Details::Command(_), Details::Note(_)) => wrote(&text, &other_text),
+            (Details::Note(_), Details::Command(_)) => wrote(&other_text, &text),
+            _ => false,
+        }
+}
+
+/// Why a record is not among those of this host and user.
+fn not_here(dir: &TropsDir, id: &RecordId) -> Result<String, DeletionError> {
+    let logs = history::logs(dir)?;
+    let mut others = logs.iter().filter(|log| *log.id() == id.session);
+    let found = others.find(|log| log.records.iter().any(|record| record.id == *id));
+    Ok(match found {
+        Some(log) => format!(
+            "{id} was recorded by {} on {}, and can only be deleted there",
+            log.session.user, log.session.host
+        ),
+        None => format!("there is no record {id}"),
+    })
+}
+
+/// Finds the records of these files.
+fn choose_files(items: &[Item], logs: &[OwnLog], plan: &mut Plan) {
+    if items.is_empty() {
+        return;
+    }
+    plan.is_everything = true;
+    let mut matcher = Matcher::new(items);
     let mut commands = Vec::new();
     for log in logs {
+        let chosen = plan.lines.get(&log.session).cloned().unwrap_or_default();
         for record in session_log::parse(&log.text).records {
             match record.details {
+                Details::Command(_) if chosen.contains_key(&record.id.number) => {}
                 Details::Command(command) => commands.push(command.command),
                 Details::File(file) if matcher.has(&file.path) => {
                     *plan.files.entry(file.path).or_default() += 1;
@@ -301,16 +503,18 @@ fn plan_with(dir: &TropsDir, items: &[Item], logs: &[OwnLog]) -> Result<Plan, De
         };
         let lines = session_log::lines_of(&log.text, is_wanted);
         if !lines.is_empty() {
-            plan.lines.insert(log.session.clone(), lines);
+            plan.lines
+                .entry(log.session.clone())
+                .or_default()
+                .extend(lines);
         }
     }
     if plan.records == 0 {
-        return Ok(plan);
+        return;
     }
     let names = Names::new(items, plan.files.keys());
     plan.commands = commands.iter().filter(|line| names.are_in(line)).count();
-    plan.is_sent = is_sent(dir, logs, &plan)?;
-    Ok(plan)
+    plan.changed.retain(|path| !plan.files.contains_key(path));
 }
 
 /// Whether a commit that was sent has one of the records or files.
@@ -323,13 +527,14 @@ fn is_sent(dir: &TropsDir, logs: &[OwnLog], plan: &Plan) -> Result<bool, Deletio
         let sizes = repo.sizes(&commit)?;
         for log in logs {
             let first = plan.lines.get(&log.session);
-            let first = first.and_then(|lines| lines.values().next());
+            let first = first.and_then(|lines| lines.values().min());
             let size = sizes.get(&log.place).copied().unwrap_or(0);
             if first.is_some_and(|(start, _)| (*start as u64) < size) {
                 return Ok(true);
             }
         }
-        // A file is sent before its record if a sync comes in between.
+        // A file or an output is sent before its record if a sync comes in
+        // between.
         if repo.has_files_of(&commit, &filter)? {
             return Ok(true);
         }
@@ -393,17 +598,20 @@ pub struct Done {
     pub is_new: Vec<bool>,
 }
 
-/// Does not record these any more, and deletes the records of them. It can be
-/// stopped at any point and run again.
-pub fn delete(dir: &TropsDir, items: &[Item]) -> Result<Done, DeletionError> {
+/// Does not record these files any more, and deletes the records of them and
+/// those with these IDs. It can be stopped at any point and run again.
+pub fn delete(dir: &TropsDir, items: &[Item], ids: &[RecordId]) -> Result<Done, DeletionError> {
     let _sync = sync::wait_for_others(dir).map_err(Box::new)?;
     let recording = no_recording(dir).map_err(io_error(&dir.recording_lock()))?;
     let lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
-    // What comes from an earlier time must not be deleted by a later one.
+    // What comes from an earlier time must not be deleted by a later one. After
+    // that, it is not written down any more, but may be named again.
+    let earlier = Deleted::load(dir)?.unwrap_or_default();
     finish_with_locks(dir, [&recording, &lock])?;
+    // First, because nothing may change if a record cannot be deleted.
+    let plan = plan_with(dir, items, ids, &earlier)?;
     let is_new = removed::set_with_lock(dir, items, true)?;
-    let plan = plan(dir, items)?;
-    if plan.records > 0 {
+    if !plan.is_empty() {
         let mut deleted = Deleted::load(dir)?.unwrap_or_default();
         deleted.add(&plan);
         deleted.is_unfinished = true;
