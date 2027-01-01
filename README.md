@@ -8,6 +8,8 @@ trops keeps one log of what you and your AI agents do in the shell: the commands
 
 **trops is for sharing what you know with people and AI agents that you trust:** to hand over work, to explain what was done and why, to work together, and to look back. It is just as much for you alone, to find out later what you did and why.
 
+**It is more than a shell history.** A shell history helps you find a command again. trops keeps a whole piece of work together: what you and your AI agents ran, what changed in the files, and your notes, under one tag.
+
 **Your records stay on your host until you share them.** trops sends nothing before you allow it. [Once you have](docs/book/src/sharing-records.md#before-the-first-send), new records are sent by themselves, unless you choose to send them by hand. When an AI agent reads your records, what it reads goes to the model that you use, and so usually to its provider.
 
 **It is not for audits, or for watching people and AI agents.** The records are only as honest as those who make them. Anyone can turn trops off, leave something out, or change and delete their own records. That is on purpose: you decide what you record and what you share.
