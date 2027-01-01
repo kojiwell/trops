@@ -265,6 +265,20 @@ pub(crate) fn is_empty_line(text: &[u8], number: u64) -> bool {
     line.is_some_and(is_deleted)
 }
 
+/// The records in this part of a log, one on each line. Those that were deleted
+/// have left an empty one, and the last one can still be written.
+pub(crate) fn lines_with_records(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let lines = text.split_inclusive(|byte| *byte == b'\n');
+    lines.filter(|line| line.ends_with(b"\n") && !line.trim_ascii().is_empty())
+}
+
+/// The ID of the record on such a line, if it can be read.
+pub(crate) fn id_in(line: &[u8]) -> Option<RecordId> {
+    serde_json::from_slice::<OnlyId>(line)
+        .ok()
+        .map(|line| line.id)
+}
+
 /// Those of the lines that are still in this text.
 fn remaining(text: &[u8], lines: &Lines) -> Vec<(usize, usize)> {
     let known: BTreeMap<usize, usize> = lines.values().copied().collect();

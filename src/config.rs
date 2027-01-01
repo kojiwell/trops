@@ -306,6 +306,68 @@ impl Config {
         })
     }
 
+    /// The text of a `config.toml` with the automatic sync on or off. Everything
+    /// else stays as the user wrote it. Nothing if it cannot be changed safely.
+    pub fn with_automatic(text: &str, automatic: bool) -> Option<String> {
+        let old: Self = toml::from_str(text).ok()?;
+        if old.sync.automatic == automatic {
+            return Some(text.to_owned());
+        }
+        let setting = format!("automatic = {automatic}");
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let without_comment = |line: &str| line.split('#').next().unwrap_or("").trim().to_owned();
+        let header = lines.iter().position(|line| {
+            let line = without_comment(line);
+            let name = line
+                .strip_prefix('[')
+                .and_then(|line| line.strip_suffix(']'));
+            name.is_some_and(|name| name.trim() == "sync")
+        });
+        let mut new = String::with_capacity(text.len() + 100);
+        if let Some(header) = header {
+            let (before, section) = lines.split_at(header + 1);
+            let end = section
+                .iter()
+                .position(|line| line.trim_start().starts_with('['));
+            let section_end = end.unwrap_or(section.len());
+            let is_setting = |line: &&str| {
+                let line = without_comment(line);
+                line.split_once('=')
+                    .is_some_and(|(key, _)| key.trim() == "automatic")
+            };
+            let place = section[..section_end].iter().position(is_setting);
+            new += &before.concat();
+            if !new.ends_with('\n') {
+                new.push('\n');
+            }
+            match place {
+                Some(place) => {
+                    let line = section[place];
+                    let value = if automatic { "false" } else { "true" };
+                    new += &section[..place].concat();
+                    new += &line.replacen(value, &automatic.to_string(), 1);
+                    new += &section[place + 1..].concat();
+                }
+                None => {
+                    new += &format!("{setting}\n");
+                    new += &section.concat();
+                }
+            }
+        } else {
+            new += text;
+            if !new.is_empty() && !new.ends_with('\n') {
+                new.push('\n');
+            }
+            new += &format!(
+                "\n[sync]\n# Exchange records with the other hosts without trops sync.\n{setting}\n"
+            );
+        }
+        // The file can be written in ways that this does not know.
+        let mut expected = old;
+        expected.sync.automatic = automatic;
+        (toml::from_str::<Self>(&new).ok()? == expected).then_some(new)
+    }
+
     /// The text of a new `config.toml`.
     pub fn new_file(host: &Name) -> String {
         format!(
@@ -363,6 +425,59 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn the_automatic_sync_is_changed_and_nothing_else() {
+        let new = Config::new_file(&"host1".parse().unwrap());
+        let off = Config::with_automatic(&new, false).unwrap();
+        assert_eq!(off, new.replace("automatic = true", "automatic = false"));
+        assert_eq!(Config::with_automatic(&off, true).unwrap(), new);
+        assert_eq!(Config::with_automatic(&off, false).unwrap(), off);
+
+        let host = "host = \"host1\"\n";
+        let none = "\n[sync]\n# Exchange records with the other hosts without trops sync.\nautomatic = false\n";
+        for (before, after) in [
+            // From before there was such a section.
+            (host.to_owned(), format!("{host}{none}")),
+            (host.trim_end().into(), format!("{host}{none}")),
+            (
+                format!(
+                    "{host}[sync]\n# automatic = true\nseconds = 9\n[tags]\nin_commits = false\n"
+                ),
+                format!(
+                    "{host}[sync]\nautomatic = false\n# automatic = true\nseconds = 9\n[tags]\nin_commits = false\n"
+                ),
+            ),
+            (
+                format!("{host}[ sync ] # a\nseconds = 9 # true\n  automatic=true # b true\n"),
+                format!("{host}[ sync ] # a\nseconds = 9 # true\n  automatic=false # b true\n"),
+            ),
+            (
+                format!("{host}[sync]"),
+                format!("{host}[sync]\nautomatic = false\n"),
+            ),
+            (
+                format!("{host}[sync]\r\nautomatic = true\r\n"),
+                format!("{host}[sync]\r\nautomatic = false\r\n"),
+            ),
+            // All of it is a comment.
+            (
+                format!("{host}# [sync]\n# automatic = true\n"),
+                format!("{host}# [sync]\n# automatic = true\n{none}"),
+            ),
+        ] {
+            assert_eq!(Config::with_automatic(&before, false).unwrap(), after);
+            // It is on without the setting.
+            assert_eq!(Config::with_automatic(&before, true).unwrap(), before);
+        }
+        // Valid, but not written line by line.
+        for odd in ["sync = { automatic = true }\n", "sync.automatic = true\n"] {
+            let text = format!("{host}{odd}");
+            assert!(toml::from_str::<Config>(&text).is_ok());
+            assert_eq!(Config::with_automatic(&text, false), None);
+        }
+        assert_eq!(Config::with_automatic("host = ", false), None);
+    }
 
     /// Which directory `host1` uses if these are set up. An empty name stands
     /// for the one that holds the others.

@@ -57,6 +57,11 @@ pub enum SetupError {
         "there is no shared repository yet that records could be sent to. Give both: trops setup --remote <url> --yes"
     )]
     YesWithoutRemote,
+    #[error(
+        "{} is written in a way that trops cannot change. Write automatic = {automatic} there yourself, below [sync]",
+        path.display()
+    )]
+    Setting { path: PathBuf, automatic: bool },
     #[error("cannot understand {}: {source}", path.display())]
     BrokenRoot {
         path: PathBuf,
@@ -213,6 +218,32 @@ pub fn setup(
         old_branch: new_branch.and(before).map(|_| old_branch),
         allowed,
     })
+}
+
+/// Whether trops was set up here before.
+pub fn is_set_up(dir: &TropsDir) -> Result<bool, SetupError> {
+    Ok(existing_config(dir)?.is_some())
+}
+
+/// Turns the automatic sync on or off in the settings.
+pub fn set_automatic(dir: &TropsDir, automatic: bool) -> Result<(), SetupError> {
+    // The file can be a link to another place.
+    let path = dir.config();
+    let path = fs::canonicalize(&path).map_err(io_error(&path))?;
+    let text = fs::read_to_string(&path).map_err(io_error(&path))?;
+    let Some(changed) = Config::with_automatic(&text, automatic) else {
+        return Err(SetupError::Setting { path, automatic });
+    };
+    if changed == text {
+        return Ok(());
+    }
+    // In one step, because every command reads it.
+    let new = path.with_extension("toml.new");
+    let permissions = fs::metadata(&path).map_err(io_error(&path))?.permissions();
+    write(&new, &changed)?;
+    fs::set_permissions(&new, permissions)
+        .and_then(|()| fs::rename(&new, &path))
+        .map_err(io_error(&path))
 }
 
 /// Hosts with the same home directory must not share a trops directory: what is

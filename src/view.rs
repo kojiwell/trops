@@ -17,6 +17,9 @@ use crate::tags::Changes;
 pub struct Filter {
     /// Only these. Without any, all of them.
     pub sessions: Option<HashSet<SessionId>>,
+    /// Only rows with one of these records. Files and outputs that are not among
+    /// them are left out.
+    pub records: Option<HashSet<RecordId>>,
     /// Work with any of them. Without one, all work.
     pub tags: Vec<String>,
     pub host: Option<String>,
@@ -107,7 +110,7 @@ pub fn select_from<'a>(
             }
         }
         for record in &log.records {
-            let files = match &record.details {
+            let mut files = match &record.details {
                 Details::Command(_) => files.remove(&record.id).unwrap_or_default(),
                 // Shown with its command, unless that line was lost.
                 Details::File(file) => match &file.of {
@@ -121,6 +124,14 @@ pub fn select_from<'a>(
                 | Details::Tag(_)
                 | Details::Request(Request { text: None }) => continue,
             };
+            let mut outputs = outputs.remove(&record.id).unwrap_or_default();
+            if let Some(wanted) = &filter.records {
+                files.retain(|(file, _)| wanted.contains(&file.id));
+                outputs.retain(|(output, _)| wanted.contains(&output.id));
+                if files.is_empty() && outputs.is_empty() && !wanted.contains(&record.id) {
+                    continue;
+                }
+            }
             let tags = changes.tags_of(record);
             let is_wanted = |tag: &String| filter.tags.contains(tag);
             if !(filter.tags.is_empty() || tags.iter().any(is_wanted))
@@ -145,7 +156,7 @@ pub fn select_from<'a>(
                 is_from_elsewhere: log.is_from_elsewhere,
                 tags,
                 files,
-                outputs: outputs.remove(&record.id).unwrap_or_default(),
+                outputs,
             });
         }
     }

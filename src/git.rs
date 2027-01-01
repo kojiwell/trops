@@ -885,16 +885,51 @@ impl Repo {
 
     /// The size of every log in a commit.
     pub fn sizes(&self, commit: &str) -> Result<HashMap<PathBuf, u64>, GitError> {
+        let logs = self.log_files(commit)?.into_iter();
+        Ok(logs.map(|(path, _, size)| (path, size)).collect())
+    }
+
+    /// The path, the ID and the size of every log in this commit.
+    fn log_files(&self, commit: &str) -> Result<Vec<(PathBuf, String, u64)>, GitError> {
         let logs = self.folders(commit)?;
         let logs = logs.iter().map(|folder| format!("{folder}/logs"));
         let options = ["ls-tree", "-r", "-l", "-z", commit, "--"];
         let list = self.text(options.map(str::to_owned).into_iter().chain(logs))?;
         let files = list.split('\0').filter_map(|line| {
             let (about, path) = line.split_once('\t')?;
-            let size = about.split_whitespace().last()?.parse().ok()?;
-            Some((PathBuf::from(path), size))
+            let mut about = about.split_whitespace().skip(2);
+            let (id, size) = (about.next()?.to_owned(), about.next()?.parse().ok()?);
+            Some((PathBuf::from(path), id, size))
         });
         Ok(files.collect())
+    }
+
+    /// What the logs in `after` have more than those in `before`. Lines are only
+    /// added to a log, so this is its end.
+    pub fn added_to_logs(
+        &self,
+        before: Option<&str>,
+        after: &str,
+    ) -> Result<Vec<(PathBuf, Vec<u8>)>, GitError> {
+        let known = match before {
+            Some(before) => self.sizes(before)?,
+            None => HashMap::new(),
+        };
+        let from = |path: &PathBuf| known.get(path).copied().unwrap_or(0);
+        let (mut paths, mut ids) = (Vec::new(), String::new());
+        for (path, id, size) in self.log_files(after)? {
+            if size > from(&path) {
+                ids += &format!("{id}\n");
+                paths.push(path);
+            }
+        }
+        let logs = self.contents(paths, &ids)?.into_iter();
+        let logs = logs.map(|(path, mut text)| {
+            let from = usize::try_from(from(&path)).unwrap_or(usize::MAX);
+            text.drain(..from.min(text.len()));
+            (path, text)
+        });
+        Ok(logs.collect())
     }
 
     /// The content of every log in the newest commit, except those of `known`
@@ -920,6 +955,15 @@ impl Repo {
                 paths.push(path);
             }
         }
+        self.contents(paths, &ids)
+    }
+
+    /// The content of these files. Each line of `ids` is for one of them.
+    fn contents(
+        &self,
+        paths: Vec<PathBuf>,
+        ids: &str,
+    ) -> Result<Vec<(PathBuf, Vec<u8>)>, GitError> {
         if paths.is_empty() {
             return Ok(Vec::new());
         }

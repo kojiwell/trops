@@ -163,6 +163,9 @@ fn without_an_answer_nothing_is_sent() {
         assert_contains(&list, "/a\n");
         assert_contains(&list, "/b\n");
         assert_contains(&list, "Sent:     0 records\n");
+        // It is set to send only by hand.
+        assert_contains(&list, "hard to take back.\n");
+        assert!(!list.contains("by themselves"), "{list}");
         assert_eq!(list.contains("Received: 0 records"), !is_dry, "{list}");
         assert_eq!(shared.commits(), commits);
     }
@@ -183,6 +186,39 @@ fn without_an_answer_nothing_is_sent() {
     assert!(!out.contains("To send"), "{out}");
     assert!(!out.contains("Sent:     0"), "{out}");
     assert!(!run(&one, &["status"]).contains("Sending:"));
+}
+
+/// The lines about what happens later, which are only for an automatic sync.
+#[test]
+fn the_question_says_that_later_records_are_sent_by_themselves() {
+    const LATER: &str = "hard to take back.\nFrom then on, new records are sent by themselves.\nTo send only by hand: trops setup --sync manual\n";
+    let shared = Shared::new();
+    let one = new_host("host1", &shared);
+    work(&one, "echo 1 > a");
+    run(&one, &["setup", "--sync", "automatic"]);
+    assert_contains(&run(&one, &["sync", "--dry-run"]), LATER);
+    assert_contains(&not_allowed(&one), LATER);
+    let mut screen = terminal(&one);
+    let list = screen.wait_for("Send this? [y/N] ");
+    assert_contains(&list.replace("\r\n", "\n"), LATER);
+    screen.type_keys("n\n");
+    screen.wait_for("Nothing was sent.");
+    screen.child.wait().unwrap();
+
+    // Both in one step: the setting comes first.
+    let list = run(&one, &["setup", "--sync", "manual", "--yes"]);
+    assert_contains(&list, "  Sync:      manual\n");
+    assert_contains(&list, "hard to take back.\nThe next trops sync");
+    run(&one, &["sync"]);
+
+    let two = new_host("host2", &shared);
+    work(&two, "echo 1 > a");
+    let list = run(&two, &["setup", "--sync", "automatic", "--yes"]);
+    assert_contains(&list, LATER);
+    run(&two, &["sync"]);
+    // It was asked once. Later lists do not repeat it.
+    work(&two, "echo 2 > a");
+    assert!(!run(&two, &["sync", "--dry-run"]).contains("by themselves"));
 }
 
 #[test]

@@ -11,6 +11,7 @@ use crate::config::TropsDir;
 use crate::files;
 use crate::git::{self, GitError, Repo};
 use crate::root::Root;
+use crate::session_log::lines_with_records;
 
 /// A shared repository and its branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +66,10 @@ impl Unsent {
         after: &str,
         own: &[Root],
     ) -> Result<Self, GitError> {
-        let records = repo.new_lines(before, after, "logs")?;
+        let logs = repo.added_to_logs(before, after)?;
+        let records = logs
+            .iter()
+            .map(|(_, text)| lines_with_records(text).count());
         let own: Vec<String> = own.iter().map(Root::folder).collect();
         let files = repo.added_files(before, after)?;
         let files = files.iter().filter_map(|place| {
@@ -82,7 +86,7 @@ impl Unsent {
         Ok(Self {
             target: target.clone(),
             is_first,
-            records: records.iter().map(|(_, count)| count).sum(),
+            records: records.sum(),
             files: files.collect(),
         })
     }

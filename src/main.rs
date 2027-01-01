@@ -333,6 +333,13 @@ enum Command {
         /// asks. This prints the same list.
         #[arg(long)]
         yes: bool,
+        /// Exchange records by themselves, or only when you run trops sync
+        ///
+        /// A new setup is automatic. With manual, you can look at new records
+        /// before they are sent: trops log --unsent. Alone, this changes nothing
+        /// else. The setting is in config.toml.
+        #[arg(long, value_name = "HOW")]
+        sync: Option<SyncMode>,
     },
     /// Exchange records with the other hosts
     ///
@@ -526,6 +533,12 @@ struct LogOptions {
     /// work of this session. What is shown counts as read.
     #[arg(long, conflicts_with_all = ["session", "host", "by", "since"])]
     unread: bool,
+    /// Only records of this host that were not sent to the shared repository yet
+    ///
+    /// This is what the next trops sync sends, with small commands. It does not
+    /// start a sync. Options such as --tag or --since show only a part of it.
+    #[arg(long, conflicts_with_all = ["file", "ssh", "host", "unread", "requests"])]
+    unsent: bool,
     /// The requests to AI tools instead, and how much was done for each
     ///
     /// The first line of a request is only shown if it was kept. This is a
@@ -553,6 +566,13 @@ impl Command {
             _ => false,
         }
     }
+}
+
+/// When records are exchanged with the other hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum SyncMode {
+    Automatic,
+    Manual,
 }
 
 #[derive(Subcommand)]
@@ -889,7 +909,16 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             remote,
             branch,
             yes,
-        } => run_setup(workspace, remote.as_deref(), branch.as_deref(), yes)?,
+            sync,
+        } => {
+            let is_about_more = workspace.is_some() || remote.is_some() || branch.is_some() || yes;
+            match sync {
+                Some(mode) if !is_about_more && setup::is_set_up(&trops_dir()?)? => {
+                    run_sync_mode(mode)?;
+                }
+                _ => run_setup(workspace, remote.as_deref(), branch.as_deref(), yes, sync)?,
+            }
+        }
         Command::Sync { later: true, .. } => sync::send_later(&trops_dir()?)?,
         Command::Sync {
             background: true, ..
@@ -1518,11 +1547,7 @@ fn what_goes(plan: &Plan) -> String {
             counted(plan.files.len(), "file")
         ));
     }
-    let last = parts.pop().unwrap_or_default();
-    match parts.as_slice() {
-        [] => last,
-        parts => format!("{} and {last}", parts.join(", ")),
-    }
+    joined(parts).unwrap_or_default()
 }
 
 fn counted(count: usize, name: &str) -> String {
@@ -1612,6 +1637,17 @@ fn deletion_list(
     Ok(text + &what_stays(plan))
 }
 
+/// Enough of these names to find what is meant.
+fn some_of(names: Vec<String>) -> String {
+    const SHOWN: usize = 10;
+    let more = names.len().saturating_sub(SHOWN);
+    let shown = names[..names.len() - more].join(", ");
+    match more {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// What a person may not expect after a deletion.
 fn what_stays(plan: &Plan) -> String {
     let mut text = match plan.commands {
@@ -1619,22 +1655,12 @@ fn what_stays(plan: &Plan) -> String {
         1 => "1 command that contains the name of a deleted file stays.\n".to_owned(),
         count => format!("{count} commands that contain the name of a deleted file stay.\n"),
     };
-    /// Enough to find what is meant.
-    const SHOWN: usize = 10;
-    let some = |names: Vec<String>| {
-        let more = names.len().saturating_sub(SHOWN);
-        let shown = names[..names.len() - more].join(", ");
-        match more {
-            0 => shown,
-            more => format!("{shown} and {more} more"),
-        }
-    };
     if !plan.changed.is_empty() {
         let files = counted(plan.changed.len(), "file");
         let names = plan.changed.iter().map(|path| diff::visible(path));
         text += &format!(
             "The records of {files} that the command changed stay, with the content: {}. To delete them too: trops remove <file>\n",
-            some(names.collect())
+            some_of(names.collect())
         );
     }
     if !plan.same.is_empty() {
@@ -1645,7 +1671,7 @@ fn what_stays(plan: &Plan) -> String {
         };
         text += &format!(
             "{others} the same text, and {stay}: {}\n",
-            some(names.collect())
+            some_of(names.collect())
         );
     }
     if plan.is_sent {
@@ -1667,7 +1693,10 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     let form = Form::of(&options);
     // The log on this host can be shown in any case. `trops status` says why
     // a sync did not work.
-    if let Err(error) = sync::start(&trops_dir()?) {
+    // Whoever looks at what was not sent yet may want to delete some of it.
+    if !options.unsent
+        && let Err(error) = sync::start(&trops_dir()?)
+    {
         errln!("trops: cannot sync: {error}");
     }
     if options.this_session {
@@ -1678,6 +1707,9 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     }
     if options.unread {
         return run_unread(options);
+    }
+    if options.unsent {
+        return run_unsent(options, form);
     }
     let logs = history::logs(&trops_dir()?)?;
     let is_chosen = options.tag.is_some()
@@ -1727,6 +1759,7 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     let since = options.since.map(|since| since.timestamp(now, &zone));
     let filter = Filter {
         sessions,
+        records: None,
         tags: match options.tag {
             Some(tag) => vec![tag.into()],
             None => current_tags,
@@ -1809,6 +1842,138 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     }
     warn_of_unreadable(&logs);
     Ok(())
+}
+
+/// What the next sync sends.
+fn run_unsent(options: LogOptions, form: Form) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    // Finds out whether trops is set up.
+    setup::host(&dir)?;
+    if !Repo::new(dir.repo()).is_shared() {
+        return Err(
+            "there is no shared repository, so nothing is sent. All records stay on this host"
+                .into(),
+        );
+    }
+    // First, so that the logs have all of these records.
+    let waiting = sync::waiting(&dir)?;
+    let logs = history::logs(&dir)?;
+    if let Some(session) = &options.session
+        && !logs.iter().any(|log| log.id() == session)
+    {
+        return Err(format!("there is no session {session}").into());
+    }
+    let is_part = options.session.is_some()
+        || options.tag.is_some()
+        || options.by.is_some()
+        || options.since.is_some();
+    let (zone, now) = (TimeZone::system(), session::now());
+    let since = options.since.map(|since| since.timestamp(now, &zone));
+    let filter = Filter {
+        sessions: options.session.map(|session| HashSet::from([session])),
+        records: Some(waiting.ids.clone()),
+        tags: options.tag.into_iter().map(String::from).collect(),
+        by: options.by,
+        since: since.transpose()?,
+        limit: options.limit.map(NonZeroUsize::get),
+        all: true,
+        ..Filter::default()
+    };
+    let view = view::select(&logs, &filter);
+    if waiting.count > 0 {
+        print_rows(&logs, &view.rows, zone, form)?;
+        warn_of_earlier(view.earlier);
+    }
+
+    let wait = match waiting.count {
+        0 => {
+            errln!(
+                "{}",
+                match deletion::is_unsent(&dir)? {
+                    true => "All records were sent. Only a deletion is left to send.",
+                    false => "All records were sent.",
+                }
+            );
+            return Ok(());
+        }
+        1 => "1 record waits to be sent".to_owned(),
+        count => format!("{count} records wait to be sent"),
+    };
+    if is_part {
+        errln!("This is only a part. In all, {wait}.");
+    } else {
+        match without_row(&logs, &waiting) {
+            None => errln!("{wait}."),
+            Some(others) => errln!("{wait}. Not in this list: {others}."),
+        }
+    }
+    let with_output = view.rows.iter().filter(|row| !row.outputs.is_empty());
+    let with_output: Vec<String> = with_output.map(|row| row.record.id.to_string()).collect();
+    if !with_output.is_empty() {
+        errln!(
+            "The kept output of these is sent too: {}. To read it: trops show <ID> --output",
+            some_of(with_output)
+        );
+    }
+    if !sync::is_allowed(&dir)? {
+        errln!(
+            "Nothing is sent before you allow it. trops sync shows what it would send, and asks."
+        );
+    } else if sync::is_automatic(&dir)? {
+        errln!(
+            "New records are sent by themselves. To send only by hand: trops setup --sync manual"
+        );
+    } else {
+        errln!("trops sync sends this.");
+    }
+    warn_of_unreadable(&logs);
+    Ok(())
+}
+
+/// The records that are sent without a row of their own in the log, such as `the
+/// start of 2 sessions and 1 change of tags`.
+fn without_row(logs: &[Log], waiting: &sync::Waiting) -> Option<String> {
+    let (mut sessions, mut tags, mut requests, mut with_row) = (0, 0, 0, 0);
+    let records = logs.iter().flat_map(|log| &log.records);
+    for record in records.filter(|record| waiting.ids.contains(&record.id)) {
+        match &record.details {
+            Details::Session(_) => sessions += 1,
+            Details::Tag(_) => tags += 1,
+            Details::Request(request) if request.text.is_none() => requests += 1,
+            _ => with_row += 1,
+        }
+    }
+    let others = waiting.count - (sessions + tags + requests + with_row).min(waiting.count);
+    let parts = [
+        (
+            sessions,
+            format!("the start of {}", counted(sessions, "session")),
+        ),
+        (tags, format!("{} of tags", counted(tags, "change"))),
+        (
+            requests,
+            format!("{} without its words", counted(requests, "request")),
+        ),
+        (
+            others,
+            format!("{} that cannot be read", counted(others, "line")),
+        ),
+    ];
+    let parts: Vec<String> = parts
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(_, text)| text)
+        .collect();
+    joined(parts)
+}
+
+/// Such as `a, b and c`.
+fn joined(mut parts: Vec<String>) -> Option<String> {
+    let last = parts.pop()?;
+    Some(match parts.as_slice() {
+        [] => last,
+        parts => format!("{} and {last}", parts.join(", ")),
+    })
 }
 
 /// The usual limit counts here too. A request is much more than a row, so it
@@ -2737,7 +2902,7 @@ fn run_sync(yes: bool, dry_run: bool) -> Result<(), Box<dyn Error>> {
     // recorded meanwhile, this comes again.
     while let Some(unsent) = done.unsent.take() {
         let is_terminal = std::io::stdin().is_terminal();
-        let mut list = unsent_list(&unsent);
+        let mut list = unsent_list(&unsent, sync::is_automatic(&dir)?);
         if is_again {
             list.insert_str(0, "This has changed in the meantime:\n");
         }
@@ -2803,7 +2968,7 @@ fn records(count: usize) -> String {
 }
 
 /// What a person has to know before the records leave this host.
-fn unsent_list(unsent: &Unsent) -> String {
+fn unsent_list(unsent: &Unsent, is_automatic: bool) -> String {
     let files = match unsent.files.len() {
         0 => "no content of files".to_owned(),
         1 => "the content of 1 file, with its earlier versions".to_owned(),
@@ -2826,6 +2991,9 @@ fn unsent_list(unsent: &Unsent) -> String {
     if unsent.is_first {
         text +=
             "Everyone who can read this repository can read all of it. It is hard to take back.\n";
+        if is_automatic {
+            text += "From then on, new records are sent by themselves.\nTo send only by hand: trops setup --sync manual\n";
+        }
     }
     text
 }
@@ -2861,6 +3029,43 @@ fn ssh_state(is_on: bool) -> &'static str {
     }
 }
 
+fn sync_mode(dir: &TropsDir) -> Result<&'static str, Box<dyn Error>> {
+    Ok(match Config::read(&dir.config())?.sync.automatic {
+        true => "automatic",
+        false => "manual",
+    })
+}
+
+/// Only changes the setting. The rest of a setup could need a workspace, for
+/// example.
+fn run_sync_mode(mode: SyncMode) -> Result<(), Box<dyn Error>> {
+    let dir = trops_dir()?;
+    setup::set_automatic(&dir, mode == SyncMode::Automatic)?;
+    let is_shared = Repo::new(dir.repo()).is_shared();
+    match mode {
+        SyncMode::Manual => {
+            outln!(
+                "The sync is manual now. Records are only sent, and those of other hosts only fetched, when you run trops sync."
+            );
+            if is_shared {
+                outln!("To see what was not sent yet: trops log --unsent");
+            }
+        }
+        SyncMode::Automatic => {
+            outln!(
+                "The sync is automatic now. New records are sent by themselves after commands, and trops log fetches those of other hosts."
+            );
+            if is_shared && !sync::is_allowed(&dir)? {
+                outln!("Nothing is sent yet. trops sync shows what it would send, and asks first.");
+            }
+        }
+    }
+    if !is_shared {
+        outln!("There is no shared repository yet, so all records stay on this host.");
+    }
+    Ok(())
+}
+
 /// Where the records are shared, and whether all of them are.
 fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Error>> {
     let repo = Repo::new(dir.repo());
@@ -2884,7 +3089,7 @@ fn sync_state(dir: &TropsDir) -> Result<Vec<(&'static str, String)>, Box<dyn Err
     let mut fields = vec![
         ("Shared", mask(&remote).text),
         ("Branch", repo.branch()?),
-        ("Sync", format!("{last}, {unsent}")),
+        ("Sync", format!("{}, {last}, {unsent}", sync_mode(dir)?)),
     ];
     if !sync::is_allowed(dir)? {
         let advice = "not allowed yet. trops sync shows what it would send, and asks";
@@ -2908,9 +3113,17 @@ fn run_setup(
     remote: Option<&str>,
     branch: Option<&str>,
     yes: bool,
+    mode: Option<SyncMode>,
 ) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
+    // Before anything is allowed to be sent.
+    if mode == Some(SyncMode::Manual) && setup::is_set_up(&dir)? {
+        setup::set_automatic(&dir, false)?;
+    }
     let done = setup::setup(&dir, workspace, remote, branch, yes)?;
+    if let Some(mode) = mode {
+        setup::set_automatic(&dir, mode == SyncMode::Automatic)?;
+    }
     if done.is_new {
         outln!("trops is set up.");
     } else {
@@ -2922,6 +3135,7 @@ fn run_setup(
     if let Some(remote) = repo.remote()? {
         outln!("  Shared:    {}", mask(&remote).text);
         outln!("  Branch:    {}", repo.branch()?);
+        outln!("  Sync:      {}", sync_mode(&dir)?);
     }
     if let Some(old) = done.old_branch {
         outln!(
@@ -2929,7 +3143,7 @@ fn run_setup(
         );
     }
     if let Some(unsent) = done.allowed {
-        print(&unsent_list(&unsent))?;
+        print(&unsent_list(&unsent, sync::is_automatic(&dir)?))?;
         outln!("The next trops sync sends this without a question.");
     } else if repo.is_shared() && !sync::is_allowed(&dir)? {
         outln!("Nothing is sent yet. trops sync shows what it would send, and asks first.");

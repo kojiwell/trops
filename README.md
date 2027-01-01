@@ -122,6 +122,7 @@ trops show 5
 | `trops log -a` | Show the work of all sessions, of people and AI tools, on all hosts that share their records. Small commands such as `ls` are in it too. `trops log --small` adds only these |
 | `trops log --tag 'app#12'` | Show the work with this tag from all sessions, and from all hosts that share their records |
 | `trops log --since 2h` | Show the work of the last two hours from all sessions |
+| `trops log --unsent` | Show what the next `trops sync` sends. With `trops setup --sync manual`, nothing is sent before you run it, so you can [look first](docs/book/src/deleting-records.md#look-at-the-records-before-they-are-sent) |
 | `trops log --requests` | List [your requests to an AI](docs/book/src/ai-tools.md#find-an-earlier-request), and how much was done for each. If their words are kept, `trops log` shows them between the commands too |
 | `trops log --markdown` | Print the table for an issue or a document |
 | `trops show <record>` | Show one record, with the diffs of its files |

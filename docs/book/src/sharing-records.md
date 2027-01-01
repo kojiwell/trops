@@ -42,13 +42,15 @@ To send to git@host9:records.git, branch main: 409 records, and the content of 2
   /etc/hosts
   /home/user1/backup.tgz
 Everyone who can read this repository can read all of it. It is hard to take back.
+From then on, new records are sent by themselves.
+To send only by hand: trops setup --sync manual
 Send this? [y/N]
 ```
 
 - **Until you say yes, nothing is sent,** also not in the background. The records of the other hosts are fetched all the same. `trops status` shows that it is waiting.
 - **To only look:** `trops sync --dry-run` shows the list and sends nothing. It also works later, for what is new.
 - **In a script,** nobody can answer. `trops sync` then sends nothing, and ends with an error. If you want it to send, allow it with `trops sync --yes`, or together with the setup: `trops setup --remote <url> --yes`. The list is still printed.
-- **After that, trops does not ask again,** and new records are sent by themselves. After a change of the repository or the branch, it asks for the new one. One that was allowed before stays allowed.
+- **After that, trops does not ask again,** and new records are sent by themselves, unless you have chosen [to send only by hand](deleting-records.md#look-at-the-records-before-they-are-sent). After a change of the repository or the branch, it asks for the new one. One that was allowed before stays allowed.
 - **After an update from version 1.0.0-alpha.7 or older,** a host that has already sent its records goes on without a question.
 - **Look for archives.** Versions later than 1.0.0-alpha.7 record `*.tgz`, `*.tar.gz` and `*.zip` [without their content](design/log-format.md#files-left-out-by-default). Content that was recorded before is still there, and the list shows it. The same goes for [other binary files](design/commands.md#binary-files), such as databases, with versions later than 1.0.0-alpha.11.
 
@@ -233,6 +235,7 @@ To do it now:
 ```sh
 trops sync      # send the new records of this host, and fetch those of the others
 trops status    # when the last sync was, and how many records wait to be sent
+trops log --unsent   # which ones these are
 ```
 
 Then look up the work of all hosts, for example by a tag:
@@ -261,7 +264,7 @@ This shows what was recorded, and not the files as they are on `host2` now. [Mor
 - Before you shut down a host, run `trops sync` to send the last records at once. Otherwise they are sent the next time that you use trops there.
 - A sync in the background cannot ask for a password. Use an SSH key with an agent, or a credential helper of Git.
 - To share your records without the words of your requests to an AI, set [`first_line = false`](ai-tools.md#find-an-earlier-request) before you send them. A new setup keeps the first line of each request.
-- To sync only by hand, set `automatic = false` below `[sync]` in `config.toml`. Then you can [look at the records before they are sent](deleting-records.md#look-at-the-records-before-they-are-sent).
+- To sync only by hand, run `trops setup --sync manual`. `trops setup --sync automatic` goes back. By hand, you can [look at the records before they are sent](deleting-records.md#look-at-the-records-before-they-are-sent).
 - With a tag such as `owner/app#12`, a server such as GitHub can show the commits with changed files in that issue. Those who can read the issue may then see the paths and the tags. [More about it, and how to turn it off](design/commands.md#tags-and-the-issues-of-a-git-server-decided).
 - Everyone who can read the repository can read the records of every host. Once sent, a secret stays in the history of the repository, also after `trops remove`. [Deleting records for good](deleting-records.md) says what to do. See [Secrets](design/secrets.md) for what trops leaves out.
 

@@ -3,6 +3,7 @@
 //! Recording goes on during a sync. The repository is only locked for the short
 //! steps on this host, never while waiting for the network.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
@@ -22,6 +23,7 @@ use crate::deletion::{self, DeletionError};
 use crate::files::{self, FileError};
 use crate::git::{self, GitError, Repo};
 use crate::permission::{self, PermissionError, Target, Unsent};
+use crate::record::RecordId;
 use crate::root::Root;
 use crate::session;
 use crate::session_log::{self, LogError};
@@ -224,6 +226,10 @@ pub fn send_later(dir: &TropsDir) -> Result<(), SyncError> {
     while let Some(rest) = rest_of(dir, pause) {
         std::thread::sleep(rest);
     }
+    // The user may have turned it off during the wait.
+    if !is_automatic(dir)? {
+        return Ok(());
+    }
     if unsent(dir)? == 0 && !deletion::is_unsent(dir)? {
         return Ok(());
     }
@@ -258,7 +264,8 @@ fn mark_time(dir: &TropsDir) -> Result<(), SyncError> {
         .map_err(io_error(&path))
 }
 
-fn is_automatic(dir: &TropsDir) -> Result<bool, SyncError> {
+/// Whether the records are exchanged without `trops sync`.
+pub fn is_automatic(dir: &TropsDir) -> Result<bool, SyncError> {
     Ok(Repo::new(dir.repo()).is_shared() && Config::read(&dir.config())?.sync.automatic)
 }
 
@@ -410,9 +417,11 @@ fn exchange(
         ..Exchanged::default()
     };
     let is_own = |root: &str| roots.iter().any(|own| own.folder() == root);
-    for (root, records) in repo.new_lines(before.as_deref(), &head, "logs")? {
-        if is_sent && is_own(&root) {
-            exchanged.sent += records;
+    if is_sent {
+        for (place, text) in repo.added_to_logs(before.as_deref(), &head)? {
+            if roots.iter().any(|root| place.starts_with(root.folder())) {
+                exchanged.sent += session_log::lines_with_records(&text).count();
+            }
         }
     }
     // Not since the last fetch, because `trops setup` fetches too.
@@ -513,33 +522,66 @@ pub fn received_until_now(dir: &TropsDir) -> Result<Vec<(String, usize)>, SyncEr
     Ok(records)
 }
 
+/// The records that the other hosts cannot see yet.
+#[derive(Debug, Default)]
+pub struct Waiting {
+    pub ids: HashSet<RecordId>,
+    /// Also those that cannot be read here. They are sent all the same.
+    pub count: usize,
+}
+
+/// What the next sync sends, as far as the shared branch is known here.
+pub fn waiting(dir: &TropsDir) -> Result<Waiting, SyncError> {
+    let mut waiting = Waiting::default();
+    for text in unsent_parts(dir)? {
+        for line in session_log::lines_with_records(&text) {
+            waiting.ids.extend(session_log::id_in(line));
+            waiting.count += 1;
+        }
+    }
+    Ok(waiting)
+}
+
 /// How many records the other hosts cannot see yet.
 pub fn unsent(dir: &TropsDir) -> Result<usize, SyncError> {
+    let parts = unsent_parts(dir)?;
+    let counts = parts
+        .iter()
+        .map(|text| session_log::lines_with_records(text).count());
+    Ok(counts.sum())
+}
+
+/// The end of each log, from where the shared branch does not have it.
+fn unsent_parts(dir: &TropsDir) -> Result<Vec<Vec<u8>>, SyncError> {
     let repo = Repo::new(dir.repo());
-    let sent = match repo.upstream()? {
-        Some(upstream) => repo.sizes(&upstream)?,
+    let upstream = repo.upstream()?;
+    let sent = match &upstream {
+        Some(upstream) => repo.sizes(upstream)?,
         None => Default::default(),
     };
     let roots = own_roots(dir)?;
-    let mut records = 0;
+    let is_own = |place: &Path| roots.iter().any(|root| place.starts_with(root.folder()));
+    let mut parts = Vec::new();
     for Log { path, place, .. } in logs(&dir.live())? {
-        if !roots.iter().any(|root| place.starts_with(root.folder())) {
+        if !is_own(&place) {
             continue;
         }
         let from = sent.get(&place).copied().unwrap_or(0);
-        let count = || {
+        let read = || {
             let mut file = File::open(&path)?;
             file.seek(SeekFrom::Start(from))?;
             let mut rest = Vec::new();
             file.read_to_end(&mut rest)?;
-            let lines = rest.split_inclusive(|byte| *byte == b'\n');
-            // An empty one was a record that is deleted now.
-            let is_record = |line: &&[u8]| line.ends_with(b"\n") && !line.trim_ascii().is_empty();
-            Ok(lines.filter(is_record).count())
+            Ok(rest)
         };
-        records += count().map_err(io_error(&path))?;
+        parts.push(read().map_err(io_error(&path))?);
     }
-    Ok(records)
+    // After a change to another repository, the records of other hosts that are
+    // here are sent there too.
+    let others = repo.added_to_logs(upstream.as_deref(), &repo.head()?)?;
+    let others = others.into_iter().filter(|(place, _)| !is_own(place));
+    parts.extend(others.map(|(_, text)| text));
+    Ok(parts)
 }
 
 /// The roots of this host. Those of others are not checked out here.

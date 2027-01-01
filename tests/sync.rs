@@ -495,10 +495,10 @@ fn status_shows_the_sync() {
     );
     assert_contains(
         &status(),
-        &format!("Sync:      never, {count} records to send\n"),
+        &format!("Sync:      manual, never, {count} records to send\n"),
     );
     sync(&one);
-    assert_contains(&status(), "Sync:      last 20");
+    assert_contains(&status(), "Sync:      manual, last 20");
     assert_contains(&status(), ", nothing to send\n");
     assert!(!status().contains("Failed:"), "{}", status());
 
