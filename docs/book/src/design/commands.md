@@ -74,6 +74,19 @@ trops looks at the files that a command line names, before the command starts an
 - **In the background:** for a command that ends with `&`, only what it changed before the next prompt is recorded.
 - **Others at the same time:** if someone else changes a named file while the command runs, trops cannot tell the two apart.
 
+### Recorded files that a line does not name (Decided)
+
+> **Not built yet.** Only [the list of recorded files](log-format.md#the-list-of-recorded-files) is there. The work is described in [issue #242](https://github.com/kojiwell/trops/issues/242).
+
+A script, `make` or `git pull` changes files that the line does not name. trops will also look at the files that it has already recorded, before and after each command, and record a change as "modified during the command". It does not say "by", because someone else may have made the change.
+
+- **On by default,** with a setting to turn it off.
+- **All recorded files, up to 1,000,** the ones that changed last first. trops says so when the limit is reached.
+- **Files on a network disk are skipped** by default, because looking at many files can be slow there.
+- **In the log,** such a record has the field `"found":"during"`. Older versions ignore it, and show the change like any other one of the command.
+- **Time:** at most 10 ms more for each command, with 1,000 files on a local disk.
+- **Files that change all the time,** such as a log: after five commands in a row, trops stops looking at the file. It starts again when a command names it, or with `trops add <file>`.
+
 ## The full set
 
 | Command | What it does |

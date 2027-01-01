@@ -89,6 +89,11 @@ impl Stat {
         }
     }
 
+    /// Whether both are of the same file, and not of another one in its place.
+    pub fn is_same_file(&self, other: &Self) -> bool {
+        (self.device, self.inode) == (other.device, other.inode)
+    }
+
     /// Reads only the information about the file, not its content.
     pub fn of(path: &Path) -> Option<Self> {
         fs::metadata(path).ok().map(|found| Self::new(&found))
