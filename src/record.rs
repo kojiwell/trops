@@ -169,6 +169,10 @@ pub struct FileChange {
     /// The command that changed the file, if there was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<RecordId>,
+    /// How trops knows about it, if the line of the command does not name the
+    /// file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<HowFound>,
     /// Where the one who changed it worked, if it is known. Only without `of`,
     /// because the command says it otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,6 +189,15 @@ pub struct FileChange {
 }
 
 impl FileChange {
+    /// Such as `modified`, or `modified during the command`. The second one does
+    /// not say that the command did it, because nobody knows that.
+    pub fn what(&self) -> String {
+        match &self.found {
+            None => self.change.to_string(),
+            Some(_) => format!("{} during the command", self.change),
+        }
+    }
+
     /// Why there is no content, if this has nothing to do with the file itself.
     pub fn content_not_wanted(&self) -> Option<&Skipped> {
         let skipped = self.skipped.as_ref();
@@ -195,6 +208,16 @@ impl FileChange {
             )
         })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HowFound {
+    /// The file was recorded before, and was different after the command.
+    During,
+    /// From a newer version of trops.
+    #[serde(untagged)]
+    Other(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -26,11 +26,15 @@ fn changes(run: &Run, host: &Host) -> Vec<Change> {
     files(host).iter().map(|file| file.change).collect()
 }
 
-/// The change is made in a script, so the line does not name the file.
+/// The change is made in a script, and the setting to find it is off.
 #[test]
 fn changes_in_a_script_can_be_added() {
     for shell in SHELLS {
         let host = Host::new();
+        let config = host.dir().join("config.toml");
+        let text = fs::read_to_string(&config).unwrap();
+        let off = "\n[recorded_files]\ncheck = false\n";
+        fs::write(config, text + off).unwrap();
         fs::write(host.home.path().join("f"), "one").unwrap();
         fs::write(host.home.path().join("change"), "printf two >f").unwrap();
         fs::write(host.home.path().join("remove"), "rm f").unwrap();

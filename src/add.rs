@@ -92,6 +92,7 @@ pub fn add_with(
     };
     let details = Details::File(FileChange {
         of: None,
+        found: None,
         cwd: cwd.map(|cwd| cwd.to_string_lossy().into_owned()),
         path: path.to_string_lossy().into_owned(),
         change,

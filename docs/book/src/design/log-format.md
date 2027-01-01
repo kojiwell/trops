@@ -71,6 +71,16 @@ The `cwd` of a `file` record is the directory that someone worked in when the fi
 - **Where it comes from:** for `trops add` and `trops record-file`, it is the current directory. The hook of Claude Code uses the directory that the tool passes. If there was a call before the edit, the directory of that call counts.
 - **It is optional:** if the directory is not known, the field is missing. This is also the case in records of versions up to 1.0.0-alpha.7. These versions can read records with the field, but do not show it.
 
+A file that the command does not name can change while it runs. Such a record has the field `found`:
+
+```json
+{"v":1,"id":"k7m2q9x4-4","time":"2026-12-24T01:05:00Z","kind":"file","actor":{"type":"human"},"tags":["app#12"],"of":"k7m2q9x4-3","found":"during","path":"/etc/hosts","change":"modified","before":{"blob":"b70d51e8","owner":"root","group":"root","mode":"0644"},"after":{"blob":"c2e94f03","owner":"root","group":"root","mode":"0644"}}
+```
+
+- **`during`** means that the file changed [during the command](commands.md#recorded-files-that-a-line-does-not-name-decided). It does not say that the command did it.
+- **Without `found`,** the command named the file.
+- Versions up to 1.0.0-alpha.20 ignore the field. A later version can have more values.
+
 A `file` record has a `skipped` field when a content ID is missing:
 
 | `skipped` | Why there is no content |
@@ -171,14 +181,15 @@ $TROPS_DIR/
 
 ### The list of recorded files
 
-Reading all logs takes too long before each command. So the newest recorded state of each file is also in `state/recorded-files/host1.json`, with one such list for each workspace. It is [for finding the changes that a script makes](commands.md#recorded-files-that-a-line-does-not-name-decided), which is not built yet, so nothing reads it until then.
+Reading all logs takes too long before each command. So the newest recorded state of each file is also in `state/recorded-files/host1.json`, with one such list for each workspace. It is [for finding the changes that a script makes](commands.md#recorded-files-that-a-line-does-not-name-decided).
 
-- **What is in it:** the path, the record and its time, the owner, the group, the mode and the content ID, or why there is none. Once trops has compared a file with its record, also its size, times and inode, so that it does not have to read it again.
+- **What is in it:** the path, the record and its time, the owner, the group, the mode and the content ID, or why there is none. Once trops has compared a file with its record, also its size, times and inode, and whether it is on a network disk, so that trops does not have to find out again.
+- **Files that are different from their record:** what was found is remembered too, and `state/recorded-files/copies/` has the content, for the version before the next change. It is private to the user. A copy that is not needed any more is deleted after a day.
 - **Which files:** those of this host, user and workspace, up to 1,000, the ones that were recorded last. Files that were deleted, taken out with `trops remove`, or last recorded without content because of `trops no-content` are left out.
 - **Recording does not write to it.** Whoever reads the list first reads what was added to the logs since then, and keeps the result. So a problem with the list never stops a record, and records of older versions are found too.
-- **It is not trusted:** the list remembers how far each log was read. If a log did something else than grow, or if something was removed, it is made again from all logs.
+- **It is not trusted:** the list remembers how far each log was read. If a log did something else than grow, or if something was removed or the settings changed, it is made again from all logs.
 - **Quiet logs:** one that nobody has written to for a day is looked at every 10 minutes, and by its own session each time.
-- **`trops remove` deletes it,** before it deletes anything else. While it works, nobody else can write the list.
+- **`trops remove` deletes it with the copies,** before it deletes anything else. While it works, nobody else can write the list.
 
 ## Remembering what an AI session has read
 

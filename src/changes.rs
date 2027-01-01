@@ -1,6 +1,8 @@
 //! Finds out which files a command changed, by looking at the files that its
 //! line names before it starts and after it ends.
 
+mod during;
+
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -16,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::binary_files::{self, BinaryFiles};
-use crate::command_line::{Named, continues_a_job, may_name_files, named_files};
+use crate::command_line::{Named, continues_a_job, may_change_more, may_name_files, named_files};
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::deletion;
 use crate::files::{self, FileError, Found, FoundFile, Rules, Stat, Store};
@@ -25,7 +27,8 @@ use crate::mask::mask;
 use crate::network_disk;
 use crate::no_content::{NoContent, NoContentError};
 use crate::not_recorded;
-use crate::record::{Actor, Change, Details, FileChange, RecordId, SessionId, Skipped};
+use crate::record::{Actor, Change, Details, FileChange, HowFound, RecordId, SessionId, Skipped};
+use crate::recorded_files::RecordedFilesError;
 use crate::removed::{Removed, RemovedError};
 use crate::secret_files::{self, InvalidPattern, SecretFiles};
 use crate::session::{self, SessionError};
@@ -52,6 +55,8 @@ pub enum ChangesError {
     },
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    RecordedFiles(#[from] RecordedFilesError),
     #[error(transparent)]
     Removed(#[from] RemovedError),
     #[error(transparent)]
@@ -141,9 +146,17 @@ impl Key {
 }
 
 impl Changes<'_> {
-    /// Keeps the files that the line names, as they are now.
+    /// Keeps the files that the line names, as they are now, and notes how the
+    /// other recorded files are.
     pub fn before(&self, line: &str, cwd: &Path) -> Result<(), ChangesError> {
-        self.keep(self.named(line, cwd)?)
+        let named = self.named(line, cwd)?;
+        let paths = named.iter().map(|file| file.path.clone()).collect();
+        let result = self.keep(named);
+        if may_change_more(line) {
+            // A problem with files that the line does not name stops nothing.
+            let _ = self.note_recorded(&paths);
+        }
+        result
     }
 
     /// If a running command of this session names the file. What happens to it
@@ -189,9 +202,7 @@ impl Changes<'_> {
             files: Vec::new(),
             missing: HashSet::new(),
         };
-        let mut create = DirBuilder::new();
-        create.recursive(true).mode(0o700);
-        create.create(&place).map_err(io_error(&place))?;
+        create_place(&place)?;
         let mut budget = BUDGET;
         for (Named { path, sudo }, mut found) in self.look_at(named)? {
             match &mut found {
@@ -229,14 +240,22 @@ impl Changes<'_> {
         actor: &Actor,
         command: &RecordId,
     ) -> Result<Option<RootCannotRun>, ChangesError> {
-        if !may_name_files(line) {
-            return Ok(None);
-        }
+        // Before the note goes away with everything else.
+        let note = self.note().ok().flatten();
         // The line is read again, because the command may have made more of its
         // words into files, such as `f*`.
-        let named = self.named(line, cwd)?;
+        let named = match may_name_files(line) {
+            true => self.named(line, cwd)?,
+            false => Vec::new(),
+        };
+        let paths = named.iter().map(|file| file.path.clone()).collect();
         let is_stopped = exit == stopped_by_ctrl_z();
-        self.record_changes(named, is_stopped, actor, Some(command), None)
+        let result = self.record_changes(named, is_stopped, actor, Some(command), None);
+        if let Some(note) = note {
+            let _ = self.record_during(note, &paths, actor, command);
+            let _ = self.clean_up();
+        }
+        result
     }
 
     /// Records what an AI changed in the file since `before_edit`. The record
@@ -336,7 +355,7 @@ impl Changes<'_> {
                 changes.push(change);
             }
         }
-        self.record(&changes, actor, command, cwd)?;
+        self.record(&changes, actor, command, cwd, None)?;
         if let Some(command) = command {
             let place = self.dir.not_recorded(self.session);
             not_recorded::remember(self.dir, command, &left_out).map_err(io_error(&place))?;
@@ -351,6 +370,7 @@ impl Changes<'_> {
         actor: &Actor,
         command: Option<&RecordId>,
         cwd: Option<&Path>,
+        found: Option<&HowFound>,
     ) -> Result<(), ChangesError> {
         if changes.is_empty() {
             return Ok(());
@@ -377,6 +397,7 @@ impl Changes<'_> {
             let state = |file: &Option<FoundFile>| file.as_ref().map(FoundFile::state_with_blob);
             let details = Details::File(FileChange {
                 of: command.cloned(),
+                found: found.cloned(),
                 cwd: cwd.map(|cwd| cwd.to_string_lossy().into_owned()),
                 path: change.path.to_string_lossy().into_owned(),
                 change: change.change,
@@ -505,9 +526,7 @@ impl Changes<'_> {
     /// Remembers where the command or the edit starts. Called after `before`.
     pub fn keep_cwd(&self, cwd: &Path) -> Result<(), ChangesError> {
         let place = self.place();
-        let mut create = DirBuilder::new();
-        create.recursive(true).mode(0o700);
-        create.create(&place).map_err(io_error(&place))?;
+        create_place(&place)?;
         write(&place.join("cwd"), cwd.as_os_str().as_bytes())
     }
 
@@ -535,6 +554,12 @@ impl Changes<'_> {
     }
 }
 
+fn create_place(place: &Path) -> Result<(), ChangesError> {
+    let mut create = DirBuilder::new();
+    create.recursive(true).mode(0o700);
+    create.create(place).map_err(io_error(place))
+}
+
 fn one_file(path: &Path) -> Named {
     let path = files::full_path(path).unwrap_or_else(|_| path.to_owned());
     Named { path, sudo: false }
@@ -549,10 +574,6 @@ struct Changed {
 }
 
 fn compare(path: PathBuf, before: Found, after: Found, start: Duration) -> Option<Changed> {
-    let hash = |file: &FoundFile| {
-        let content = file.content.as_deref();
-        file.hash.clone().or_else(|| content.map(git::blob_id))
-    };
     let is_new = is_changed_since(&after, start, |stat| stat.modified);
     let (change, before, after) = match (before, after) {
         (Found::Missing, Found::File(after)) => (Change::Created, None, Some(*after)),
@@ -560,7 +581,7 @@ fn compare(path: PathBuf, before: Found, after: Found, start: Duration) -> Optio
         (Found::File(before), Found::File(after)) => {
             let same_content = match (&before.content, &after.content) {
                 (Some(before), Some(after)) => before == after,
-                _ => match (hash(&before), hash(&after)) {
+                _ => match (before.content_id(), after.content_id()) {
                     (Some(before), Some(after)) => before == after,
                     _ => {
                         before.stat.size == after.stat.size

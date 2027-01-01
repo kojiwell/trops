@@ -230,7 +230,7 @@ Duration:  12 ms</pre>
         <div>
           <h3>Every change of a file, and the command behind it</h3>
           <p>See who changed a configuration file, when, and with which command. Then compare it with any earlier version.</p>
-          <p>For files that a script changes, run <code>trops add</code> before and after it.</p>
+          <p>Files that were recorded before are also found when a script changes them. For new ones, run <code>trops add</code>.</p>
         </div>
         <div class="term"><pre><span class="p">$</span> trops log app.conf
 <span class="p">TIME      VERSION  BY          COMMAND</span>
