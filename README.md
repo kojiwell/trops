@@ -56,7 +56,7 @@ You need macOS or Linux, with:
    trops setup
    ```
 
-   If you use the [plugin for Claude Code](docs/book/src/ai-tools.md), a new setup also keeps **the first line of each request** that you send to the AI, so that you can find it again. It is masked like a command, but this cannot catch everything, and others can read it if you share your records. To turn it off, set `first_line = false` in the `config.toml` of that directory. A setup from before this stays as it was: there, it is off.
+   If you use a [plugin for Claude Code or Antigravity](docs/book/src/ai-tools.md), a new setup also keeps **the first line of each request** that you send to the AI, so that you can find it again. It is masked like a command, but this cannot catch everything, and others can read it if you share your records. To turn it off, set `first_line = false` in the `config.toml` of that directory. A setup from before this stays as it was: there, it is off.
 
 3. Add one line to the end of `~/.zshrc`, or of `~/.bashrc` for bash. Then open a new terminal.
 
@@ -83,9 +83,15 @@ If the shell cannot find `trops`, `~/.cargo/bin` is missing in your `PATH`.
    claude plugin update trops@trops
    ```
 
-   If you forget this, trops says so when it needs a newer plugin: at the start of a Claude Code session, and in `trops status`.
+   If you use the [plugin for Antigravity](integrations/antigravity/README.md), update it with:
 
-4. Start Claude Code again, from a new terminal, also if you do not use the plugin. Until then, it keeps the old plugin, and a copy of the shell functions from when it started.
+   ```sh
+   agy plugin install https://github.com/kojiwell/trops/tree/main/integrations/antigravity
+   ```
+
+   If you forget this, trops says so when it needs a newer plugin: at the start of a session, and in `trops status`.
+
+4. Start Claude Code or Antigravity again, from a new terminal, also if you do not use the plugin. Until then, it keeps the old plugin, and a copy of the shell functions from when it started.
 
 ## A first session
 
@@ -180,7 +186,7 @@ cargo clippy --all-targets -- -D warnings
 
 The tests need `zsh`, `bash` 4.4 or later, and `tmux`.
 
-A change of the plugin in `integrations/claude-code/` needs a new version of the plugin, because Claude Code does not give the change to anyone without it. A test checks this, and says what to do.
+A change of the plugin in `integrations/claude-code/` or `integrations/antigravity/` needs a new version of that plugin, so that installed clients get the change. A test checks this, and says what to do.
 
 To try a build without touching your own records, give it a directory of its own:
 

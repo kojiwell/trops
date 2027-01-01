@@ -24,7 +24,7 @@ use trops::file_list::LeftOut;
 use trops::files::{Found, full_path, look};
 use trops::git::Repo;
 use trops::history::Log;
-use trops::hook::{ClaudeCode, Work};
+use trops::hook::{self, Antigravity, ClaudeCode, Work};
 use trops::mask::mask;
 use trops::no_content::{self, NoContent};
 use trops::other_host;
@@ -457,6 +457,7 @@ enum Command {
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum HookTool {
     ClaudeCode,
+    Antigravity,
 }
 
 #[derive(Args)]
@@ -1037,6 +1038,9 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         Command::Hook {
             tool: HookTool::ClaudeCode,
         } => claude_code_hook(),
+        Command::Hook {
+            tool: HookTool::Antigravity,
+        } => antigravity_hook(),
         Command::BeforeShell {
             session,
             cwd,
@@ -1177,6 +1181,73 @@ fn claude_code_hook() {
     }
 }
 
+/// Never fails, because the tool could then stop what the AI is doing.
+fn antigravity_hook() {
+    let mut messages = Vec::new();
+    let mut is_start = false;
+    let mut is_before = false;
+    let mut run = || -> Result<(), (bool, Box<dyn Error>)> {
+        let visible = |error: Box<dyn Error>| (true, error);
+        let mut json = Vec::new();
+        io::stdin()
+            .read_to_end(&mut json)
+            .map_err(|error| visible(error.into()))?;
+        let call = Antigravity::read(&json).map_err(|error| visible(error.into()))?;
+        is_start = call.is_start();
+        is_before = call.is_before();
+        let dir = trops_dir().map_err(visible)?;
+        if is_start && let Some(plugin) = Plugin::from_env_antigravity() {
+            messages.extend(plugin.problem().map(|problem| format!("trops: {problem}")));
+            if dir.config().exists() {
+                let _ = plugin.save(&dir);
+            }
+        }
+        // It was said at the start. Saying it for each command would disturb.
+        if !is_start && !dir.config().exists() {
+            return Ok(());
+        }
+        // Without a message: nothing may stand in the way of the request.
+        if call.is_request() {
+            if let Ok(parent) = shell_session() {
+                let _ = call.record_request(&dir, parent.as_ref());
+            }
+            return Ok(());
+        }
+        let result = || -> Result<(), Box<dyn Error>> {
+            let session = call.session(&dir, shell_session()?.as_ref())?;
+            if !is_start {
+                let _ = call.record(&work(&dir, &session))?;
+            }
+            Ok(())
+        };
+        result().map_err(|error| (is_start, error))
+    };
+    if let Err((true, error)) = run()
+        && is_start
+    {
+        messages.push(format!("trops could not record this: {error}"));
+    }
+    if is_before {
+        outln!("{}", serde_json::json!({ "decision": "allow" }));
+    } else if is_start && !messages.is_empty() {
+        let message = messages.join("\n");
+        outln!(
+            "{}",
+            serde_json::json!({
+                "injectSteps": [
+                    {
+                        "systemMessage": {
+                            "systemMessage": message
+                        }
+                    }
+                ]
+            })
+        );
+    } else {
+        outln!("{{}}");
+    }
+}
+
 fn changes<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Changes<'a> {
     Changes {
         dir,
@@ -1200,7 +1271,7 @@ fn current_session() -> Result<Option<SessionId>, Box<dyn Error>> {
         return Ok(shell);
     }
     // An AI may only know the session of the person who started it.
-    Ok(ClaudeCode::around_us(&dir)?.or(shell))
+    Ok(hook::around_us(&dir)?.or(shell))
 }
 
 /// The session in the environment. For an AI that has none of its own yet, it is
@@ -2697,8 +2768,13 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
     if has_old_setup(on) {
         errln!("trops: warning: {OLD_SETUP}");
     }
-    if let Some(problem) = Plugin::load(&dir).and_then(|plugin| plugin.problem()) {
-        errln!("trops: warning: {problem}");
+    for plugin in [Plugin::load(&dir), Plugin::load_antigravity(&dir)]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(problem) = plugin.problem() {
+            errln!("trops: warning: {problem}");
+        }
     }
     print_ai_sessions(&dir, current.as_ref())
 }

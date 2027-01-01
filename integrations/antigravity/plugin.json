@@ -1,0 +1,21 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "trops",
+  "displayName": "trops",
+  "version": "0.1.0",
+  "description": "Records Antigravity commands, file edits, and requests with trops, and adds skills to read, explain, diagnose, and list recorded work.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List my recent requests recorded in trops",
+    "Read the latest trops records for this tag",
+    "Diagnose the last failed command recorded in trops"
+  ],
+  "author": {
+    "name": "kojiwell",
+    "url": "https://github.com/kojiwell"
+  },
+  "homepage": "https://kojiwell.github.io/trops/",
+  "repository": "https://github.com/kojiwell/trops",
+  "license": "MIT",
+  "keywords": ["trops", "logging", "shell-history", "operations", "diagnostics"]
+}

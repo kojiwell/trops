@@ -1,6 +1,7 @@
 //! What the hooks of AI tools report: commands, and edits without a command.
 
 use std::env;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,6 +13,7 @@ use crate::changes::{Changes, ChangesError, Key, rules_of};
 use crate::config::{Config, TropsDir};
 use crate::deletion;
 use crate::files::full_path;
+use crate::git;
 use crate::output::{self, OutputError};
 use crate::record::{Command, SessionId};
 use crate::removed::Removed;
@@ -141,6 +143,15 @@ impl Work<'_> {
 
 fn full(file: &Path) -> PathBuf {
     full_path(file).unwrap_or_else(|_| file.to_owned())
+}
+
+/// The trops session of whichever AI tool started this program, if its hooks
+/// have started one.
+pub fn around_us(dir: &TropsDir) -> Result<Option<SessionId>, SessionError> {
+    if let Some(session) = ClaudeCode::around_us(dir)? {
+        return Ok(Some(session));
+    }
+    Antigravity::around_us(dir)
 }
 
 /// What Claude Code tells a hook. Only the parts that are needed.
@@ -329,4 +340,268 @@ impl ClaudeCode {
             _ => 1,
         }
     }
+}
+
+/// What Antigravity tells a hook. Only the parts that are needed.
+#[derive(Debug, Deserialize)]
+pub struct Antigravity {
+    #[serde(rename = "conversationId")]
+    conversation_id: String,
+    #[serde(default, rename = "rootConversationId")]
+    root_conversation_id: String,
+    #[serde(default)]
+    cwd: Option<PathBuf>,
+    #[serde(default, rename = "workspacePaths")]
+    workspace_paths: Vec<PathBuf>,
+    #[serde(rename = "hookEventName")]
+    event: String,
+    #[serde(default, rename = "toolCall")]
+    tool_call: Option<AntigravityToolCall>,
+    #[serde(default)]
+    result: String,
+    #[serde(default)]
+    error: String,
+    #[serde(default, rename = "invocationNum")]
+    invocation_num: Option<u64>,
+    /// What was sent to the AI. Any value, so that an error never quotes it.
+    #[serde(default, rename = "lastUserInput")]
+    last_user_input: serde_json::Value,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct AntigravityToolCall {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    args: AntigravityArgs,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct AntigravityArgs {
+    #[serde(rename = "CommandLine")]
+    command_line: Option<String>,
+    #[serde(rename = "Path")]
+    path: Option<PathBuf>,
+    #[serde(default, rename = "IsDaemon")]
+    is_daemon: bool,
+}
+
+impl Antigravity {
+    pub const TOOL: &str = "antigravity";
+
+    /// The trops session of the Antigravity conversation that started this
+    /// program, if its hooks have started one.
+    pub fn around_us(dir: &TropsDir) -> Result<Option<SessionId>, SessionError> {
+        let id = |name| env::var(name).ok().filter(|id| !id.is_empty());
+        let Some(conversation) = id("ANTIGRAVITY_CONVERSATION_ID") else {
+            return Ok(None);
+        };
+        let root = id("ANTIGRAVITY_SOURCE_METADATA")
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|json| {
+                json.get("rootConversationId")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+            });
+        let tool_session = root.as_deref().unwrap_or(&conversation);
+        // A person works here, for example in tmux that the AI has started. It
+        // is set by `trops on` in a shell.
+        if let Some(not_from) = id("TROPS_NOT_FROM")
+            && (not_from == conversation || not_from == tool_session)
+        {
+            return Ok(None);
+        }
+        session::find_of_tool(dir, Self::TOOL, tool_session)
+    }
+
+    pub fn read(json: &[u8]) -> Result<Self, HookError> {
+        Ok(serde_json::from_slice(json)?)
+    }
+
+    pub fn is_start(&self) -> bool {
+        self.event == "SessionStart"
+    }
+
+    pub fn is_request(&self) -> bool {
+        self.event == "PreInvocation"
+    }
+
+    /// After it, nothing else will tell the user about a problem.
+    pub fn is_before(&self) -> bool {
+        self.event == "PreToolUse"
+    }
+
+    fn tool_session_id(&self) -> &str {
+        if self.root_conversation_id.is_empty() {
+            &self.conversation_id
+        } else {
+            &self.root_conversation_id
+        }
+    }
+
+    fn is_subagent(&self) -> bool {
+        !self.root_conversation_id.is_empty() && self.root_conversation_id != self.conversation_id
+    }
+
+    /// Marks where a request begins. `PreInvocation` runs before every model
+    /// call in a turn, so only the first invocation of a turn or a changed
+    /// prompt is recorded.
+    pub fn record_request(
+        &self,
+        dir: &TropsDir,
+        parent: Option<&SessionId>,
+    ) -> Result<(), HookError> {
+        let prompt = self.last_user_input.as_str().unwrap_or_default();
+        if self.is_subagent() || prompt.trim().is_empty() || !requests::is_from_a_person(prompt) {
+            return Ok(());
+        }
+        let session = self.session(dir, parent)?;
+        let hash = git::blob_id(prompt.as_bytes());
+        let state = dir.last_request(&session);
+        let previous = fs::read_to_string(&state).ok();
+        let is_new = self.invocation_num == Some(0) || previous.as_deref() != Some(hash.as_str());
+        if !is_new {
+            return Ok(());
+        }
+        if let Some(parent_dir) = state.parent() {
+            let _ = fs::create_dir_all(parent_dir);
+        }
+        let _ = fs::write(&state, &hash);
+        let config = Config::read(&dir.config());
+        let is_kept = config.is_ok_and(|config| config.requests.first_line);
+        let text = is_kept.then(|| requests::first_line(prompt)).flatten();
+        session::request(dir, session, text)?;
+        Ok(())
+    }
+
+    /// The trops session for this conversation of the tool.
+    pub fn session(
+        &self,
+        dir: &TropsDir,
+        parent: Option<&SessionId>,
+    ) -> Result<SessionId, HookError> {
+        let id = session::of_tool(dir, None, Self::TOOL, self.tool_session_id(), parent)?;
+        Ok(id)
+    }
+
+    /// Returns what the user should know.
+    pub fn record(&self, work: &Work) -> Result<Option<String>, HookError> {
+        let Some(call) = &self.tool_call else {
+            return Ok(None);
+        };
+        if let ("run_command", Some(line)) = (&*call.name, &call.args.command_line) {
+            return self.command(work, &call.id, line, call.args.is_daemon);
+        }
+        if !matches!(&*call.name, "write_file" | "edit_file") {
+            return Ok(None);
+        }
+        let Some(file) = call.args.path.as_ref() else {
+            return Ok(None);
+        };
+        let cwd = self.cwd();
+        let file = cwd.map_or_else(|| file.clone(), |cwd| cwd.join(file));
+        match &*self.event {
+            "PreToolUse" => work.before_edit(&file, cwd)?,
+            "PostToolUse" => work.after_edit(&file, cwd)?,
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    /// The directory that the tool passes, falling back to its first workspace.
+    fn cwd(&self) -> Option<&Path> {
+        self.cwd
+            .as_deref()
+            .filter(|cwd| !cwd.as_os_str().is_empty())
+            .or_else(|| {
+                self.workspace_paths
+                    .iter()
+                    .map(PathBuf::as_path)
+                    .find(|path| !path.as_os_str().is_empty())
+            })
+    }
+
+    fn command(
+        &self,
+        work: &Work,
+        call_id: &str,
+        line: &str,
+        is_daemon: bool,
+    ) -> Result<Option<String>, HookError> {
+        let cwd = self.cwd().ok_or(HookError::NoDirectory)?;
+        let key = Key::call(call_id);
+        let place = work.changes(key.clone());
+        match &*self.event {
+            "PreToolUse" => {
+                work.before_command(key, line, cwd)?;
+                place.keep_cwd(cwd)?;
+                Ok(None)
+            }
+            "PostToolUse" => {
+                let cwd = place.cwd()?.unwrap_or_else(|| cwd.to_owned());
+                let command = Command {
+                    cwd: cwd.to_string_lossy().into_owned(),
+                    command: line.to_owned(),
+                    exit: self.exit(is_daemon),
+                    ms: None,
+                };
+                let result = work.after_command(key, command);
+                place.clean_up()?;
+                result
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn exit(&self, is_daemon: bool) -> i32 {
+        if !self.error.is_empty() {
+            let first = self.error.lines().next().unwrap_or_default();
+            return parse_exit_line(first)
+                .unwrap_or_else(|| if is_interrupted(&self.error) { 130 } else { 1 });
+        }
+        if is_daemon || is_background_result(&self.result) {
+            return 0;
+        }
+        if let Some(first) = self.result.lines().next()
+            && let Some(code) = parse_exit_line(first)
+        {
+            return code;
+        }
+        // Antigravity has no dedicated exit code field and reports command
+        // failures in `result` with an empty `error`. When the exit code cannot
+        // be read, record a failure so failures are not silently missed.
+        if is_interrupted(&self.result) { 130 } else { 1 }
+    }
+}
+
+fn parse_exit_line(line: &str) -> Option<i32> {
+    let lower = line.trim().to_ascii_lowercase();
+    for prefix in ["command exited with code ", "exit status ", "exit code "] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let token = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches('.');
+            if let Ok(code) = token.parse::<i32>() {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
+fn is_background_result(result: &str) -> bool {
+    let first = result.lines().next().unwrap_or_default();
+    first.starts_with("Tool is running as a background task")
+        || first.starts_with("Command is running in the background")
+        || first.starts_with("Command is still running")
+}
+
+fn is_interrupted(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("interrupt") || lower.contains("cancel")
 }

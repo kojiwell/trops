@@ -1,0 +1,42 @@
+{
+  "trops": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh ./scripts/record.sh start",
+        "timeout": 20
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "sh ./scripts/record.sh",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh ./scripts/record.sh pre",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh ./scripts/record.sh",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
