@@ -117,6 +117,11 @@ impl TropsDir {
         self.0.join(format!("state/not-recorded/{session}.jsonl"))
     }
 
+    /// The newest recorded state of each file, a list for each workspace.
+    pub fn recorded_files(&self) -> PathBuf {
+        self.0.join("state/recorded-files")
+    }
+
     /// The directories below which no content is recorded.
     pub fn no_content(&self) -> PathBuf {
         self.0.join("state/no-content.json")

@@ -29,6 +29,7 @@ pub mod passed_on;
 pub mod permission;
 pub mod plugin;
 pub mod record;
+pub mod recorded_files;
 pub mod removed;
 pub mod requests;
 pub mod root;

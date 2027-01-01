@@ -22,6 +22,7 @@ use crate::files::place_below_files;
 use crate::git::{self, Filter, GitError, Repo};
 use crate::history;
 use crate::record::{Details, FileChange, Output, Record, RecordId, Target};
+use crate::recorded_files;
 use crate::removed::{self, Item, RemovedError, place_of};
 use crate::root::Root;
 use crate::secret_files::resolve;
@@ -58,6 +59,13 @@ pub enum DeletionError {
 pub fn recording(dir: &TropsDir) -> io::Result<File> {
     let file = open_lock(dir)?;
     file.lock_shared()?;
+    Ok(file)
+}
+
+/// The same as `recording`, but fails if something is being deleted.
+pub(crate) fn try_recording(dir: &TropsDir) -> io::Result<File> {
+    let file = open_lock(dir)?;
+    file.try_lock_shared()?;
     Ok(file)
 }
 
@@ -603,6 +611,7 @@ pub struct Done {
 pub fn delete(dir: &TropsDir, items: &[Item], ids: &[RecordId]) -> Result<Done, DeletionError> {
     let _sync = sync::wait_for_others(dir).map_err(Box::new)?;
     let recording = no_recording(dir).map_err(io_error(&dir.recording_lock()))?;
+    recorded_files::forget(dir).map_err(io_error(&dir.recorded_files()))?;
     let lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
     // What comes from an earlier time must not be deleted by a later one. After
     // that, it is not written down any more, but may be named again.
@@ -633,6 +642,7 @@ pub(crate) fn finish(dir: &TropsDir) -> Result<(), DeletionError> {
         return Ok(());
     }
     let recording = no_recording(dir).map_err(io_error(&dir.recording_lock()))?;
+    recorded_files::forget(dir).map_err(io_error(&dir.recorded_files()))?;
     let lock = git::lock(dir).map_err(io_error(&dir.repo_lock()))?;
     finish_with_locks(dir, [&recording, &lock])
 }

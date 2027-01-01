@@ -143,6 +143,7 @@ $TROPS_DIR/
 ├── state/captured/ # which commands trops capture has recorded itself
 ├── state/removed.json # files and directories that are not recorded any more
 ├── state/not-recorded/ # which commands changed such files; only their IDs and the paths
+├── state/recorded-files/ # the last recorded state of each file; can be rebuilt at any time
 ├── state/deleted.json # what trops remove has deleted, if the records are shared
 ├── state/no-content.json # directories whose changes are recorded without the content
 ├── state/content-kept.json # default ones of these that the user has taken off
@@ -167,6 +168,17 @@ $TROPS_DIR/
 - In `state/not-recorded/`, each session has a file with lines such as `{"of":"k7m2q9x4-5","path":"/home/user1/notes.txt"}`. `trops show` [reads it](commands.md#looking-at-one-record-or-one-file). Like everything in `state/`, it stays on this host and is never sent.
 - Logs are written in `live/` and copied into `repo/` at sync, because Git refuses to rebase while a log in the clone is being changed.
 - Logs and output are grouped by month, by the start of the session. Nothing is deleted automatically.
+
+### The list of recorded files
+
+Reading all logs takes too long before each command. So the newest recorded state of each file is also in `state/recorded-files/host1.json`, with one such list for each workspace. It is [for finding the changes that a script makes](commands.md#recorded-files-that-a-line-does-not-name-decided), which is not built yet, so nothing reads it until then.
+
+- **What is in it:** the path, the record and its time, the owner, the group, the mode and the content ID, or why there is none. Once trops has compared a file with its record, also its size, times and inode, so that it does not have to read it again.
+- **Which files:** those of this host, user and workspace, up to 1,000, the ones that were recorded last. Files that were deleted, taken out with `trops remove`, or last recorded without content because of `trops no-content` are left out.
+- **Recording does not write to it.** Whoever reads the list first reads what was added to the logs since then, and keeps the result. So a problem with the list never stops a record, and records of older versions are found too.
+- **It is not trusted:** the list remembers how far each log was read. If a log did something else than grow, or if something was removed, it is made again from all logs.
+- **Quiet logs:** one that nobody has written to for a day is looked at every 10 minutes, and by its own session each time.
+- **`trops remove` deletes it,** before it deletes anything else. While it works, nobody else can write the list.
 
 ## Remembering what an AI session has read
 
