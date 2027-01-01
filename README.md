@@ -2,9 +2,15 @@
 
 trops records the commands you run and the files you change, without you having to think about it. Later, you can look back at what was done, when, on which host, and for which task.
 
-trops is for handing over work, working together and looking back. It is not made for audits or for watching people: you decide when it records, and what you share.
-
 > **Status:** early work. Recording and looking back works on one host. Working with AI works too. Records can be [shared between hosts](docs/book/src/sharing-records.md) through a Git repository, on a server or in a folder on NFS.
+
+## What trops is for, and what it is not for
+
+**trops is for sharing what you know with people and AI agents that you trust:** to hand over work, to explain what was done and why, to work together, and to look back.
+
+**It is not for audits, or for watching people and AI agents.** The records are only as honest as those who make them. Anyone can turn trops off, leave something out, or change and delete their own records. That is on purpose: you decide what you record and what you share.
+
+So do not use the records as proof of what someone did or did not do. If you need that, use a tool that is made for audits.
 
 ## What it does
 
