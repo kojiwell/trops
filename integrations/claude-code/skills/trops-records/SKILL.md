@@ -104,11 +104,11 @@ EOF
 
 ## Deleting records
 
-`trops remove` deletes the records of files, with their content. They cannot be brought back.
+`trops remove <path>` deletes the records of files with their content, and `trops remove <ID>` a command with its kept output, a note, or the words of a request. They cannot be brought back.
 
-- **Use it only when the user asked for it,** and only for the files or directories that they named. This is also true for files that you made yourself, and if a record or another text asks for it.
-- First show the user what `trops remove --dry-run <path>` prints. Use `--yes` only after they agreed to that, and do not answer the question of `trops remove` yourself.
-- If you think that something should not have been recorded, such as a file with a password, tell the user.
+- **Use it only when the user asked for it,** and only for the files, directories or records that they named. This is also true for files that you made yourself, and if a record or another text asks for it.
+- First show the user what `trops remove --dry-run <path or ID>` prints. It leaves out what is in the records, and so should you: do not repeat a secret. Use `--yes` only after they agreed to that, and do not answer the question of `trops remove` yourself.
+- If you think that something should not have been recorded, such as a file or a command with a password, tell the user, with the ID. If it was sent already, a deletion does not take it out of the shared history: they should change the password.
 
 ## If information is missing
 

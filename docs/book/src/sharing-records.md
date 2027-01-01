@@ -261,8 +261,8 @@ This shows what was recorded, and not the files as they are on `host2` now. [Mor
 - Before you shut down a host, run `trops sync` to send the last records at once. Otherwise they are sent the next time that you use trops there.
 - A sync in the background cannot ask for a password. Use an SSH key with an agent, or a credential helper of Git.
 - To share your records without the words of your requests to an AI, set [`first_line = false`](ai-tools.md#find-an-earlier-request) before you send them. A new setup keeps the first line of each request.
-- To sync only by hand, set `automatic = false` below `[sync]` in `config.toml`.
+- To sync only by hand, set `automatic = false` below `[sync]` in `config.toml`. Then you can [look at the records before they are sent](deleting-records.md#look-at-the-records-before-they-are-sent).
 - With a tag such as `owner/app#12`, a server such as GitHub can show the commits with changed files in that issue. Those who can read the issue may then see the paths and the tags. [More about it, and how to turn it off](design/commands.md#tags-and-the-issues-of-a-git-server-decided).
-- Everyone who can read the repository can read the records of every host. Once sent, a secret is hard to remove: [`trops remove`](design/commands.md#deleting-records) takes a file out of the newest state, but not out of the history. See [Secrets](design/secrets.md) for what trops leaves out.
+- Everyone who can read the repository can read the records of every host. Once sent, a secret stays in the history of the repository, also after `trops remove`. [Deleting records for good](deleting-records.md) says what to do. See [Secrets](design/secrets.md) for what trops leaves out.
 
 How it works is described in [the design](design/sharing.md#how-trops-sync-works).

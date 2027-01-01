@@ -1,7 +1,8 @@
 //! The log file of one session: one record on each line, lines only added.
 //!
 //! The only exception is `trops remove`. It overwrites the line of a deleted
-//! record with spaces, so everything else stays at its place.
+//! record with spaces, so everything else stays at its place. Of a request, only
+//! the words are overwritten, because the line also marks where it begins.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -213,7 +214,8 @@ fn is_deleted(line: &[u8]) -> bool {
 }
 
 /// The lines of some records of one log: the number of each record, with the
-/// place of its line and the length.
+/// place of its line and the length. For the words of a request, it is only the
+/// part of the line that has them.
 pub type Lines = BTreeMap<u64, (usize, usize)>;
 
 /// Where the lines of these records are.
@@ -225,6 +227,28 @@ pub(crate) fn lines_of(text: &[u8], is_wanted: impl Fn(&Record) -> bool) -> Line
     lines.collect()
 }
 
+/// Where the words of a request are. Nothing if they were not kept. Without this
+/// part, the line is still a valid one.
+pub(crate) fn words_of(text: &[u8], number: u64) -> Option<(usize, usize)> {
+    places(text).find_map(|(start, line)| {
+        let id = serde_json::from_slice::<OnlyId>(line).ok()?.id;
+        let (place, length) = (id.number == number).then(|| words_in(line)).flatten()?;
+        Some((start + place, length))
+    })
+}
+
+/// The field `text` with the comma before it. Inside of a value, the quotes
+/// would have a backslash.
+fn words_in(line: &[u8]) -> Option<(usize, usize)> {
+    const FIELD: &[u8] = b",\"text\":\"";
+    let place = line.windows(FIELD.len()).position(|part| part == FIELD)?;
+    let mut end = place + FIELD.len();
+    while *line.get(end)? != b'"' {
+        end += if line[end] == b'\\' { 2 } else { 1 };
+    }
+    Some((place, end + 1 - place))
+}
+
 fn places(text: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
     let mut start = 0;
     text.split(|byte| *byte == b'\n').map(move |line| {
@@ -234,20 +258,39 @@ fn places(text: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
     })
 }
 
+/// Whether this record was deleted, so that only spaces are left of its line.
+pub(crate) fn is_empty_line(text: &[u8], number: u64) -> bool {
+    let index = usize::try_from(number).ok().and_then(|n| n.checked_sub(1));
+    let line = index.and_then(|index| text.split(|byte| *byte == b'\n').nth(index));
+    line.is_some_and(is_deleted)
+}
+
 /// Those of the lines that are still in this text.
 fn remaining(text: &[u8], lines: &Lines) -> Vec<(usize, usize)> {
     let known: BTreeMap<usize, usize> = lines.values().copied().collect();
-    let found = places(text).filter(|(start, line)| {
+    let found = places(text).filter_map(|(start, line)| {
         if line.is_empty() || is_deleted(line) {
-            return false;
+            return None;
         }
+        let end = start + line.len();
+        let whole = (start, line.len());
+        let is_part = |(place, length): (usize, usize)| start < place && place + length < end;
         match serde_json::from_slice::<OnlyId>(line) {
-            Ok(line) => lines.contains_key(&line.id.number),
+            Ok(about) => match *lines.get(&about.id.number)? {
+                part if is_part(part) => {
+                    words_in(line).map(|(place, length)| (start + place, length))
+                }
+                _ => Some(whole),
+            },
             // Only half of it was overwritten when the computer stopped.
-            Err(_) => known.get(start) == Some(&line.len()),
+            Err(_) if known.get(&start) == Some(&line.len()) => Some(whole),
+            Err(_) => {
+                let (place, length) = known.range(start + 1..end).next()?;
+                Some((*place, *length)).filter(|part| is_part(*part))
+            }
         }
     });
-    found.map(|(start, line)| (start, line.len())).collect()
+    found.collect()
 }
 
 /// The log without these records. Nothing if it has none of them.
@@ -424,6 +467,41 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), after);
         assert_eq!(append(&path), 103);
         assert_eq!(read(&path).unwrap().records.len(), 6);
+    }
+
+    #[test]
+    fn only_the_words_of_a_request_are_deleted() {
+        let request = r#"{"v":1,"id":"k7m2q9x4-2","time":"2026-12-24T01:02:03Z","kind":"request","actor":{"type":"human"},"tags":["a,\"text\":\"b"],"text":"one \"two\", \\"}"#;
+        assert_eq!(
+            serde_json::from_str::<Record>(request).unwrap().details,
+            Details::Request(crate::record::Request {
+                text: Some(r#"one "two", \"#.into())
+            })
+        );
+        let log = format!("{}{request}\n{}", text(1..=1), text(3..=4)).into_bytes();
+        let part = words_of(&log, 2).unwrap();
+        let lines = Lines::from([(2, part)]);
+        let expected = without(&log, &lines).unwrap();
+        assert_eq!(expected.len(), log.len());
+        let (before, after) = (parse(&log).records, parse(&expected).records);
+        assert_eq!(after.len(), 4);
+        for (before, mut after) in before.into_iter().zip(after) {
+            if after.id.number == 2 {
+                let details = Details::Request(crate::record::Request { text: None });
+                assert_eq!(after.details, details);
+                after.details = before.details.clone();
+            }
+            assert_eq!(before, after);
+        }
+        assert_eq!(without(&expected, &lines), None);
+        assert_eq!(words_of(&expected, 2), None);
+        // Stopped at any byte.
+        for end in part.0..part.0 + part.1 {
+            let mut half = log.clone();
+            half[part.0..end].fill(b' ');
+            assert_eq!(without(&half, &lines).unwrap(), expected, "{end}");
+        }
+        assert!(!is_empty_line(&expected, 2));
     }
 
     #[test]

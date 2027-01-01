@@ -19,7 +19,7 @@ use jiff::tz::TimeZone;
 use trops::add::add;
 use trops::changes::{Changes, ChangesError, Key, answer_look, rules_for_one, rules_of};
 use trops::config::{Config, TropsDir};
-use trops::deletion::{self, Plan};
+use trops::deletion::{self, Chosen, DeletionError, Plan};
 use trops::file_list::LeftOut;
 use trops::files::{Found, full_path, look};
 use trops::git::Repo;
@@ -32,7 +32,7 @@ use trops::passed_on::{self, InvalidPassedOn};
 use trops::permission::Unsent;
 use trops::plugin::Plugin;
 use trops::record::{
-    self, Actor, Change, Details, Output, RecordId, Session, SessionId, Skipped, Target,
+    self, Actor, Change, Details, Output, Record, RecordId, Session, SessionId, Skipped, Target,
 };
 use trops::removed::{self, Item, Removed, place_of};
 use trops::requests;
@@ -266,21 +266,30 @@ enum Command {
         #[arg(value_name = "FILE", required = true)]
         files: Vec<PathBuf>,
     },
-    /// Delete the records of files, and stop recording them
+    /// Delete single records, or those of files, and stop recording these files
     ///
-    /// This is for files that were recorded by mistake. It deletes their records
-    /// and their recorded content, and asks before it does. The files themselves
-    /// stay. For a directory, it does the same for everything below it, and files
-    /// that are created there later are not recorded either. The commands stay,
-    /// also if they contain the name of such a file.
+    /// This is for what was recorded by mistake. It shows what it would delete,
+    /// and asks before it does.
     ///
-    /// What was already sent to a shared repository stays in its Git history. To
-    /// record a file or a directory again, use trops add.
+    /// With the ID of a record, it deletes a command with its kept output, an
+    /// output, a note, or the words of a request. The records of files that the
+    /// command changed stay.
+    ///
+    /// With a file, it deletes the records and the recorded content of this file.
+    /// The file itself stays, and is not recorded any more. For a directory, it
+    /// does the same for everything below it, and files that are created there
+    /// later are not recorded either. The commands stay, also if they contain the
+    /// name of such a file. To record a file or a directory again, use trops add.
+    ///
+    /// What was already sent to a shared repository stays in its Git history.
     Remove {
-        /// Files or directories. They do not have to exist any more
-        #[arg(value_name = "PATH", required = true)]
-        files: Vec<PathBuf>,
-        /// Only stop recording. The earlier records stay
+        /// Records such as k7m2q9x4-12, or files and directories
+        ///
+        /// Files do not have to exist any more. Write ./k7m2q9x4-12 for a file
+        /// with a name like an ID.
+        #[arg(value_name = "ID|PATH", required = true)]
+        what: Vec<PathBuf>,
+        /// Only stop recording these files. The earlier records stay
         #[arg(long, conflicts_with = "dry_run")]
         keep_records: bool,
         /// Only show what would be deleted
@@ -716,7 +725,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
         }
         Command::Add { files } => run_add(&files)?,
         Command::Remove {
-            files,
+            what,
             keep_records,
             dry_run,
             yes,
@@ -726,7 +735,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 dry_run,
                 yes,
             };
-            run_remove(&files, options)?;
+            run_remove(&what, options)?;
         }
         Command::NoContent { action } => run_no_content(action)?,
         Command::Log(options) => run_log(options)?,
@@ -1323,10 +1332,21 @@ struct RemoveOptions {
     yes: bool,
 }
 
-fn run_remove(paths: &[PathBuf], options: RemoveOptions) -> Result<(), Box<dyn Error>> {
+fn run_remove(what: &[PathBuf], options: RemoveOptions) -> Result<(), Box<dyn Error>> {
     let dir = trops_dir()?;
     // Finds out whether trops is set up.
     setup::host(&dir)?;
+    let (mut ids, mut paths) = (Vec::new(), Vec::new());
+    for what in what {
+        // Only a whole ID. A number alone is too easy to mistake.
+        match what.to_str().map(str::parse::<RecordId>) {
+            Some(Ok(id)) => ids.push(id),
+            _ => paths.push(what),
+        }
+    }
+    if options.keep_records && !ids.is_empty() {
+        return Err("--keep-records is only for files and directories".into());
+    }
     let logs = history::logs(&dir)?;
     let recorded: HashSet<&Path> = logs
         .iter()
@@ -1338,8 +1358,8 @@ fn run_remove(paths: &[PathBuf], options: RemoveOptions) -> Result<(), Box<dyn E
         .collect();
     let mut failed = false;
     let mut items: Vec<Item> = Vec::new();
-    for path in paths {
-        let path = full_path(path).unwrap_or_else(|_| path.clone());
+    for given in paths {
+        let path = full_path(given).unwrap_or_else(|_| given.clone());
         // Without a `/` at the end.
         let path: PathBuf = path.components().collect();
         let is_below = |file: &&Path| **file != *path && file.starts_with(&path);
@@ -1354,6 +1374,10 @@ fn run_remove(paths: &[PathBuf], options: RemoveOptions) -> Result<(), Box<dyn E
                 "trops: {} does not exist, and was never recorded",
                 path.display()
             );
+            let is_number = |name: &str| name.parse::<u64>().is_ok();
+            if given.to_str().is_some_and(is_number) {
+                errln!("trops: to delete a record, give its whole ID, such as k7m2q9x4-12");
+            }
             failed = true;
             continue;
         };
@@ -1378,7 +1402,7 @@ fn run_remove(paths: &[PathBuf], options: RemoveOptions) -> Result<(), Box<dyn E
         true => Err("not every file was removed".into()),
         false => Ok(()),
     };
-    if items.is_empty() {
+    if items.is_empty() && ids.is_empty() {
         return result();
     }
     if options.keep_records {
@@ -1387,31 +1411,36 @@ fn run_remove(paths: &[PathBuf], options: RemoveOptions) -> Result<(), Box<dyn E
         return result();
     }
 
-    let plan = deletion::plan(&dir, &items)?;
+    let plan = deletion::plan(&dir, &items, &ids).map_err(|error| refusal(error, &ids))?;
+    let repo = Repo::new(dir.repo());
     if options.dry_run {
-        if plan.records == 0 {
+        print_gone(&plan);
+        if plan.is_empty() {
             outln!("There are no records to delete.");
         } else {
-            print(&deletion_list(&plan, &items, None))?;
+            let repo = io::stdout().is_terminal().then_some(&repo);
+            print(&deletion_list(&plan, &items, None, repo)?)?;
             outln!("Nothing was deleted.");
         }
         return result();
     }
     let is_terminal = std::io::stdin().is_terminal();
-    if plan.records > 0 && !options.yes {
+    if !plan.is_empty() && !options.yes {
         // Next to the question, wherever the output goes.
-        print_to(io::stderr(), &deletion_list(&plan, &items, Some(10)))?;
+        let repo = io::stderr().is_terminal().then_some(&repo);
+        print_to(io::stderr(), &deletion_list(&plan, &items, Some(10), repo)?)?;
         if !is_terminal {
-            return Err("nothing was deleted, because there is no terminal to ask in. A person can run trops remove in a terminal, or allow it with --yes. To only stop recording: --keep-records".into());
+            return Err("nothing was deleted, because there is no terminal to ask in. A person can run trops remove in a terminal, or allow it with --yes. To only stop recording files: --keep-records".into());
         }
         if !ask("Delete these records? They cannot be brought back.")? {
             outln!("Nothing was deleted, and nothing else has changed.");
             return Ok(());
         }
     }
-    let done = deletion::delete(&dir, &items)?;
-    if done.plan.records > 0 {
-        outln!("Deleted {}.", records_of_files(&done.plan));
+    let done = deletion::delete(&dir, &items, &ids).map_err(|error| refusal(error, &ids))?;
+    print_gone(&done.plan);
+    if !done.plan.is_empty() {
+        outln!("Deleted {}.", what_goes(&done.plan));
         if options.yes {
             print(&what_stays(&done.plan))?;
         }
@@ -1439,21 +1468,134 @@ fn print_removed(items: &[Item], is_new: &[bool], more: &str) {
     }
 }
 
-fn records_of_files(plan: &Plan) -> String {
-    let files = match plan.files.len() {
-        1 => "1 file".to_owned(),
-        count => format!("{count} files"),
-    };
-    format!("{} of {files}", records(plan.records))
+fn print_gone(plan: &Plan) {
+    for id in &plan.gone {
+        outln!("Nothing is left of {id} that could be deleted.");
+    }
 }
 
-/// What is about to be deleted, with the names of some files or of all.
-fn deletion_list(plan: &Plan, items: &[Item], limit: Option<usize>) -> String {
-    let mut text = format!(
-        "To delete: {}, with the recorded content\n",
-        records_of_files(plan)
-    );
+/// The user may have meant a file with such a name.
+fn refusal(error: DeletionError, ids: &[RecordId]) -> Box<dyn Error> {
+    let DeletionError::Refused(_) = error else {
+        return error.into();
+    };
+    let mut text = format!("{error}\ntrops: nothing was deleted");
+    let is_file = |id: &&RecordId| Path::new(&id.to_string()).exists();
+    if let Some(id) = ids.iter().find(is_file) {
+        text += &format!(". If you mean the file with this name: trops remove ./{id}");
+    }
+    text.into()
+}
+
+/// Such as `2 commands, 1 output and 3 records of 1 file`.
+fn what_goes(plan: &Plan) -> String {
+    let count = |kind: fn(&Details) -> bool| {
+        let chosen = plan.chosen.iter();
+        chosen.filter(|chosen| kind(&chosen.record.details)).count()
+    };
+    let with_commands: usize = plan.chosen.iter().map(|chosen| chosen.outputs.len()).sum();
+    let parts = [
+        (count(|kind| matches!(kind, Details::Command(_))), "command"),
+        (
+            count(|kind| matches!(kind, Details::Output(_))) + with_commands,
+            "output",
+        ),
+        (count(|kind| matches!(kind, Details::Note(_))), "note"),
+    ];
+    let mut parts: Vec<String> = parts
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, name)| counted(count, name))
+        .collect();
+    match count(|kind| matches!(kind, Details::Request(_))) {
+        0 => {}
+        requests => parts.push(format!("the words of {}", counted(requests, "request"))),
+    }
+    if plan.records > 0 {
+        parts.push(format!(
+            "{} of {}",
+            records(plan.records),
+            counted(plan.files.len(), "file")
+        ));
+    }
+    let last = parts.pop().unwrap_or_default();
+    match parts.as_slice() {
+        [] => last,
+        parts => format!("{} and {last}", parts.join(", ")),
+    }
+}
+
+fn counted(count: usize, name: &str) -> String {
+    match count {
+        1 => format!("1 {name}"),
+        count => format!("{count} {name}s"),
+    }
+}
+
+/// A record that is about to be deleted. Its text can have the secret in it, so
+/// it is left out without a `repo`, which is the case if this does not go to a
+/// terminal.
+fn chosen_record(chosen: &Chosen, repo: Option<&Repo>) -> Result<String, Box<dyn Error>> {
+    let time = |record: &Record| {
+        let time = record.time.to_zoned_datetime(TimeZone::system());
+        time.strftime("%Y-%m-%d %H:%M:%S").to_string()
+    };
+    let indented = |text: &str| -> String {
+        let text = beginning_and_end(text);
+        text.lines().map(|line| format!("    {line}\n")).collect()
+    };
+    let record = &chosen.record;
+    let (kind, text) = match &record.details {
+        Details::Command(command) => ("command", Some(command.command.as_str())),
+        Details::Note(note) => ("note", Some(note.text.as_str())),
+        Details::Request(request) => ("words of a request", request.text.as_deref()),
+        _ => ("output", None),
+    };
+    let about = format!("  {} ({kind}, {})\n", record.id, time(record));
+    let mut list = match &record.details {
+        Details::Output(_) => String::new(),
+        _ => about,
+    };
+    if let (Some(text), Some(_)) = (text, repo) {
+        list += &indented(text);
+    }
+    let own = match &record.details {
+        Details::Output(output) => Some((&record.id, output)),
+        _ => None,
+    };
+    let with_command = chosen.outputs.iter().map(|(id, output)| (id, output));
+    for (id, output) in own.into_iter().chain(with_command) {
+        list += &format!("  {id} (output of {}, {} bytes)\n", output.of, output.bytes);
+        if let Some(repo) = repo {
+            list += &indented(&show::output_text(output, repo)?);
+        }
+    }
+    Ok(list)
+}
+
+/// What is about to be deleted, with some of the records and the names of some
+/// files, or all of them.
+fn deletion_list(
+    plan: &Plan,
+    items: &[Item],
+    limit: Option<usize>,
+    repo: Option<&Repo>,
+) -> Result<String, Box<dyn Error>> {
+    let content = match plan.records {
+        0 => "",
+        _ => ", with the recorded content",
+    };
+    let mut text = format!("To delete: {}{content}\n", what_goes(plan));
     let limit = limit.unwrap_or(usize::MAX);
+    for chosen in plan.chosen.iter().take(limit) {
+        text += &chosen_record(chosen, repo)?;
+    }
+    if let Some(more @ 1..) = plan.chosen.len().checked_sub(limit) {
+        text += &format!("  and {more} more. To see all of them: --dry-run\n");
+    }
+    if !plan.chosen.is_empty() && repo.is_none() {
+        text += "What is in these records is only shown in a terminal.\n";
+    }
     for (path, count) in plan.files.iter().take(limit) {
         text += &format!("  {} ({})\n", diff::visible(path), records(*count));
     }
@@ -1464,8 +1606,10 @@ fn deletion_list(plan: &Plan, items: &[Item], limit: Option<usize>) -> String {
     if plan.is_everything && items.iter().any(is_directory) {
         text += "These are all files that were recorded here.\n";
     }
-    text += "The files themselves are not touched.\n";
-    text + &what_stays(plan)
+    if plan.records > 0 {
+        text += "The files themselves are not touched.\n";
+    }
+    Ok(text + &what_stays(plan))
 }
 
 /// What a person may not expect after a deletion.
@@ -1475,8 +1619,37 @@ fn what_stays(plan: &Plan) -> String {
         1 => "1 command that contains the name of a deleted file stays.\n".to_owned(),
         count => format!("{count} commands that contain the name of a deleted file stay.\n"),
     };
+    /// Enough to find what is meant.
+    const SHOWN: usize = 10;
+    let some = |names: Vec<String>| {
+        let more = names.len().saturating_sub(SHOWN);
+        let shown = names[..names.len() - more].join(", ");
+        match more {
+            0 => shown,
+            more => format!("{shown} and {more} more"),
+        }
+    };
+    if !plan.changed.is_empty() {
+        let files = counted(plan.changed.len(), "file");
+        let names = plan.changed.iter().map(|path| diff::visible(path));
+        text += &format!(
+            "The records of {files} that the command changed stay, with the content: {}. To delete them too: trops remove <file>\n",
+            some(names.collect())
+        );
+    }
+    if !plan.same.is_empty() {
+        let names = plan.same.iter().map(ToString::to_string);
+        let (others, stay) = match plan.same.len() {
+            1 => ("1 other record has".to_owned(), "stays"),
+            count => (format!("{count} other records have"), "stay"),
+        };
+        text += &format!(
+            "{others} the same text, and {stay}: {}\n",
+            some(names.collect())
+        );
+    }
     if plan.is_sent {
-        text += "Some of this was already sent. After the next sync, no host shows it any more, but it stays in the Git history of the shared repository and in the copies of other hosts. If one of these files had a password in it, change the password.\n";
+        text += "Some of this was already sent. After the next sync, no host shows it any more, but it stays in the Git history of the shared repository and in the copies of other hosts. If there was a password or a key in it, change the password or the key.\n";
     }
     text
 }

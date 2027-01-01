@@ -17,6 +17,7 @@ use crate::commit_message;
 use crate::config::TropsDir;
 use crate::files::place_below_files;
 use crate::mask::mask;
+use crate::record::RecordId;
 use crate::root::Root;
 use crate::session_log::{self, Lines};
 
@@ -108,7 +109,8 @@ pub struct Filter {
     pub directories: Vec<String>,
     /// Versions that a remaining record needs: the place and the ID.
     pub used: HashSet<(String, String)>,
-    /// The deleted records of each session.
+    /// The deleted records of each session. If one of them was an output, its
+    /// file is deleted too.
     pub lines: BTreeMap<String, Lines>,
 }
 
@@ -117,16 +119,33 @@ impl Filter {
         self.has(place.as_bytes()) && !self.used.contains(&(place.to_owned(), blob.to_owned()))
     }
 
-    /// Whether this is the place of a deleted file.
+    /// Whether this is the place of a deleted file or output.
     fn has(&self, place: &[u8]) -> bool {
         let place = String::from_utf8_lossy(place);
         self.folders.iter().any(|folder| {
-            let rest = place.strip_prefix(folder.as_str());
-            let Some(file) = rest.and_then(|rest| rest.strip_prefix("/files/")) else {
+            let Some(rest) = place.strip_prefix(folder.as_str()) else {
                 return false;
             };
-            self.has_file(file)
+            if let Some(file) = rest.strip_prefix("/files/") {
+                self.has_file(file)
+            } else if let Some(output) = rest.strip_prefix("/output/") {
+                self.has_output(output)
+            } else {
+                false
+            }
         })
+    }
+
+    /// The name of such a file is the ID of its record, as in
+    /// `2026-12/k7m2q9x4-5.txt`.
+    fn has_output(&self, file: &str) -> bool {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let id = name.strip_suffix(".txt").map(str::parse::<RecordId>);
+        let Some(Ok(id)) = id else {
+            return false;
+        };
+        let lines = self.lines.get(&id.session.to_string());
+        lines.is_some_and(|lines| lines.contains_key(&id.number))
     }
 
     fn lines_of(&self, place: &str) -> Option<&Lines> {
