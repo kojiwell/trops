@@ -14,3 +14,68 @@ html { font-family: var(--mono-font); font-variant-ligatures: none; }
 .content table { font-size: 1.35rem; line-height: 1.55; }
 .sidebar { font-size: 1.3rem; }
 .menu-title { font-size: 2rem; font-weight: 700; }
+
+/* The colors of the front page. mdBook has five themes, and only two are
+   offered here, see front-page.js. Someone may have chosen another one before, so each
+   of them gets the light or the dark colors. */
+.light, .rust {
+  --bg: #f2f5f3; --fg: #14231f; --soft: #4d5f59; --card: #fff; --line: #c6d2cd; --accent: #0b6650;
+  --sidebar-bg: #e6ece9; --theme-hover: #dbe5e0; --table-alternate-bg: #eaf0ed; --table-header-bg: #dbe5e0;
+  --search-mark-bg: #a9dccb; --color-scheme: light; --overlay-bg: rgba(20, 35, 31, 0.3);
+  --blockquote-note-color: #0b6650; --blockquote-tip-color: #0b6650; --blockquote-important-color: #14231f;
+  --blockquote-warning-color: #8a5a00; --blockquote-caution-color: #b3261e;
+  --t-bg: #0f1a17;
+}
+.navy, .coal, .ayu {
+  --bg: #131e1b; --fg: #e4ece9; --soft: #9db0a9; --card: #1a2824; --line: #2f433d; --accent: #6fd3b3;
+  --sidebar-bg: #0f1816; --theme-hover: #1f302b; --table-alternate-bg: #172420; --table-header-bg: #1f302b;
+  --search-mark-bg: #2c6b58; --color-scheme: dark; --overlay-bg: rgba(0, 0, 0, 0.5);
+  --blockquote-note-color: #6fd3b3; --blockquote-tip-color: #6fd3b3; --blockquote-important-color: #e4ece9;
+  --blockquote-warning-color: #e3b65c; --blockquote-caution-color: #ff8f84;
+  --t-bg: #0b1311;
+}
+.light, .rust, .navy, .coal, .ayu {
+  --links: var(--accent); --inline-code-color: var(--fg); --icons: var(--soft); --icons-hover: var(--fg);
+  --sidebar-fg: var(--fg); --sidebar-non-existant: var(--soft); --sidebar-active: var(--accent);
+  --sidebar-spacer: var(--line); --sidebar-header-border-color: var(--accent); --scrollbar: var(--soft);
+  --theme-popup-bg: var(--card); --theme-popup-border: var(--line);
+  --quote-bg: var(--card); --quote-border: var(--line); --warning-border: var(--blockquote-warning-color);
+  --table-border-color: var(--line); --footnote-highlight: var(--accent);
+  --searchbar-border-color: var(--line); --searchbar-bg: var(--card); --searchbar-fg: var(--fg);
+  --searchbar-shadow-color: var(--accent); --searchresults-header-fg: var(--soft);
+  --searchresults-border-color: var(--line); --searchresults-li-bg: var(--card);
+  --t-ink: #dbe6e1; --t-soft: #8fa39c; --t-line: #263a34;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.content a:link, .content a:visited { text-decoration: underline; text-underline-offset: 3px; }
+.content a.header:link, .content a.header:visited { text-decoration: none; }
+.menu-title a, .menu-title a:visited { color: inherit; text-decoration: none; }
+.menu-title a:hover { color: var(--accent); }
+.sidebar .chapter a.active { font-weight: 700; }
+
+/* A command in the text has a frame, and an example is a dark terminal in both
+   themes. Green is a person and orange is an AI, so the code has neither. */
+:not(pre) > code, :not(pre) > code.hljs { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--fg); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+:not(pre) > a > code { color: inherit; }
+@media screen {
+  pre > code, pre > code.hljs { display: block; overflow-x: auto; line-height: 1.6; padding: 16px 18px; border: 1px solid var(--t-line); border-radius: 8px; background: var(--t-bg); color: var(--t-ink); }
+  pre > code [class*="hljs-"] { color: inherit; font-style: normal; font-weight: inherit; background: none; }
+  pre > code .hljs-comment, pre > code .hljs-meta { color: var(--t-soft); }
+  pre > code .hljs-addition { color: #6fd3b3; }
+  pre > code .hljs-deletion { color: #ff8f84; }
+  pre { --icons: var(--t-soft); --icons-hover: var(--t-ink); --theme-popup-bg: #1b2d28; --theme-popup-border: var(--t-line); --theme-hover: #263a34; }
+}
+
+/* Only these themes fit the front page. */
+#mdbook-theme-rust, #mdbook-theme-coal, #mdbook-theme-ayu { display: none; }
+
+#mdbook-searchbar { font-family: inherit; }
+#mdbook-searchbar:focus-visible { outline: none; }
+
+/* On paper, always dark on white. */
+@media print {
+  .light, .rust, .navy, .coal, .ayu {
+    --bg: #fff; --fg: #14231f; --card: #fff; --line: #c6d2cd; --accent: #0b6650;
+    --table-alternate-bg: #fff; --table-header-bg: #e6ece9;
+  }
+}
