@@ -52,6 +52,7 @@ A workspace separates records; it does not hide them. Everyone who can read the 
 What has been sent to a shared repository is hard to take back. So trops shows what it is and asks, before a host sends anything to a repository and branch for the first time.
 
 - **What is shown:** the number of records, and every file whose content is in the commits to be sent. This is read from these commits, and not from the records. So it has files that were deleted later, content from before a change of the settings, and files of other hosts that would be sent along to another repository.
+- **What comes later:** the question also says that new records are sent by themselves from then on, and how to send only by hand. This is left out if the sync is manual already.
 - **What the permission is for:** the address of the repository together with the branch. After a change of either, trops asks again. One that was allowed before stays allowed. A copy of the repository at another address is a new one, whatever it has.
 - **When nobody can answer,** which means that the input is not a terminal, nothing is sent and `trops sync` fails. `--yes` answers the question in advance, and does not override any other check. The list is still printed.
 - **In the background,** nothing is sent until it is allowed, without a message at the prompt. `trops status` shows it.
@@ -128,7 +129,15 @@ These come from checking the layout against several workspaces and several users
 
 None of these sends anything before [the first send was allowed](#before-the-first-send-decided).
 
-The prompt never waits for the network. If a sync fails, `trops status` says why, and the next command or `trops log` tries again, without waiting for it. A sync in the background cannot ask for a password, and it is stopped after 2 minutes. To turn it off, set `automatic = false` below `[sync]` in `config.toml`. There, `seconds` changes the 5 minutes or 5 seconds.
+The prompt never waits for the network. If a sync fails, `trops status` says why, and the next command or `trops log` tries again, without waiting for it. A sync in the background cannot ask for a password, and it is stopped after 2 minutes. `seconds` below `[sync]` in `config.toml` changes the 5 minutes or 5 seconds.
+
+### Automatic or manual (Decided)
+
+- **Automatic is the default.** Records that arrive without anyone thinking of it are what trops is for, and nothing is sent before a person has allowed the first send.
+- **`trops setup --sync manual`** leaves only `trops sync`. `trops log` then neither fetches nor sends, and shows what is here. `trops sync` does not ask each time: whoever runs it wants to send. `trops setup --sync automatic` goes back.
+- **The setting** is `automatic` below `[sync]` in `config.toml`. The command changes only this line, or adds it, and keeps everything else in the file. If the file is written in a way that it cannot change safely, such as `sync = { automatic = true }`, it changes nothing and says what to write.
+- **A sync in the background that is waiting** for its time looks at the setting again before it sends. One that is already running goes on.
+- **To look first:** [`trops log --unsent`](commands.md#what-was-not-sent-yet-decided).
 
 ## When a root is already taken
 

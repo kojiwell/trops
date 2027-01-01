@@ -84,21 +84,26 @@ trops does leave the record out when you [change to another repository or branch
 
 ## Look at the records before they are sent
 
-By default, new records are sent in the background, often soon after the command. Then there is hardly time to delete one. To decide yourself when they are sent, write this into `config.toml`, in the directory that `trops status` shows:
-
-```toml
-[sync]
-automatic = false
-```
-
-If there is a line `[sync]` already, change the value below it. From then on, records are only sent when you run `trops sync`:
+By default, new records are sent in the background, often soon after the command. Then there is hardly time to delete one. To decide yourself when they are sent:
 
 ```sh
-trops log --all --small --since 1d   # look at what was recorded
-trops sync --dry-run                 # how many records and which files would be sent
+trops setup --sync manual            # from now on, only trops sync sends records
+```
+
+Then look at what is new before each sync:
+
+```sh
+trops log --unsent                   # the records that the next sync sends
+trops show k7m2q9x4-7 --output       # the kept output of one of them
 trops remove k7m2q9x4-12             # delete what should not leave this host
 trops sync                           # send the rest
 ```
+
+- **`trops log --unsent` shows the records of this host that the shared repository does not have,** also small commands such as `ls`. It starts no sync. The lines below the table say how many records there are, which of them have kept output, and what has no row of its own, such as the start of a session.
+- **For the files,** `trops sync --dry-run` lists every file whose content would be sent.
+- **`trops status`** shows whether the sync is manual, and how many records wait.
+- **The records of other hosts** also come only with `trops sync` then.
+- **To go back:** `trops setup --sync automatic`. What is waiting is then sent soon.
 
 trops also [masks known forms of passwords and tokens](design/secrets.md) before it writes anything. This cannot catch everything.
 

@@ -84,6 +84,7 @@ trops looks at the files that a command line names, before the command starts an
 | `trops log` | Show the work with the current tag as a table, or without a tag, this session and what is connected to it |
 | `trops log --all` | Show [the work of everyone](#the-work-of-everyone-decided) |
 | `trops log -i` | [Choose a row](#choosing-a-row-on-the-whole-screen-decided) on the whole screen, and see its details |
+| `trops log --unsent` | Show [what the next sync sends](#what-was-not-sent-yet-decided) |
 | `trops log --requests` | List [the requests to an AI](#the-requests-to-an-ai-decided), and how much was done for each |
 | `trops files` | List the files that were recorded; `trops files .` those below this directory, `--host <host>` those of another host |
 | `trops files --check` | List the recorded files that are different now, or gone |
@@ -98,14 +99,14 @@ trops looks at the files that a command line names, before the command starts an
 | `trops remove <ID>` | [Delete a record](#deleting-records): a command with its kept output, an output, a note, or the words of a request; `--dry-run` and `--yes` as below |
 | `trops remove <path>` | [Delete the records](#deleting-records) of a file, or of all files below a directory, and stop recording them; `--dry-run` only shows what would be deleted, `--yes` does not ask, and `--keep-records` only stops recording |
 | `trops no-content add <directory>` | Record changes below a directory without the content; also `remove` and `list` |
-| `trops setup` | Set up this host; `--workspace <name>`, `--remote <url>` and `--branch <name>` are optional, and `--yes` allows the first send |
+| `trops setup` | Set up this host; `--workspace <name>`, `--remote <url>` and `--branch <name>` are optional, and `--yes` allows the first send. `--sync manual` or `--sync automatic` decides [when records are exchanged](sharing.md#when-the-sync-runs) |
 | `trops shell-init zsh` | Print the shell setup, for zsh or bash |
 | `trops sync` | Exchange records with the other hosts. It asks before [the first send](sharing.md#before-the-first-send-decided); `--yes` allows it, and `--dry-run` only shows what would be sent |
 | `trops status` | Show the workspace, session, tags and sync state, and the AI sessions of this host |
 | `trops record-file <file>` | Used by hooks and editors: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
-Options for `trops log`: `--tag`, `--session`, `--this-session`, `--ssh`, `--host`, `--by`, `--since`, `--limit`, `--all` (`-a`), `--small`, `--markdown`, `--json`, `--unread`, `--requests` and `--interactive` (`-i`). `trops show` also takes `--json`.
+Options for `trops log`: `--tag`, `--session`, `--this-session`, `--ssh`, `--host`, `--by`, `--since`, `--limit`, `--all` (`-a`), `--small`, `--markdown`, `--json`, `--unread`, `--unsent`, `--requests` and `--interactive` (`-i`). `trops show` also takes `--json`.
 
 ## Keeping the output of a command
 
@@ -718,6 +719,29 @@ trops show /etc/hosts --host host2     # what is in the version of host2
 - `trops files --json` adds `host` and `workspace`.
 - An unknown name is an error, which lists the hosts that are known.
 
+## What was not sent yet (Decided)
+
+`trops log --unsent` shows the records that the next `trops sync` sends, so that a person can look at them and delete some first. See [Look at the records before they are sent](../deleting-records.md#look-at-the-records-before-they-are-sent).
+
+```text
+TIME      ID  EXIT  COMMAND                     FILES
+10:02:11  2         cd app
+10:02:40  3         trops capture -- make test
+10:03:05  5         echo 1 > a.txt              /home/user1/app/a.txt (created, +1)
+6 records wait to be sent. Not in this list: the start of 1 session.
+The kept output of these is sent too: k7m2q9x4-3. To read it: trops show <ID> --output
+trops sync sends this.
+```
+
+- **It is what the shared branch does not have,** as far as this host knows from the last fetch. A record that was committed but not pushed is in the list, also after a sync that failed. After a change of the branch, all records of this host are. After a change to another repository, those of other hosts that are here are in it too, because they are sent along.
+- **From all sessions and workspaces of this host,** with small commands, and without the usual limit.
+- **The number is the same** as in `trops status` and `trops sync --dry-run`. It counts every record: a changed file and a kept output are records too, which are shown with their command. Starts of sessions, later changes of tags, and requests without their words have no row, so a line below the table names them.
+- **A command that was sent before** is shown again if its output was kept later, because that output is new.
+- **Deleted records** are not in it. If only a deletion is left to send, it says so.
+- **It starts no sync,** unlike `trops log`. Otherwise the records could be sent while someone looks at them. With an automatic sync, the next command can still start one.
+- **Together with** `--tag`, `--session`, `--by`, `--since` or `--limit`, it shows a part, and says so. `--json`, `--markdown` and `-i` work as usual. `--host`, `--ssh`, `--unread`, `--requests` and a file are refused.
+- **Without a shared repository,** it is an error that says so.
+
 ## What `trops status` shows
 
 ```text
@@ -730,13 +754,14 @@ Host:      host1
 Directory: /home/user1/.local/share/trops/host1
 Shared:    git@host9:records.git
 Branch:    main
-Sync:      last 2026-12-24 10:00, 4 records to send
+Sync:      automatic, last 2026-12-24 10:00, 4 records to send
 SSH:       a login turns trops on there, with the same tags
 ```
 
 - `Tags` are those that new records get. `Old tags` is added if earlier records of the session have others.
 - `SSH` says whether [a login with SSH](#after-a-login-with-ssh) turns trops on on the other host. If not, it says what to do: add the line to `~/.ssh/config`, or turn trops off and on again if the line was added later. It only knows about this side, and not whether the other host has trops. It is left out for an AI, because nothing is passed on for it.
 - `SSH from` is added after [a login with SSH](#after-a-login-with-ssh) that turned trops on. It is the session on the other host.
+- `Sync` says first whether the sync is `automatic` or `manual`. `trops setup --sync` changes this. `trops log --unsent` lists the records to send.
 - `Sync` says `a deletion to send` if only [deleted records](#deleting-records) are left to send.
 - `Sending` is added until [the first send](sharing.md#before-the-first-send-decided) to this repository and branch was allowed.
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
