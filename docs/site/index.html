@@ -56,7 +56,7 @@
   /* The log: one button for each row, and its details next to it. */
   .log { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
   .rows { padding: 18px 0; border-right: 1px solid var(--t-line); min-width: 0; }
-  .rows .p { padding: 0 20px; }
+  .rows > .p { padding: 0 20px; }
   .row { display: grid; grid-template-columns: 5.6em 6.8em 6.8em minmax(0, 1fr); width: 100%; padding: 7px 20px 7px 17px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; text-align: left; cursor: pointer; }
   .row span:last-child { overflow-wrap: anywhere; }
   .row:hover { background: var(--t-on); }
@@ -64,10 +64,6 @@
   .row:focus-visible { outline-color: var(--t-ink); outline-offset: -2px; }
   .head { cursor: default; color: var(--t-soft); margin-top: 10px; }
   .head:hover { background: none; }
-  /* An example without details: its rows cannot be chosen. */
-  .still .row { cursor: default; }
-  .still .row:not(.this):hover { background: none; }
-  .still .this { background: var(--t-on); border-left-color: currentColor; }
   .detail { min-height: 23.5em; }
   .cap { font-size: 14px; color: var(--soft); margin: 14px 0 0; max-width: 88ch; text-wrap: pretty; }
 
@@ -80,6 +76,10 @@
   .feat .wide { grid-template-columns: minmax(0, 1fr); }
   .wide p { max-width: 88ch; }
   .wide .log { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+  /* What trops show prints. A long line goes on below its value. */
+  .show div { padding: 0 20px 0 calc(20px + 11ch); text-indent: -11ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .show .out { padding-left: 20px; text-indent: 0; }
+  .show .gap { margin-top: 14px; }
   /* What Claude answers. */
   .say { padding: 18px 20px; min-width: 0; }
   .feat .say > * { color: inherit; padding: 0; margin: 0 0 14px; }
@@ -248,18 +248,22 @@ Duration:  12 ms</pre>
           <p>An agent often packs many steps into one long line. Give its ID to <code>/trops:explain</code> in Claude Code. Claude reads the record, opens the command step by step, and tells you why it was run and what to look out for.</p>
           <p><a href="book/ai-tools.html#let-claude-explain-what-was-done">Let Claude explain what was done</a></p>
         </div>
-        <div class="term log still">
-          <div class="rows">
-            <div class="p">$ trops log --tag 'app#15'</div>
-            <div class="row head"><span>TIME</span><span>ID</span><span>BY</span><span>COMMAND</span></div>
-            <div class="row h"><span>14:20:08</span><span>m3x8kq2d-2</span><span>human</span><span>(request) Give the app 4 workers on web1 and web2</span></div>
-            <div class="row a"><span>14:20:15</span><span>m3x8kq2d-3</span><span>some-agent</span><span>ssh web1 'grep -n workers app.conf; nproc'</span></div>
-            <div class="row a this"><span>14:20:31</span><span>m3x8kq2d-4</span><span>some-agent</span><span>for h in web1 web2; do ssh $h 'set -e; cp app.conf app.conf.bak; sed -i "s/^workers = .*/workers = 4/" app.conf; appctl check || { mv app.conf.bak app.conf; exit 1; }; appctl restart' || break; done</span></div>
-            <div class="row a"><span>14:20:52</span><span>m3x8kq2d-5</span><span>some-agent</span><span>for h in web1 web2; do ssh $h 'appctl status | grep workers'; done</span></div>
+        <div class="term log">
+          <div class="rows show">
+            <div class="p out">$ trops show m3x8kq2d-4</div>
+            <div class="gap"><span class="p">Record:    </span>m3x8kq2d-4</div>
+            <div><span class="p">Time:      </span>2027-01-01 14:20:31 +09:00</div>
+            <div><span class="p">By:        </span><span class="a">AI (some-agent)</span></div>
+            <div><span class="p">User:      </span>user1</div>
+            <div><span class="p">Host:      </span>host1</div>
+            <div><span class="p">Directory: </span>/home/user1/app</div>
+            <div><span class="p">Command:   </span>for h in web1 web2; do ssh $h '<span style="white-space: nowrap">set -e;</span> cp app.conf app.conf.bak; sed -i "s/^workers = .*/workers = 4/" app.conf; appctl check || { mv app.conf.bak app.conf; exit 1; }; appctl restart' || break; done</div>
+            <div><span class="p">Exit code: </span>0</div>
+            <div><span class="p">Duration:  </span>4.2 s</div>
           </div>
           <div class="say">
             <p class="p">Claude Code &gt; /trops:explain m3x8kq2d-4</p>
-            <p><b>Set the app to 4 workers on web1 and web2, then restart it.</b> The reason is the request just before it, m3x8kq2d-2.</p>
+            <p><b>Set the app to 4 workers on web1 and web2, then restart it.</b> The reason is the request before it, m3x8kq2d-2: “Give the app 4 workers on web1 and web2”.</p>
 <pre><span class="p"># take the two servers one after the other</span>
 for h in web1 web2; do
   ssh $h '
@@ -275,6 +279,46 @@ for h in web1 web2; do
   ' || break  <span class="p"># if it failed, skip the next server</span>
 done</pre>
             <p><b>Worth knowing:</b> exit code 0 does not prove success. If a server fails, <span class="a">break</span> ends the loop, and the loop still reports 0.</p>
+          </div>
+        </div>
+      </section>
+      <section class="wide">
+        <div>
+          <h3>Ask Claude why it failed</h3>
+          <p>An error often does not name its cause. Keep the output with <code>trops capture</code>, and give the ID to <code>/trops:diagnose</code>. Claude looks at what you and your agents changed since it last worked, and suggests a fix. It changes nothing by itself, and does not run the command again.</p>
+          <p><a href="book/ai-tools.html#let-claude-find-the-cause-of-a-problem">Let Claude find the cause of a problem</a></p>
+        </div>
+        <div class="term log">
+          <div class="rows show">
+            <div class="p out">$ trops show 8vq2akma-2 --output</div>
+            <div class="gap"><span class="p">Record:    </span>8vq2akma-2</div>
+            <div><span class="p">Time:      </span>2027-01-01 08:32:03 +09:00</div>
+            <div><span class="p">By:        </span><span class="h">human</span></div>
+            <div><span class="p">User:      </span>user1</div>
+            <div><span class="p">Host:      </span>host1</div>
+            <div><span class="p">Tags:      </span>app#15</div>
+            <div><span class="p">Directory: </span>/home/user1/app</div>
+            <div><span class="p">Command:   </span>trops capture -- appctl restart</div>
+            <div><span class="p">Exit code: </span><span class="bad">1</span></div>
+            <div><span class="p">Duration:  </span>12 ms</div>
+            <div class="p out gap">Output (152 bytes):</div>
+            <div class="out">Stopping some-app ... ok
+Starting some-app ... failed
+<span class="bad">error: worker 3 exited during startup (signal 9)
+error: some-app did not become ready within 10 s</span></div>
+          </div>
+          <div class="say">
+            <p class="p">Claude Code &gt; /trops:diagnose 8vq2akma-2</p>
+            <p><b>Cause (likely):</b> <span class="a">workers</span> in app.conf was raised from 2 to 4, but <span class="a">max_memory_mb</span> stayed at 768. The extra workers probably do not fit within that limit, so worker 3 was killed during startup.</p>
+            <p><b>What shows it:</b></p>
+<pre><span class="p">Dec 31 06:36</span>  c606dqtg-2  <span class="h">human</span>
+  appctl restart worked
+<span class="p">Jan 1  05:36</span>  ntt3zdwj-3  <span class="a">AI</span>
+  set workers from 2 to 4, without a restart
+<span class="p">Jan 1  08:32</span>  8vq2akma-2  <span class="h">human</span>
+  appctl restart failed</pre>
+            <p><b>Suggested fix:</b> go back to 2 workers and restart. This undoes a deliberate change. The request behind it was “The app is slow. Give it more workers”. To keep 4 workers, raise max_memory_mb as well.</p>
+            <p>I have changed nothing. Should I go back to 2 workers, or try 4 with a higher memory limit?</p>
           </div>
         </div>
       </section>
