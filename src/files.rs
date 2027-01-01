@@ -339,6 +339,15 @@ impl<'a> Store<'a> {
         Ok(Repo::new(repo).commit(&places, &message)?)
     }
 
+    /// Commits an earlier version, and then the one that was there again. The
+    /// caller holds `deletion::recording`.
+    pub(crate) fn save_earlier(&self, path: &Path, content: &[u8]) -> Result<(), FileError> {
+        let copy = self.dir.repo().join(self.place_in_repo(path));
+        let newest = fs::read(copy).ok();
+        self.save(&[(path, Some(content))])?;
+        self.save(&[(path, newest.as_deref())])
+    }
+
     /// Commits a file that trops itself made. `place` is below the root.
     pub fn save_own(&self, place: &Path, content: &[u8], message: &str) -> Result<(), FileError> {
         let repo = self.dir.repo();

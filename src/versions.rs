@@ -3,13 +3,15 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::TropsDir;
 use crate::diff;
 use crate::git::Repo;
 use crate::history::Log;
-use crate::record::{Actor, Change, Details, FileChange, FileState, Record, RecordId, Session};
+use crate::record::{
+    Actor, Change, Command, Details, FileChange, FileState, Record, RecordId, Session,
+};
 use crate::root::Root;
 use crate::show::{self, ShowError};
 use crate::table::{self, Lines, Times, clean, has_users, name, reason, who, widest};
@@ -28,13 +30,120 @@ pub struct Entry<'a> {
     pub command: Option<&'a str>,
     /// What trops did not see happen before this change.
     pub gap: Option<Gap<'a>>,
+    /// The same change, as it was recorded with other commands that ran at the
+    /// same time.
+    pub also: Vec<Entry<'a>>,
+    /// When the command started, if it is known, and when it was recorded.
+    ran: Option<(Option<Timestamp>, Timestamp)>,
 }
 
 impl<'a> Entry<'a> {
+    /// `command` is the record of the command, if the change has one.
+    pub(crate) fn new(
+        record: &'a Record,
+        file: &'a FileChange,
+        session: &'a Session,
+        command: Option<&'a Record>,
+    ) -> Self {
+        let details = command.and_then(|record| match &record.details {
+            Details::Command(command) => Some((command, record.time)),
+            _ => None,
+        });
+        Self {
+            record,
+            file,
+            session,
+            command: details.map(|(command, _)| command.command.as_str()),
+            gap: None,
+            also: Vec::new(),
+            ran: details.map(|(command, time)| (start_of(command, time), time)),
+        }
+    }
+
+    fn is_during(&self) -> bool {
+        self.file.found.is_some()
+    }
+
+    /// Someone else recorded the change first. This one has the time from there,
+    /// which is before the end of its own command.
+    fn is_repeated(&self) -> bool {
+        self.is_during() && self.ran.is_some_and(|(_, end)| self.record.time < end)
+    }
+
+    /// Whether its command was already running when the other change was recorded.
+    fn overlaps(&self, earlier: &Entry) -> bool {
+        let start = self.ran.and_then(|(start, _)| start);
+        let start = start.and_then(|start| start.checked_sub(INEXACT).ok());
+        start.is_some_and(|start| start <= earlier.record.time)
+    }
+
+    /// Whether this is the same change as the earlier one, or one just after it.
+    fn is_same_change(&self, earlier: &Entry, is_next: bool) -> bool {
+        if self.file.of == earlier.file.of || self.file.after != earlier.file.after {
+            return false;
+        }
+        // Whoever repeats a change gives it the same time.
+        let is_repeated = self.record.time == earlier.record.time;
+        let is_next = is_next && self.file.before == earlier.file.before && self.overlaps(earlier);
+        (is_repeated || is_next) && (self.is_during() || earlier.is_during())
+    }
+
+    /// Takes in the same change. One that names the file says more, then the one
+    /// that was recorded first, and then the one that ran for longer.
+    fn join(&mut self, mut other: Self) {
+        let order = |entry: &Self| {
+            let start = entry.ran.and_then(|(start, _)| start);
+            let start = start.unwrap_or(Timestamp::MAX);
+            (entry.is_during(), entry.is_repeated(), start)
+        };
+        if order(&other) < order(self) {
+            std::mem::swap(self, &mut other);
+        }
+        let also = std::mem::take(&mut other.also);
+        self.also.push(other);
+        self.also.extend(also);
+    }
+
+    /// All records of this change.
+    pub fn records(&self) -> impl Iterator<Item = &'a Record> {
+        std::iter::once(self.record).chain(self.also.iter().map(|entry| entry.record))
+    }
+
     /// As in `trops log`, the files have the ID of their command.
-    fn shown_id(&self) -> &'a RecordId {
+    pub fn shown_id(&self) -> &'a RecordId {
         self.file.of.as_ref().unwrap_or(&self.record.id)
     }
+}
+
+/// The duration was not measured exactly everywhere.
+pub(crate) const INEXACT: SignedDuration = SignedDuration::from_secs(1);
+
+/// When the command started, if its duration is known.
+pub(crate) fn start_of(command: &Command, end: Timestamp) -> Option<Timestamp> {
+    let ms = i64::try_from(command.ms?).ok()?;
+    end.checked_sub(SignedDuration::from_millis(ms)).ok()
+}
+
+/// Joins the records of the same change by several commands. They are in order.
+pub(crate) fn join_same_changes(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut joined: Vec<Entry> = Vec::new();
+    for entry in entries {
+        let time = entry.record.time;
+        let last = joined.len().checked_sub(1);
+        let same = (0..joined.len())
+            .rev()
+            .take_while(|&place| Some(place) == last || joined[place].record.time == time)
+            .find(|&place| {
+                let earlier = &joined[place];
+                let is_known = earlier.also.iter().any(|e| e.file.of == entry.file.of);
+                !is_known && entry.is_same_change(earlier, Some(place) == last)
+            });
+        match same {
+            Some(place) => joined[place].join(entry),
+            None => joined.push(entry),
+        }
+    }
+    joined
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,13 +205,8 @@ pub fn last_of_each<'a>(logs: &'a [Log], root: &Root) -> HashMap<&'a str, Entry<
     for log in logs.iter().filter(|log| is_of(log, root)) {
         for record in &log.records {
             if let Details::File(file) = &record.details {
-                files.entry(&file.path).or_default().push(Entry {
-                    record,
-                    file,
-                    session: &log.session,
-                    command: None,
-                    gap: None,
-                });
+                let entry = Entry::new(record, file, &log.session, None);
+                files.entry(&file.path).or_default().push(entry);
             }
         }
     }
@@ -133,22 +237,28 @@ fn entries<'a>(
         let mut commands = HashMap::new();
         for record in &log.records {
             match &record.details {
-                Details::Command(command) => {
-                    commands.insert(&record.id, command.command.as_str());
+                Details::Command(_) => {
+                    commands.insert(&record.id, record);
                 }
-                Details::File(file) if file.path == path => entries.push(Entry {
-                    record,
-                    file,
-                    session: &log.session,
-                    command: file.of.as_ref().and_then(|of| commands.get(of).copied()),
-                    gap: None,
-                }),
+                Details::File(file) if file.path == path => {
+                    let command = file.of.as_ref().and_then(|of| commands.get(of).copied());
+                    entries.push(Entry::new(record, file, &log.session, command));
+                }
                 _ => {}
             }
         }
     }
     put_in_order(&mut entries);
-    entries
+    join_same_changes(entries)
+}
+
+/// Whether the command of this change saw the file as it was before one of the
+/// earlier changes, which were recorded while it ran. Then nothing is missing
+/// between them.
+fn is_around(entry: &Entry, earlier: &[Entry]) -> bool {
+    let while_it_ran = earlier.iter().rev().take_while(|e| entry.overlaps(e));
+    let mut same_before = while_it_ran.filter(|e| e.file.before == entry.file.before);
+    same_before.any(|earlier| entry.is_during() || earlier.is_during())
 }
 
 /// Nothing inside stands for no file.
@@ -205,11 +315,14 @@ impl<'a> History<'a> {
         let mut entries = entries(logs, path, |session| is_session_of(session, root));
 
         let mut last: Option<&FileChange> = None;
-        for entry in &mut entries {
+        for index in 0..entries.len() {
+            let (earlier, rest) = entries.split_at_mut(index);
+            let entry = &mut rest[0];
             let now = entry.file.before.as_ref();
             entry.gap = match last {
                 None => now.map(Gap::First),
                 Some(last) if last.after.as_ref() == now => None,
+                Some(_) if is_around(entry, earlier) => None,
                 Some(last) if is_content_missing(last, entry.file) => {
                     now.filter(|now| now.blob.is_some()).map(Gap::Content)
                 }
@@ -227,13 +340,17 @@ impl<'a> History<'a> {
     /// goes on from what this root knows. Another machine can have the same
     /// name, so changes that do not fit are left out.
     pub fn with_others(logs: &'a [Log], root: &Root, path: &Path) -> Self {
-        let own = Self::new(logs, root, path).entries;
-        let (Some(first), Some(last)) = (own.first(), own.last()) else {
+        let mut own = Self::new(logs, root, path).entries;
+        if own.is_empty() {
             return Self::default();
-        };
+        }
         let mut others = entries(logs, path, |session| {
             session.host == root.host.as_ref() && !is_session_of(session, root)
         });
+        join_others(&mut own, &mut others);
+        let (Some(first), Some(last)) = (own.first(), own.last()) else {
+            return Self::default();
+        };
         // Each one is taken only once.
         let mut take = |times: (Option<Timestamp>, Option<Timestamp>), from, to| {
             let is_between = |entry: &&Entry| {
@@ -342,6 +459,28 @@ impl<'a> History<'a> {
     }
 }
 
+/// A change that another user or workspace has found at the same time is not one
+/// more. It goes to the own one.
+fn join_others<'a>(own: &mut [Entry<'a>], others: &mut Vec<Entry<'a>>) {
+    for other in std::mem::take(others) {
+        let same = own.iter_mut().find(|own| {
+            own.file.before == other.file.before
+                && own.file.after == other.file.after
+                && (own.is_during() || other.is_during())
+                && own.overlaps(&other)
+                && other.overlaps(own)
+        });
+        match same {
+            Some(own) => {
+                let gap = own.gap.take();
+                own.join(other);
+                own.gap = gap;
+            }
+            None => others.push(other),
+        }
+    }
+}
+
 /// Whether the file is the same before a change as after the one before, except
 /// that one of them has no content because the user does not want it.
 fn is_content_missing(last: &FileChange, next: &FileChange) -> bool {
@@ -418,11 +557,14 @@ pub struct Step<'h, 'a> {
     /// Its place in the history.
     index: usize,
     gap: Option<Gap<'a>>,
+    /// The same change with another command, by its place there.
+    also: Option<usize>,
 }
 
 impl<'h, 'a> Step<'h, 'a> {
     fn entry(&self) -> &'h Entry<'a> {
-        &self.history.entries[self.index]
+        let entry = &self.history.entries[self.index];
+        self.also.map_or(entry, |also| &entry.also[also])
     }
 }
 
@@ -446,12 +588,18 @@ fn columns<'h, 'a>(parts: &[Part<'h, 'a>], style: &table::Style) -> Columns<'h, 
     let times = Times::new(&times, style);
     let is_near = found
         .iter()
-        .all(|(.., entry)| Some(&entry.record.id.session) == style.near.as_ref());
-    let users = has_users(found.iter().map(|(.., entry)| entry.session));
+        .flat_map(|(.., entry)| entry.records())
+        .all(|record| Some(&record.id.session) == style.near.as_ref());
+    let sessions = found.iter().flat_map(|(.., entry)| {
+        let also = entry.also.iter().map(|entry| entry.session);
+        std::iter::once(entry.session).chain(also)
+    });
+    let users = has_users(sessions);
     let has_names = users
         || found
             .iter()
-            .any(|(.., entry)| entry.record.actor != Actor::Human);
+            .flat_map(|(.., entry)| entry.records())
+            .any(|record| record.actor != Actor::Human);
 
     let mut lines: Vec<Vec<String>> = Vec::new();
     let mut steps = Vec::new();
@@ -461,6 +609,7 @@ fn columns<'h, 'a>(parts: &[Part<'h, 'a>], style: &table::Style) -> Columns<'h, 
             history,
             index,
             gap,
+            also: None,
         };
         if let Some(gap) = entry.gap {
             let state = match gap {
@@ -483,23 +632,35 @@ fn columns<'h, 'a>(parts: &[Part<'h, 'a>], style: &table::Style) -> Columns<'h, 
             ]);
             steps.push(step(Some(gap)));
         }
-        let id = entry.shown_id();
-        lines.push(vec![
-            part.name.clone(),
-            times.show(entry.record.time),
-            match is_near {
-                true => id.number.to_string(),
-                false => id.to_string(),
-            },
-            history.version(entry.file.after.as_ref()),
-            clean(&change(entry.file)),
-            match has_names {
-                true => clean(&name(&entry.record.actor, entry.session, users)),
-                false => String::new(),
-            },
-            clean(entry.command.unwrap_or("(file)")),
-        ]);
+        let mut line = |entry: &Entry, [time, version, change]: [String; 3]| {
+            let id = entry.shown_id();
+            lines.push(vec![
+                part.name.clone(),
+                time,
+                match is_near {
+                    true => id.number.to_string(),
+                    false => id.to_string(),
+                },
+                version,
+                change,
+                match has_names {
+                    true => clean(&name(&entry.record.actor, entry.session, users)),
+                    false => String::new(),
+                },
+                clean(entry.command.unwrap_or("(file)")),
+            ]);
+        };
+        let version = history.version(entry.file.after.as_ref());
+        let time = times.show(entry.record.time);
+        line(entry, [time, version, clean(&change(entry.file))]);
         steps.push(step(None));
+        for (also, entry) in entry.also.iter().enumerate() {
+            line(entry, ["", "", "the same change"].map(str::to_owned));
+            steps.push(Step {
+                also: Some(also),
+                ..step(None)
+            });
+        }
     }
 
     let mut heads = vec![
@@ -536,6 +697,7 @@ pub fn table(part: Part, style: &table::Style, diffs: Option<&Diffs>) -> Result<
     let columns = columns(&[part], style);
     let text = |step: &Step| match (diffs, step.gap) {
         (None, _) => Ok(String::new()),
+        (Some(_), None) if step.also.is_some() => Ok(String::new()),
         (Some(diffs), None) => {
             let diff = show::file_diff(step.entry().file, diffs.repo)?;
             Ok(diffs.style.diff(&diff))
@@ -576,7 +738,9 @@ pub fn lines_to_choose<'h, 'a>(
             return String::new();
         }
         let entry = step.entry();
-        let tags = tags[&entry.record.id].join("\n");
+        // The row is that of the first record of the change.
+        let first = &step.history.entries[step.index];
+        let tags = tags[&first.record.id].join("\n");
         let who = who(&entry.record.actor);
         format!("{tags}\n{}\n{who}", entry.session.host)
     };
@@ -712,6 +876,7 @@ impl Diffs<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::record::HowFound;
 
     fn log(session: &str, changes: &[(&str, &str)]) -> Log {
         let line = |number: usize, rest: String| {
@@ -946,5 +1111,129 @@ mod tests {
             shown(&[by("root", "root", 1, log("bbbb", &[("1", "2")]))]),
             ""
         );
+    }
+
+    /// Records of commands that ran at the same time. Each one is such as
+    /// `aaaa 10..20 1>2`, with seconds, and with `names` if the line named the
+    /// file, or `at 15` if it repeats what someone else recorded then. `user2` is
+    /// someone else on the same host.
+    fn at_once(changes: &[&str]) -> Vec<Log> {
+        let mut logs: Vec<Log> = Vec::new();
+        for change in changes {
+            let words: Vec<&str> = change.split(' ').collect();
+            let (start, end) = words[1].split_once("..").unwrap();
+            let (start, end): (u32, u32) = (start.parse().unwrap(), end.parse().unwrap());
+            let at = words.iter().position(|word| *word == "at");
+            let at = at.map_or(end, |place| words[place + 1].parse().unwrap());
+            let (from, to) = words[2].split_once('>').unwrap();
+            let mut one = log(words[0], &[(from, to)]);
+            if words.contains(&"user2") {
+                one.session.user = "user2".to_owned();
+            }
+            let time = |second: u32| format!("2026-12-24T10:00:{second:02}Z").parse().unwrap();
+            let mut file = one.records.pop().unwrap();
+            let mut command = file.clone();
+            command.time = time(end);
+            command.details = Details::Command(Command {
+                cwd: "/".to_owned(),
+                command: format!("make {}", words[0]),
+                exit: 0,
+                ms: Some(u64::from(end - start) * 1000),
+            });
+            file.time = time(at);
+            file.id.number = 3;
+            if let Details::File(file) = &mut file.details {
+                file.of = Some(command.id.clone());
+                file.found = (!words.contains(&"names")).then_some(HowFound::During);
+            }
+            one.records.extend([command, file]);
+            logs.push(one);
+        }
+        logs
+    }
+
+    /// Each change with the sessions that recorded it, and what is missing.
+    fn history(logs: &[Log]) -> Vec<String> {
+        let root: Root =
+            serde_json::from_str(r#"{"host":"host1","user":"user1","workspace":null}"#).unwrap();
+        let history = History::with_others(logs, &root, Path::new("/f"));
+        let blob = |state: &Option<FileState>| state.as_ref().unwrap().blob.clone().unwrap();
+        let entries = history.entries.iter().map(|entry| {
+            let sessions: Vec<String> = entry
+                .records()
+                .map(|record| record.id.session.to_string())
+                .collect();
+            let gap = match entry.gap {
+                None | Some(Gap::First(_)) => "",
+                Some(_) => " after a gap",
+            };
+            let (before, after) = (blob(&entry.file.before), blob(&entry.file.after));
+            format!("{before}>{after} {}{gap}", sessions.join("+"))
+        });
+        entries.collect()
+    }
+
+    #[test]
+    fn commands_at_the_same_time_share_a_change() {
+        for (changes, expected) in [
+            // The names of the sessions do not matter.
+            (
+                &["aaaa 1..10 1>2", "bbbb 1..20 1>2 at 10"][..],
+                &["1>2 aaaa+bbbb"][..],
+            ),
+            (
+                &["bbbb 1..10 1>2", "aaaa 1..20 1>2 at 10"],
+                &["1>2 bbbb+aaaa"],
+            ),
+            (
+                &[
+                    "bbbb 1..10 1>2",
+                    "aaaa 1..20 1>2 at 10",
+                    "cccc 2..30 1>2 at 10",
+                    "dddd 40..50 2>3",
+                ],
+                &["1>2 bbbb+aaaa+cccc", "2>3 dddd"],
+            ),
+            // The second one started after a part of the change.
+            (
+                &["aaaa 1..10 1>3", "bbbb 5..20 2>3 at 10"],
+                &["1>3 aaaa+bbbb"],
+            ),
+            // One that names the file is recorded when it ends.
+            (
+                &["aaaa 1..10 1>2", "bbbb 1..20 1>2 names"],
+                &["1>2 bbbb+aaaa"],
+            ),
+            (
+                &["aaaa 1..10 1>2", "bbbb 1..20 1>3 names"],
+                &["1>2 aaaa", "1>3 bbbb"],
+            ),
+            // These ran one after the other, and someone changed it back.
+            (
+                &["aaaa 1..10 1>2", "bbbb 15..20 1>2"],
+                &["1>2 aaaa", "1>2 bbbb after a gap"],
+            ),
+            (
+                &["aaaa 1..10 1>2 names", "bbbb 1..20 1>2 names"],
+                &["1>2 aaaa", "1>2 bbbb after a gap"],
+            ),
+            // Another user has records of their own.
+            (
+                &["aaaa 1..10 1>2", "bbbb 1..20 1>2 user2", "cccc 30..40 2>3"],
+                &["1>2 aaaa+bbbb", "2>3 cccc"],
+            ),
+            (&["aaaa 1..10 1>2", "bbbb 30..40 1>2 user2"], &["1>2 aaaa"]),
+            (
+                &[
+                    "aaaa 1..10 1>2",
+                    "bbbb 11..13 2>3 user2",
+                    "cccc 11..14 2>3 at 13 user2",
+                    "dddd 20..30 3>4",
+                ],
+                &["1>2 aaaa", "2>3 bbbb+cccc", "3>4 dddd"],
+            ),
+        ] {
+            assert_eq!(history(&at_once(changes)), expected, "{changes:?}");
+        }
     }
 }

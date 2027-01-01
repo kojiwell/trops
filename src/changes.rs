@@ -2,6 +2,7 @@
 //! line names before it starts and after it ends.
 
 mod during;
+mod meanwhile;
 
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -18,7 +19,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::binary_files::{self, BinaryFiles};
-use crate::command_line::{Named, continues_a_job, may_change_more, may_name_files, named_files};
+use crate::command_line::{
+    Named, continues_a_job, may_change_more, may_name_files, named_files, quoted,
+};
 use crate::config::{Config, ConfigError, TropsDir};
 use crate::deletion;
 use crate::files::{self, FileError, Found, FoundFile, Rules, Stat, Store};
@@ -105,6 +108,35 @@ pub struct Changes<'a> {
 )]
 pub struct RootCannotRun {
     program: PathBuf,
+}
+
+/// What the user should know after a command.
+#[derive(Debug, Default)]
+pub struct Told {
+    pub root_cannot_run: Option<RootCannotRun>,
+    /// Files that are not looked at any more, because they change all the time.
+    busy: Vec<PathBuf>,
+}
+
+impl Told {
+    pub fn about_busy_files(&self) -> Option<String> {
+        let names: Vec<String> = self.busy.iter().map(|path| quoted_path(path)).collect();
+        let (first, more) = names.split_first()?;
+        let (subject, them) = match more.len() {
+            0 => (format!("{first} seems"), "it"),
+            1 => (format!("{first} and one more file seem"), "them"),
+            more => (format!("{first} and {more} more files seem"), "them"),
+        };
+        Some(format!(
+            "{subject} to change all the time, so trops only looks at {them} if a command names {them}. To look again: trops add {}",
+            names.join(" ")
+        ))
+    }
+}
+
+/// For the command line, also if the name has a space.
+pub fn quoted_path(path: &Path) -> String {
+    quoted(&[path.to_string_lossy().into_owned()])
 }
 
 /// Tells apart what is going on at the same time in one session. A person does
@@ -229,9 +261,9 @@ impl Changes<'_> {
     }
 
     /// Records what changed since `before`. `command` is the record of the
-    /// command. Fails with `NoBefore` if `before` was not called. Returns why
-    /// content is missing that `sudo` should have given, if the user can do
-    /// something about it.
+    /// command. Fails with `NoBefore` if `before` was not called. Returns what
+    /// the user can do something about, such as content that is missing although
+    /// `sudo` should have given it.
     pub fn after(
         &self,
         line: &str,
@@ -239,7 +271,7 @@ impl Changes<'_> {
         exit: i32,
         actor: &Actor,
         command: &RecordId,
-    ) -> Result<Option<RootCannotRun>, ChangesError> {
+    ) -> Result<Told, ChangesError> {
         // Before the note goes away with everything else.
         let note = self.note().ok().flatten();
         // The line is read again, because the command may have made more of its
@@ -251,11 +283,15 @@ impl Changes<'_> {
         let paths = named.iter().map(|file| file.path.clone()).collect();
         let is_stopped = exit == stopped_by_ctrl_z();
         let result = self.record_changes(named, is_stopped, actor, Some(command), None);
+        let mut told = Told::default();
         if let Some(note) = note {
-            let _ = self.record_during(note, &paths, actor, command);
+            told.busy = self
+                .record_during(note, &paths, actor, command)
+                .unwrap_or_default();
             let _ = self.clean_up();
         }
-        result
+        told.root_cannot_run = result?;
+        Ok(told)
     }
 
     /// Records what an AI changed in the file since `before_edit`. The record

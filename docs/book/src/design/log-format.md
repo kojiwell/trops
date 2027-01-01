@@ -59,7 +59,7 @@ The `ssh_from` of a `session` record is the session that a login with SSH [came 
 {"v":1,"id":"m4t6r1zc-1","time":"2026-12-24T01:10:00Z","kind":"session","actor":{"type":"human"},"tags":["app#12"],"host":"host2","workspace":null,"user":"user1","parent":null,"ssh_from":"k7m2q9x4"}
 ```
 
-The `change` of a `file` record is `created`, `modified` or `deleted`, or `added` for a file that was recorded with `trops add` for the first time.
+The `change` of a `file` record is `created`, `modified` or `deleted`, or `added` for a file that was recorded with `trops add` for the first time. `added` with the same state before and after means that the user wants trops to [look at the file again](commands.md#files-that-change-all-the-time-decided).
 
 The `cwd` of a `file` record is the directory that someone worked in when the file changed, as in a `command` record. It shows for which project an AI edited a file elsewhere:
 
@@ -79,6 +79,7 @@ A file that the command does not name can change while it runs. Such a record ha
 
 - **`during`** means that the file changed [during the command](commands.md#recorded-files-that-a-line-does-not-name-decided). It does not say that the command did it.
 - **Without `found`,** the command named the file.
+- **The same change with two commands:** if both [ran at the same time](commands.md#commands-at-the-same-time-decided), each has a record of it. The second one has the `time`, `before` and `after` of the first one, so its `time` can be earlier than that of the records before it.
 - Versions up to 1.0.0-alpha.20 ignore the field. A later version can have more values.
 
 A `file` record has a `skipped` field when a content ID is missing:
@@ -146,6 +147,7 @@ $TROPS_DIR/
 ├── repo/            # clone of the shared branch; only the own roots are checked out
 ├── state/read/      # how far each AI session has read
 ├── state/tools/  # which session belongs to a session of an AI tool
+├── state/started-from/ # which sessions each one was started from, if they are on this host
 ├── state/tags/      # the tags that are set in each session
 ├── state/before/    # files as they were before the command that is running
 ├── state/output/ # captured output of the command that is running

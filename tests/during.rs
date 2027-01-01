@@ -62,6 +62,16 @@ impl Work {
         self.call(&[&["record-command", "--exit", "0"], who].concat(), line);
     }
 
+    /// As the shell does it, which knows how long the command ran.
+    fn end_after(&self, who: &[&str], line: &str, ms: &str) {
+        let args = ["record-command", "--exit", "0", "--ms", ms];
+        self.call(&[&args, who].concat(), line);
+    }
+
+    fn history(&self, name: &str) -> String {
+        run(&self.host, &["log", name])
+    }
+
     fn command(&self, line: &str, change: impl FnOnce()) {
         self.start(&[], line);
         change();
@@ -524,4 +534,419 @@ fn an_unknown_way_is_read_too() {
     let json = run(&work.host, &["log", "--all", "--json"]);
     assert_contains(&json, r#""found":"new-way""#);
     assert_contains(&run(&work.host, &["log", "f"]), "during the command");
+}
+
+/// Another session of an AI, also started from the shell of the person. It has
+/// nothing to do with the first one.
+const SECOND_AI: &[&str] = &[
+    "--by",
+    "ai",
+    "--tool",
+    "some-agent",
+    "--tool-session",
+    "second",
+];
+
+#[test]
+fn two_commands_at_the_same_time_share_a_change() {
+    for last in [AI, SECOND_AI] {
+        let first = if last == AI { SECOND_AI } else { AI };
+        let work = Work::new();
+        work.add("f", "1");
+        work.add("gone", "1");
+        work.start(first, "sh deploy.sh");
+        work.start(last, "make test");
+        work.write("f", "2");
+        fs::remove_file(work.path("gone")).unwrap();
+        work.end(first, "sh deploy.sh");
+        work.end(last, "make test");
+        let mut changes = work.changes();
+        changes.sort();
+        assert_eq!(
+            changes,
+            [
+                "make test | f: 1 -> 2",
+                "make test | gone: 1 -> nothing",
+                "sh deploy.sh | f: 1 -> 2",
+                "sh deploy.sh | gone: 1 -> nothing",
+            ]
+        );
+        let out = work.history("f");
+        assert!(!out.contains("outside trops"), "{out}");
+        assert_eq!(out.matches("during the command").count(), 1, "{out}");
+        assert_contains(
+            &out,
+            "modified during the command  some-agent  sh deploy.sh\n",
+        );
+        assert_contains(&out, "the same change              some-agent  make test\n");
+
+        let json = run(&work.host, &["log", "f", "--json", "--diff"]);
+        let lines: Vec<Value> = json
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2, "{json}");
+        let also = lines[1]["also"][0].as_str().unwrap();
+        for id in [also, lines[1]["of"].as_str().unwrap()] {
+            let shown = run(&work.host, &["show", id]);
+            assert_contains(&shown, "/f (modified during the command");
+            assert_contains(&shown, "+2");
+        }
+        let second = ["log", "f", "--session", also.split('-').next().unwrap()];
+        assert_contains(&run(&work.host, &second), "make test");
+        // Once added, once changed.
+        let files = run(&work.host, &["files", "--json"]);
+        assert_contains(&files, r#""changes":2"#);
+
+        // Nothing is left for the next command.
+        work.command("make", || {});
+        assert_eq!(work.changes().len(), 4);
+        work.command("make", || work.write("f", "3"));
+        assert!(!work.history("f").contains("outside trops"));
+    }
+}
+
+#[test]
+fn several_changes_while_several_commands_run() {
+    let work = Work::new();
+    work.add("f", "1");
+    work.start(AI, "sh a.sh");
+    work.start(SECOND_AI, "sh b.sh");
+    work.write("f", "2");
+    work.end_after(AI, "sh a.sh", "500");
+    work.start(AI, "sh c.sh");
+    work.write("f", "3");
+    work.end_after(AI, "sh c.sh", "1");
+    // Nobody else sees this one.
+    work.write("f", "4");
+    work.end_after(SECOND_AI, "sh b.sh", "1000");
+    let mut changes = work.changes();
+    changes.sort();
+    assert_eq!(
+        changes,
+        [
+            "sh a.sh | f: 1 -> 2",
+            "sh b.sh | f: 1 -> 2",
+            "sh b.sh | f: 2 -> 3",
+            "sh b.sh | f: 3 -> 4",
+            "sh c.sh | f: 2 -> 3",
+        ]
+    );
+    let out = work.history("f");
+    assert!(!out.contains("outside trops"), "{out}");
+    assert_eq!(out.matches("the same change").count(), 2, "{out}");
+    assert_eq!(out.matches("during the command").count(), 3, "{out}");
+}
+
+#[test]
+fn a_change_that_only_one_of_them_saw_is_not_lost() {
+    let work = Work::new();
+    work.add("f", "1");
+    // The second command starts after the change of the first one, which then
+    // gets a part that nobody else has recorded.
+    work.start(AI, "sh a.sh");
+    work.write("f", "2");
+    wait();
+    work.start(SECOND_AI, "sh b.sh");
+    work.write("f", "3");
+    work.end_after(SECOND_AI, "sh b.sh", "5");
+    work.end_after(AI, "sh a.sh", "500");
+    let mut changes = work.changes();
+    changes.sort();
+    assert_eq!(
+        changes,
+        [
+            "sh a.sh | f: 1 -> 2",
+            "sh a.sh | f: 2 -> 3",
+            "sh b.sh | f: 2 -> 3",
+        ]
+    );
+    let out = work.history("f");
+    assert!(!out.contains("outside trops"), "{out}");
+    // The last version is the one that is there.
+    let check = work.call(&["files", "--check"], "");
+    assert_eq!(text_of(&check), "");
+
+    // The other way round: the one that started later ends last.
+    work.start(AI, "sh c.sh");
+    work.write("f", "4");
+    wait();
+    work.start(SECOND_AI, "sh d.sh");
+    work.write("f", "5");
+    work.end_after(AI, "sh c.sh", "500");
+    work.end_after(SECOND_AI, "sh d.sh", "5");
+    let changes = work.changes();
+    assert!(
+        changes.contains(&"sh c.sh | f: 3 -> 5".to_owned()),
+        "{changes:?}"
+    );
+    assert!(
+        changes.contains(&"sh d.sh | f: 4 -> 5".to_owned()),
+        "{changes:?}"
+    );
+    let out = work.history("f");
+    assert!(!out.contains("outside trops"), "{out}");
+    assert_contains(&out, "the same change");
+}
+
+#[test]
+fn a_change_with_the_name_of_the_file_is_left_out() {
+    let work = Work::new();
+    work.add("f", "1");
+    work.start(SECOND_AI, "make");
+    work.start(AI, "sh x.sh >f");
+    work.write("f", "2");
+    work.end_after(AI, "sh x.sh >f", "5");
+    work.end_after(SECOND_AI, "make", "500");
+    assert_eq!(work.changes(), [] as [&str; 0]);
+
+    // If it ends last, both have the change, but it is one.
+    work.start(SECOND_AI, "make");
+    work.start(AI, "sh x.sh >f");
+    work.write("f", "3");
+    work.end_after(SECOND_AI, "make", "500");
+    work.write("f", "4");
+    work.end_after(AI, "sh x.sh >f", "500");
+    assert_eq!(work.changes(), ["make | f: 2 -> 3"]);
+    let out = work.history("f");
+    assert!(!out.contains("outside trops"), "{out}");
+}
+
+/// What an AI or a shell did belongs to them, also if they were started somewhere
+/// else first.
+#[test]
+fn a_session_inside_of_the_command_is_left_out() {
+    for inside in ["resumed", "deeper", "shell"] {
+        let mut work = Work::new();
+        work.add("f", "1");
+        let first = work.session.clone();
+        if inside == "resumed" {
+            work.command("x", || {});
+            work.start(SECOND_AI, "make");
+            work.end(SECOND_AI, "make");
+        }
+        let on = |work: &Work, args: &[&str]| {
+            let out = work.call(&[&["on", "--print-session"], args].concat(), "");
+            text(&out.stdout).lines().next().unwrap().to_owned()
+        };
+        // Another shell, which is not inside of the first one.
+        let mut host = work.host.command(TROPS);
+        let out = host.args(["on", "--print-session"]).output().unwrap();
+        let person = text(&out.stdout).trim().to_owned();
+        assert_ne!(person, first);
+        work.session.clone_from(&person);
+        work.start(&[], "some-agent --resume");
+        match inside {
+            "resumed" => {
+                work.start(SECOND_AI, "sh x.sh");
+                work.write("f", "2");
+                work.end(SECOND_AI, "sh x.sh");
+            }
+            "deeper" => {
+                work.session = on(&work, SECOND_AI);
+                work.session = on(&work, AI);
+                work.command("sh x.sh", || work.write("f", "2"));
+            }
+            _ => {
+                work.session = on(&work, &[]);
+                work.command("sh x.sh", || work.write("f", "2"));
+            }
+        }
+        work.session = person;
+        work.end(&[], "some-agent --resume");
+        assert_eq!(work.changes(), ["sh x.sh | f: 1 -> 2"], "{inside}");
+    }
+}
+
+#[test]
+fn many_commands_that_end_at_the_same_moment() {
+    const COUNT: usize = 8;
+    let work = Work::new();
+    work.add("f", "1");
+    work.add("g", "1");
+    let names: Vec<String> = (0..COUNT).map(|number| format!("ai{number}")).collect();
+    let who = |name| ["--by", "ai", "--tool", "some-agent", "--tool-session", name];
+    for name in &names {
+        work.start(&who(name), "make");
+    }
+    work.write("f", "2");
+    work.write("g", "2");
+    std::thread::scope(|scope| {
+        for name in &names {
+            let (work, who) = (&work, &who);
+            scope.spawn(move || work.end(&who(name), "make"));
+        }
+    });
+    let changes = work.changes();
+    for name in ["f", "g"] {
+        let line = format!("make | {name}: 1 -> 2");
+        let found = changes.iter().filter(|change| **change == line);
+        assert_eq!(found.count(), COUNT, "{changes:?}");
+        let out = work.history(name);
+        assert_eq!(out.matches("the same change").count(), COUNT - 1, "{out}");
+        assert!(!out.contains("outside trops"), "{out}");
+    }
+    assert_eq!(changes.len(), 2 * COUNT);
+}
+
+/// Returns what trops said after each command.
+fn run_all(work: &Work, lines: &[(&str, bool)]) -> Vec<String> {
+    let mut said = Vec::new();
+    for (number, (line, grows)) in lines.iter().enumerate() {
+        work.start(&[], line);
+        if *grows {
+            let count = work.changes().len();
+            work.write("f", &format!("{line} {number} {count}"));
+        }
+        let out = work.call(&["record-command", "--exit", "0"], line);
+        said.push(text(&out.stderr));
+    }
+    said
+}
+
+#[test]
+fn a_file_that_changes_all_the_time_is_left_out() {
+    let work = Work::new();
+    work.add("f", "1");
+    let status = || text_of(&work.call(&["status", "--on"], ""));
+    let said = run_all(&work, &[("make", true); 7]);
+    assert_eq!(work.changes().len(), 5);
+    assert_contains(&said[4], "/f seems to change all the time");
+    assert_contains(&said[4], "trops add /");
+    let others = [&said[..4], &said[5..]].concat();
+    assert_eq!(others, [""; 6]);
+    assert_contains(
+        &status(),
+        "Files:     1 changes all the time and is only checked",
+    );
+
+    // Also after the list was made again.
+    for path in [work.list(), work.list()] {
+        fs::remove_file(path).unwrap();
+        run_all(&work, &[("make", true)]);
+    }
+    assert_eq!(work.changes().len(), 5);
+
+    // A command that names it starts again, and so does the user.
+    run_all(&work, &[("sh x.sh >f", true), ("make", true)]);
+    assert_eq!(work.changes().len(), 6);
+    assert!(!status().contains("Files:"));
+    run_all(&work, &[("make", true); 9]);
+    assert_eq!(work.changes().len(), 10);
+    work.call(&["add", "f"], "");
+    run_all(&work, &[("make", true); 9]);
+    assert_eq!(work.changes().len(), 15);
+}
+
+#[test]
+fn adding_a_file_that_is_as_it_was_looks_at_it_again() {
+    let work = Work::new();
+    work.add("f", "1");
+    run_all(&work, &[("make", true); 5]);
+    let out = text_of(&work.call(&["add", "f"], ""));
+    assert_contains(&out, "looks at it around each command again");
+    let out = text_of(&work.call(&["add", "f"], ""));
+    assert_contains(&out, "has not changed since");
+    run_all(&work, &[("make", true)]);
+    assert_eq!(work.changes().len(), 6);
+    assert!(!work.history("f").contains("outside trops"));
+}
+
+#[test]
+fn a_script_that_is_run_often_is_still_looked_at() {
+    let work = Work::new();
+    work.add("f", "1");
+    for _ in 0..8 {
+        let said = run_all(
+            &work,
+            &[("sh deploy.sh", true), ("ls", false), ("make", false)],
+        );
+        assert_eq!(said, [""; 3]);
+    }
+    assert_eq!(work.changes().len(), 8);
+    // The same from the logs alone.
+    fs::remove_file(work.list()).unwrap();
+    run_all(&work, &[("sh deploy.sh", true)]);
+    assert_eq!(work.changes().len(), 9);
+
+    // A log also grows between the commands, so short ones do not matter.
+    let work = Work::new();
+    work.add("f", "1");
+    for number in 0..8 {
+        work.write("f", &format!("between {number}"));
+        run_all(&work, &[("make", false)]);
+        work.write("f", &format!("again {number}"));
+        run_all(&work, &[("make", true)]);
+    }
+    assert_eq!(work.changes().len(), 5);
+}
+
+#[test]
+fn many_files_of_one_command_are_cut_in_the_table() {
+    let work = Work::new();
+    let names: Vec<String> = (0..12).map(|number| format!("f{number:02}")).collect();
+    for name in &names {
+        work.add(name, "1");
+    }
+    let change = |count: usize, content: &str| {
+        for name in &names[..count] {
+            work.write(name, content);
+        }
+    };
+    work.command("git switch main", || change(10, "2"));
+    let out = run(&work.host, &["log", "--limit", "1"]);
+    assert_eq!(out.matches("during the command").count(), 10, "{out}");
+    work.command("git switch main", || change(12, "3"));
+    let out = run(&work.host, &["log", "--limit", "1"]);
+    assert_eq!(out.matches("during the command").count(), 5, "{out}");
+    let id = format!("{}-", work.session);
+    let more = out.split("and 7 more files: trops show ").nth(1).unwrap();
+    assert!(more.starts_with(&id), "{out}");
+    let shown = run(
+        &work.host,
+        &["show", more.split_whitespace().next().unwrap()],
+    );
+    assert_eq!(shown.matches(" (modified during the command").count(), 12);
+    let json = run(&work.host, &["log", "--limit", "1", "--json"]);
+    assert_eq!(json.lines().count(), 13);
+}
+
+#[test]
+fn a_shell_and_an_ai_tool_say_once_that_a_file_is_left_out() {
+    for shell in SHELLS {
+        let host = Host::new();
+        let ran = host.shell(
+            shell,
+            "trops on
+printf 'date >>f.log; echo x >>f.log' >x.sh; printf 1 >f.log
+sh x.sh
+sh x.sh
+sh x.sh
+sh x.sh
+sh x.sh
+sh x.sh
+sh x.sh",
+        );
+        assert_eq!(changes(&host).len(), 5, "{shell}");
+        assert_eq!(ran.err.matches("trops: ").count(), 1, "{}", ran.err);
+        assert_contains(&ran.err, "/f.log seems to change all the time");
+        assert!(!ran.err.contains("not fully recorded"), "{}", ran.err);
+    }
+
+    let work = Work::new();
+    work.add("f", "1");
+    for number in 0..7 {
+        for event in ["PreToolUse", "PostToolUse"] {
+            let json = json!({
+                "session_id": "d0677bb8", "cwd": work.path(""), "hook_event_name": event,
+                "tool_name": "Bash", "tool_use_id": format!("toolu_{number}"),
+                "tool_input": {"command": "make"}, "tool_response": {"stdout": ""},
+            });
+            let out = text_of(&work.call(&["hook", "claude-code"], &json.to_string()));
+            let is_fifth = number == 4 && event == "PostToolUse";
+            assert_eq!(out.contains("systemMessage"), is_fifth, "{out}");
+            work.write("f", &format!("{number}"));
+        }
+    }
+    assert_eq!(work.changes().len(), 5);
 }

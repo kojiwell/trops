@@ -152,7 +152,7 @@ trops show 5
 
 `trops <command> --help` explains the options. Some things to know:
 
-- trops finds changes in the files that are **named on the command line**. Files that it has recorded before are also found when a script changes them. For a new file that a script creates, use `trops add`, without `sudo`.
+- trops finds changes in the files that are **named on the command line**. Files that it has recorded before are also found when a script changes them. They are shown as "modified during the command", because someone else may have changed them at that moment. For a new file that a script creates, use `trops add`, without `sudo`.
 - A file that you open **inside an editor** is not on the command line either. For Vim, [one line of setup](docs/book/src/editors.md) records these files too.
 - A line that your shell keeps out of its history is not recorded. In many setups, this is a line that starts with a space.
 - Secrets are masked by their form. A password that is typed as a plain argument is not recognized.

@@ -170,7 +170,11 @@ function __trops_record {
     # The line goes through a pipe, so that it does not show up in the list of
     # running programs.
     message=$(printf '%s' "$1" | "$__trops_program" record-shell \
-        --session "$__trops_session" --cwd "$2" --exit "$3" --ms "$4" --ended "$5" 2>&1) && return
+        --session "$__trops_session" --cwd "$2" --exit "$3" --ms "$4" --ended "$5" 2>&1) && {
+        # Something to know about, although all was recorded.
+        [ -z "$message" ] || printf '%s\n' "$message" >&2
+        return 0
+    }
     # Once is enough. The shell must stay usable without trops.
     if [ -z "${__trops_warned-}" ]; then
         __trops_warned=1

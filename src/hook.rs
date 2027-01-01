@@ -70,7 +70,8 @@ impl Work<'_> {
         Ok(self.changes(key).clean_up()?)
     }
 
-    pub fn after_command(&self, key: Key, command: Command) -> Result<(), HookError> {
+    /// Returns what the user should know.
+    pub fn after_command(&self, key: Key, command: Command) -> Result<Option<String>, HookError> {
         let (line, cwd) = (command.command.clone(), PathBuf::from(&command.cwd));
         let (exit, ms) = (command.exit, command.ms);
         let actor = session::actor(self.dir, self.session)?;
@@ -83,7 +84,8 @@ impl Work<'_> {
         output::attach(self.dir, &actor, &id, &line, started)?;
         match files {
             // Not every hook can be called before a command.
-            Ok(_) | Err(ChangesError::NoBefore) => Ok(()),
+            Ok(told) => Ok(told.about_busy_files()),
+            Err(ChangesError::NoBefore) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
@@ -251,23 +253,25 @@ impl ClaudeCode {
         Ok(id)
     }
 
-    pub fn record(&self, work: &Work) -> Result<(), HookError> {
+    /// Returns what the user should know.
+    pub fn record(&self, work: &Work) -> Result<Option<String>, HookError> {
         if let ("Bash", Some(line)) = (&*self.tool_name, &self.tool_input.command) {
             return self.command(work, line);
         }
         let input = &self.tool_input;
         let Some(file) = input.file_path.as_ref().or(input.notebook_path.as_ref()) else {
-            return Ok(());
+            return Ok(None);
         };
         let cwd = self.cwd();
         let file = cwd.map_or_else(|| file.clone(), |cwd| cwd.join(file));
         match &*self.event {
-            "PreToolUse" => work.before_edit(&file, cwd),
+            "PreToolUse" => work.before_edit(&file, cwd)?,
             // An edit that failed usually changed nothing, and then nothing is
             // recorded.
-            "PostToolUse" | "PostToolUseFailure" => work.after_edit(&file, cwd),
-            _ => Ok(()),
+            "PostToolUse" | "PostToolUseFailure" => work.after_edit(&file, cwd)?,
+            _ => {}
         }
+        Ok(None)
     }
 
     /// The directory that the tool passes. An empty one says nothing.
@@ -276,14 +280,15 @@ impl ClaudeCode {
         cwd.filter(|cwd| !cwd.as_os_str().is_empty())
     }
 
-    fn command(&self, work: &Work, line: &str) -> Result<(), HookError> {
+    fn command(&self, work: &Work, line: &str) -> Result<Option<String>, HookError> {
         let cwd = self.cwd().ok_or(HookError::NoDirectory)?;
         let key = Key::call(&self.tool_use_id);
         let place = work.changes(key.clone());
         match &*self.event {
             "PreToolUse" => {
                 work.before_command(key, line, cwd)?;
-                Ok(place.keep_cwd(cwd)?)
+                place.keep_cwd(cwd)?;
+                Ok(None)
             }
             "PostToolUse" | "PostToolUseFailure" => {
                 // What the tool says now is the directory after the command,
@@ -299,7 +304,7 @@ impl ClaudeCode {
                 place.clean_up()?;
                 result
             }
-            _ => Ok(()),
+            _ => Ok(None),
         }
     }
 

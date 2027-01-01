@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::command_line::may_change_more;
 use crate::config::TropsDir;
 use crate::deletion;
 use crate::files::{self, FoundFile, Stat, stat_as_list};
@@ -34,7 +35,11 @@ use crate::versions;
 pub const LIMIT: usize = 1_000;
 
 /// Changes with the meaning of the fields below.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
+
+/// A file that changed during so many commands in a row changes all the time, as
+/// a log does.
+const BUSY: u8 = 5;
 
 /// A log that nobody has written to for this long is only looked at now and
 /// then. There can be thousands of them, and on a network disk each look takes
@@ -94,6 +99,43 @@ pub struct Recorded {
     /// would take time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_network_disk: Option<bool>,
+    #[serde(default, skip_serializing_if = "Row::is_empty")]
+    row: Row,
+}
+
+/// During how many commands in a row the file changed. Only records without the
+/// name of the file on the line count.
+///
+/// The row ends when a command in between finds the file as it was recorded. So
+/// a script that is run often does not count as one, but a log does, even if
+/// some commands are too short to see it grow.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Row {
+    length: u8,
+    /// The number of the last command in the row.
+    last: u64,
+}
+
+impl Row {
+    fn is_empty(&self) -> bool {
+        self.length == 0
+    }
+
+    /// The row after one more record. `known` is the file as it was recorded, and
+    /// `before` what it was before this command.
+    fn next(&self, known: &FileState, before: Option<&FileState>, command: u64) -> Self {
+        // Without the content, nobody can tell.
+        let is_same = known.blob.is_some() && Some(known) == before;
+        let goes_on = self.last + 1 >= command || !is_same;
+        let length = match self.length {
+            length if length > 0 && goes_on => length.saturating_add(1),
+            _ => 1,
+        };
+        Self {
+            length,
+            last: command,
+        }
+    }
 }
 
 impl Recorded {
@@ -113,7 +155,19 @@ impl Recorded {
             hash: None,
             differs: None,
             on_network_disk: None,
+            row: Row::default(),
         })
+    }
+
+    /// Whether the file changes all the time, so that it is only looked at if a
+    /// command names it.
+    pub fn is_busy(&self) -> bool {
+        self.row.length >= BUSY
+    }
+
+    /// Whether this is the same change with another command.
+    fn is_repeated_by(&self, record: &Record, file: &FileChange) -> bool {
+        file.found.is_some() && self.time == record.time && Some(&self.state) == file.after.as_ref()
     }
 
     /// Whether the file is as it was recorded, as far as anyone can tell. Without
@@ -173,6 +227,8 @@ struct List {
     looked_at_all: Duration,
     logs: BTreeMap<String, Seen>,
     files: HashMap<String, Recorded>,
+    /// How many commands were counted that files are looked at for.
+    commands: u64,
     /// There were more files than the limit.
     is_cut: bool,
 }
@@ -245,6 +301,16 @@ impl RecordedFiles {
     /// that changed last are here.
     pub fn is_cut(&self) -> bool {
         self.list.is_cut
+    }
+
+    /// Whether one more change makes the file one that changes all the time.
+    /// `before` is what it was before the command, whose record is in the logs.
+    pub(crate) fn becomes_busy(&self, path: &Path, before: Option<&FileState>) -> bool {
+        let file = path.to_str().and_then(|path| self.list.files.get(path));
+        file.is_some_and(|file| {
+            let row = file.row.next(&file.state, before, self.list.commands);
+            row.length == BUSY
+        })
     }
 
     /// Remembers what was found at the path, until the file has other values.
@@ -354,6 +420,18 @@ impl RecordedFiles {
     }
 }
 
+/// Lets only one command at a time record what it has found. The caller holds
+/// `deletion::recording`.
+pub(crate) fn one_by_one(dir: &TropsDir) -> io::Result<File> {
+    let place = dir.recorded_files();
+    create_private(&place)?;
+    let mut options = OpenOptions::new();
+    options.create(true).append(true).mode(0o600);
+    let lock = options.open(place.join("recording"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 const COPIES: &str = "copies";
 
 fn copies(dir: &TropsDir) -> PathBuf {
@@ -400,6 +478,7 @@ impl List {
             looked_at_all: now(),
             logs: BTreeMap::new(),
             files: HashMap::new(),
+            commands: 0,
             is_cut: false,
         };
         let mut logs = Vec::new();
@@ -413,6 +492,7 @@ impl List {
         for (path, entry) in versions::last_of_each(&logs, &list.root) {
             list.set(path, Recorded::new(entry.record, entry.file), removed);
         }
+        list.find_rows(&logs);
         list.cut();
         Ok(list)
     }
@@ -510,16 +590,20 @@ impl List {
         }
         added.sort_by_key(|record| order(record.time, &record.id));
         for record in &added {
+            self.count(record);
             let Details::File(file) = &record.details else {
                 continue;
             };
-            let is_newer = self
-                .files
-                .get(&file.path)
-                .is_none_or(|known| known.order() < order(record.time, &record.id));
+            let known = self.files.get(&file.path);
+            let is_newer = known.is_none_or(|known| {
+                known.order() < order(record.time, &record.id)
+                    && !known.is_repeated_by(record, file)
+            });
             if is_newer {
+                let row = self.row_after(known, file);
                 let recorded = Recorded::new(record, file).map(|file| Recorded {
                     is_new: true,
+                    row,
                     ..file
                 });
                 self.set(&file.path, recorded, removed);
@@ -528,6 +612,62 @@ impl List {
         }
         self.cut();
         Ok(Ok(is_worth_keeping || bytes >= WORTH_KEEPING))
+    }
+
+    fn count(&mut self, record: &Record) {
+        if let Details::Command(command) = &record.details
+            && may_change_more(&command.command)
+        {
+            self.commands += 1;
+        }
+    }
+
+    fn row_after(&self, known: Option<&Recorded>, file: &FileChange) -> Row {
+        if file.found.is_none() {
+            return Row::default();
+        }
+        match known {
+            Some(known) => known
+                .row
+                .next(&known.state, file.before.as_ref(), self.commands),
+            None => Row {
+                length: 1,
+                last: self.commands,
+            },
+        }
+    }
+
+    /// Goes through the logs as `catch_up` does, but only for the rows. Logs from
+    /// before there were any take no time.
+    fn find_rows(&mut self, logs: &[Log]) {
+        let is_during = |record: &&Record| matches!(&record.details, Details::File(file) if file.found.is_some());
+        let records = || logs.iter().flat_map(|log| &log.records);
+        let Some(first) = records().filter(is_during).map(|record| record.time).min() else {
+            return;
+        };
+        let mut records: Vec<&Record> = records().filter(|record| record.time >= first).collect();
+        records.sort_by_cached_key(|record| order(record.time, &record.id));
+        let mut files: HashMap<&str, Recorded> = HashMap::new();
+        for record in records {
+            self.count(record);
+            let Details::File(file) = &record.details else {
+                continue;
+            };
+            let known = files.get(file.path.as_str());
+            if known.is_some_and(|known| known.is_repeated_by(record, file)) {
+                continue;
+            }
+            let row = self.row_after(known, file);
+            match Recorded::new(record, file) {
+                Some(new) => files.insert(&file.path, Recorded { row, ..new }),
+                None => files.remove(file.path.as_str()),
+            };
+        }
+        for (path, file) in files {
+            if let Some(known) = self.files.get_mut(path) {
+                known.row = file.row;
+            }
+        }
     }
 
     fn set(&mut self, path: &str, file: Option<Recorded>, removed: &Removed) {

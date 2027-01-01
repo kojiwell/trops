@@ -86,7 +86,7 @@ A script, `make` or `git pull` changes files that the line does not name. So tro
 - **Only recorded files:** a new file that a script creates is not found. Record it once with `trops add <file>`.
 - **How it compares:** by the size, the times and the inode. trops only reads a file if one of them is different.
 - **A change from before the command** is not counted for it. If a file is already different from its last record, trops compares with what the file was at that moment, and the earlier change stays `(changed outside trops)`. For this, it keeps one copy of the file below `state/`, and does not read it again before each command.
-- **No change is recorded twice:** if the newest record of the file has the state that the file has now, there is nothing to add. This is so for the edits of an AI that was started with the command, and for files that an editor reports.
+- **No change is recorded twice:** if the newest record of the file has the state that the file has now, there is nothing to add. This is so for the edits of an AI that was started with the command, and for files that an editor reports. What [another command at the same time](#commands-at-the-same-time-decided) has found is an exception.
 - **All recorded files, up to 1,000,** the ones that changed last first. `trops status` says so when there are more.
 - **Files on a network disk are skipped** by default, because looking at many files can be slow there.
 - **The same rules about content:** secret files, binary files, large files and the 20 MB of one command are treated as if the line named them. Files below a directory of `trops no-content` are not looked at. trops never uses `sudo` for this.
@@ -107,10 +107,36 @@ on_network_disks = false
 - **`on_network_disks = true`** also looks at files on network disks.
 - Versions up to 1.0.0-alpha.20 do not know these settings, and refuse a `config.toml` with them.
 
-> **Not built yet** ([issue #242](https://github.com/kojiwell/trops/issues/242)):
->
-> - **Commands at the same time:** if two sessions run commands at once, the one that ends first gets a change, whoever made it.
-> - **Files that change all the time,** such as a log: after five commands in a row, trops will stop looking at the file. It starts again when a command names it, or with `trops add <file>`.
+#### Commands at the same time (Decided)
+
+If two commands run at the same time, nobody can tell which of them changed a file. The one that ends first records the change. If the other one has nothing to do with it, it gets the same change, so the one that made it is never left out. [The history of the file](#the-history-of-a-file) shows one change with both commands:
+
+```text
+10:02:41  k7m2q9x4-3  c2e94f0  modified during the command  sh deploy.sh
+          r9t4c2vb-5           the same change              make test
+```
+
+A change is left out for a command if it was recorded
+
+- **with the name of the file:** by a command that names it, by an edit, or with `trops add`.
+- **by a session that was started from this command,** directly or further below. So the command that a person started an AI with does not get what the AI did, and also not what a script of the AI changed. This is also so if the AI goes on with an earlier session in another shell.
+- **by a command that ran inside of this one,** in the same shell. An AI can run several commands at once, so those of one AI session count as unrelated.
+- **before the command had started,** such as while an AI tool was waiting for a permission.
+
+What is left after that, and recorded by nobody, belongs to the command as usual. If several commands changed the file one after the other, each step is a record of its own.
+
+- **How it is stored:** the second command repeats the record of the first one, with the same time and the same versions. That is how the history knows that both are one change. There is no field for it, and older versions show two changes.
+- **A command that names the file and ends last** records the change a second time, because it does not look for other records. The history then joins the two if their versions are the same, and if the duration of the command is known.
+- **Not known:** if an AI runs in the background of a shell, its changes also count as started from there. A later command of that shell does not get them, even if it was the one that made a change.
+
+#### Files that change all the time (Decided)
+
+A log would get a record with almost every command. So after a file has changed during five commands in a row, trops stops looking at it around each command. It says so once after the fifth command, and `trops status` names the file.
+
+- **In a row** means: five records of the file that were found in this way, without a record between them that names the file. The row also ends if a command in between finds the file as it was recorded last. So a script that is run often does not stop it, if other commands run in between. A log goes on growing between the commands, so short commands that do not see it grow do not end the row. Without the content, as for a file over 1 MB, trops cannot tell, and the row goes on.
+- **Commands that only read,** such as `ls`, do not count. So five runs of the same script with only such commands in between are five in a row.
+- **It starts again** when a command that names the file changes it, when an AI edits it, or with `trops add <file>`. This also works if the file has not changed: then there is a record `added` with the same version.
+- **Nothing is stored for it.** trops counts in the logs of this workspace, so the result is the same after the list of files was made again.
 
 ## The full set
 
@@ -446,7 +472,7 @@ TIME      ID  EXIT  COMMAND              FILES
 - **Columns:** time, ID, exit code, command and changed files. The exit code is shown only when it is not 0. The tags are shown only when they differ between the rows. The host is shown when it differs, or when a row comes from another host. Who did the work, `human` or the name of the AI tool, is shown when both are in the table, or several AI tools. If the rows are from different users, the user is named instead: `user1` for a person, and `some-agent (root)` for an AI.
 - **ID:** what `trops show` needs. In the session of this shell, it is only the number. When other sessions are shown, it is the whole ID.
 - **Small commands:** `ls`, `ll`, `la`, `cd`, `pwd`, `clear`, `history`, `which`, `man` and trops itself, except for `trops capture`. A line with several commands is small if all of them are. A small command that changed a file or failed is shown. `--small` shows all of them, and does not change which work is shown.
-- **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`.
+- **Files:** each one with its change, owner, group and mode. If the owner or mode changed, both values are shown, such as `0644 -> 0600`. If more than 10 files changed [without being named](#recorded-files-that-a-line-does-not-name-decided), as with `git switch`, the table shows 5 of them and says how many more there are. `trops show`, `--json` and `--markdown` have all.
 - **Time:** local time. The date is added if not everything is from today.
 - **Width:** the table fits the terminal. If there is no room for the files next to the commands, they are shown below them. Long commands lose their end, and long paths lose their start. Nothing is cut when the output goes to a file or another program.
 - **Which work:** if tags are set, all work with any of them, as described [below](#the-work-with-the-current-tag). Otherwise the session of this shell, and [all work that is connected to it](#the-work-that-is-connected-to-this-session). If trops is not on, it starts from the session that started last.
@@ -716,6 +742,7 @@ TIME      ID          VERSION  CHANGE    COMMAND
 - `--diff` adds the difference of each change.
 - `-i` opens the history [on the whole screen](#choosing-a-row-on-the-whole-screen-decided), with the same lines. Enter on a change shows its command, with the difference of this file only. Other files that the command changed are named, and `trops show <ID>` shows everything. Enter on a line such as `(changed outside trops)` shows what changed there, and between which two records. `--diff` cannot be used with it.
 - `--session`, `--tag`, `--by`, `--since` and `--limit` choose changes. `--json` prints the file records, and with `--diff` also their differences.
+- **The same change:** if [several commands ran at the same time](#commands-at-the-same-time-decided), the others are below the first one, without a time. It is still one change, also in the count of `trops files`. `--json` prints it once, and `also` has the IDs of the other commands.
 - `BY` is shown if an AI changed the file, or different users did. An edit that it made without a command is shown as `(file)`.
 
 #### Changes by others on this host (Decided)
@@ -731,6 +758,7 @@ TIME      ID          VERSION  CHANGE    BY                 COMMAND
 ```
 
 - **Only what fits exactly:** a change of someone else takes the place of `(changed outside trops)` if the file was the same before and after it as in the records around it, with the same owner and mode, and if the time fits. Several changes in a row can do this together. Otherwise the line stays, because nobody knows what happened.
+- **At the same time:** if someone else has found [the same change during a command](#commands-at-the-same-time-decided), it is shown as the same change, and not as one more.
 - **Before the first own change and after the last one,** the changes of others are shown if they lead to it, or go on from it. A file without its content is left out there, because the owner and the mode say too little.
 - **Another machine with the same name** can also have such records. Its changes are usually left out, because they do not fit. If both machines have the same version of a file, a change from there can still be shown before the first own change or after the last one.
 - **A file that only others have recorded** has no history here. `trops log <file> --host <host>` with the name of this host shows it.

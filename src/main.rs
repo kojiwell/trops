@@ -51,8 +51,8 @@ use trops::untagged;
 use trops::versions::{self, Diffs, History, Part};
 use trops::view::{self, By, Filter, Row};
 use trops::{
-    browse, capture, check, command_line, connected, diff, export, file_list, history, hooked,
-    output, session, session_log, setup, shell, ssh_config, sync, terminal, tmux,
+    browse, capture, changes, check, command_line, connected, diff, export, file_list, history,
+    hooked, output, session, session_log, setup, shell, ssh_config, sync, terminal, tmux,
 };
 
 /// Like `println!`, but it is fine if the reader stops early, such as `head`. The
@@ -636,7 +636,14 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
                 (By::Ai, Some(tool), None) => {
                     session::start(&dir, workspace, Actor::Ai { tool }, parent.as_ref())?
                 }
-                (By::Human, None, _) => session::start(&dir, workspace, Actor::Human, None)?,
+                (By::Human, None, _) => {
+                    let id = session::start(&dir, workspace, Actor::Human, None)?;
+                    // A shell inside of a command of another one.
+                    if let Some(parent) = &parent {
+                        session::note_started_from(&dir, &id, parent);
+                    }
+                    id
+                }
                 _ => return Err("--tool is only for --by ai".into()),
             };
             outln!("{id}");
@@ -955,7 +962,11 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let started = ended.map(|ended| Duration::from_micros(ended).saturating_sub(ran_for));
             let started = output::start(ran_for, started);
             output::attach(&dir, &actor, &id, &line, Some(started))?;
-            if let Some(reason) = files? {
+            let told = files?;
+            if let Some(message) = told.about_busy_files() {
+                errln!("trops: {message}");
+            }
+            if let Some(reason) = told.root_cannot_run {
                 // The shell shows it once.
                 return Err(reason.into());
             }
@@ -1004,7 +1015,9 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             };
             let result = work.after_command(key.clone(), command);
             work.end_call(key)?;
-            result?;
+            if let Some(message) = result? {
+                errln!("trops: {message}");
+            }
         }
         Command::RecordFile { who, before, file } => {
             let dir = trops_dir()?;
@@ -1102,6 +1115,7 @@ fn work<'a>(dir: &'a TropsDir, session: &'a SessionId) -> Work<'a> {
 /// sees a message instead.
 fn claude_code_hook() {
     let mut messages = Vec::new();
+    let mut told = None;
     let mut run = || -> Result<(), (bool, Box<dyn Error>)> {
         let visible = |error: Box<dyn Error>| (true, error);
         let mut json = Vec::new();
@@ -1133,10 +1147,11 @@ fn claude_code_hook() {
             }
             return Ok(());
         }
-        let result = || -> Result<(), Box<dyn Error>> {
+        let mut result = || -> Result<(), Box<dyn Error>> {
             let session = call.session(&dir, shell_session()?.as_ref())?;
             if !call.is_start() {
-                return Ok(call.record(&work(&dir, &session))?);
+                told = call.record(&work(&dir, &session))?;
+                return Ok(());
             }
             // So that `trops note` and `trops log` in the commands of the AI
             // are about its own session.
@@ -1155,6 +1170,7 @@ fn claude_code_hook() {
     if let Err((true, error)) = run() {
         messages.push(format!("trops could not record this: {error}"));
     }
+    messages.extend(told.map(|message| format!("trops: {message}")));
     if !messages.is_empty() {
         let message = messages.join("\n");
         outln!("{}", serde_json::json!({ "systemMessage": message }));
@@ -1248,6 +1264,9 @@ fn run_add(files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
         };
         let is_content_kept = added.change.is_some() && added.skipped.is_none();
         let result = match (added.change, added.skipped) {
+            (None, _) if added.looked_at_again => {
+                "has not changed. trops looks at it around each command again.".to_owned()
+            }
             (None, _) => "has not changed since it was last recorded.".to_owned(),
             (Some(Change::Deleted), _) => "was recorded as deleted.".to_owned(),
             (_, None) => "was recorded.".to_owned(),
@@ -2176,11 +2195,20 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
     let entries = histories.iter().flat_map(|history| &history.entries);
     let mut rows: Vec<Row> = entries
         .filter_map(|entry| {
+            // It is shown if one of its records is wanted.
+            let found = entry.records().filter_map(|record| tags.remove(&record.id));
+            let mut tags = found.collect::<Vec<Vec<String>>>();
+            let mut all_tags = (!tags.is_empty()).then(|| tags.swap_remove(0))?;
+            for tag in tags.into_iter().flatten() {
+                if !all_tags.contains(&tag) {
+                    all_tags.push(tag);
+                }
+            }
             Some(Row {
                 record: entry.record,
                 session: entry.session,
                 is_from_elsewhere: false,
-                tags: tags.remove(&entry.record.id)?,
+                tags: all_tags,
                 files: vec![(entry.record, entry.file)],
                 outputs: Vec::new(),
             })
@@ -2201,7 +2229,13 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
             let diff = options.diff.then(|| show::file_diff(file, &repo));
             diff.transpose()
         };
-        print(&export::json(&rows, diff, |_| Ok(None))?)?;
+        let entries = histories.iter().flat_map(|history| &history.entries);
+        let entries = entries.filter(|entry| !entry.also.is_empty());
+        let also = entries.map(|entry| {
+            let also = entry.also.iter().map(|also| also.shown_id());
+            (&entry.record.id, also.collect())
+        });
+        print(&export::json(&rows, &also.collect(), diff, |_| Ok(None))?)?;
     } else {
         let style = Style {
             width: terminal_size::terminal_size().map(|(width, _)| width.0.into()),
@@ -2398,7 +2432,7 @@ fn print_rows(
         Form::Table => print(&table(rows, &table_style(logs, zone)?))?,
         Form::Json => {
             let no_diff = |_: &_| Ok::<_, serde_json::Error>(None);
-            print(&export::json(rows, no_diff, |_| Ok(None))?)?;
+            print(&export::json(rows, &HashMap::new(), no_diff, |_| Ok(None))?)?;
         }
         Form::Markdown => print(&export::markdown(rows, &zone))?,
         Form::Interactive { from_first } => {
@@ -2495,7 +2529,12 @@ fn run_show(record: &str, output: bool, json: bool) -> Result<(), Box<dyn Error>
     let repo = Repo::new(dir.repo());
     let text = if json {
         let text = |of: &Output| output.then(|| show::output_text(of, &repo)).transpose();
-        export::json(&[row], |file| show::file_diff(file, &repo).map(Some), text)?
+        export::json(
+            &[row],
+            &HashMap::new(),
+            |file| show::file_diff(file, &repo).map(Some),
+            text,
+        )?
     } else {
         show::record(&logs, &row, &dir, &show_style(), output)?
     };
@@ -2678,6 +2717,30 @@ fn unchecked_files(dir: &TropsDir, session: &SessionId) -> Option<String> {
         parts.push(format!(
             "only the {} that changed last are checked around each command",
             recorded_files::LIMIT
+        ));
+    }
+    let busy = list.files().iter().filter(|(_, file)| file.is_busy());
+    let mut busy: Vec<String> = busy
+        .map(|(path, _)| changes::quoted_path(path.as_ref()))
+        .collect();
+    if !busy.is_empty() {
+        const SHOWN: usize = 3;
+        busy.sort_unstable();
+        let count = busy.len();
+        let more = match count.saturating_sub(SHOWN) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        busy.truncate(SHOWN);
+        let (them, change) = if count == 1 {
+            ("it", "changes")
+        } else {
+            ("them", "change")
+        };
+        parts.push(format!(
+            "{count} {change} all the time and {} only checked if a command names {them}: {}{more} (to check again: trops add)",
+            if count == 1 { "is" } else { "are" },
+            busy.join(" ")
         ));
     }
     let on_network = list.files().values();
@@ -2867,8 +2930,13 @@ impl<'a> OwnRecord<'a> {
             .before
             .and_then(|()| changes.after(&self.line, &self.cwd, code.into(), &actor, &id));
         match files {
-            Ok(None) => {}
-            Ok(Some(reason)) => errln!("trops: {reason}"),
+            Ok(told) => {
+                let busy = told.about_busy_files();
+                let reason = told.root_cannot_run.map(|reason| reason.to_string());
+                for message in busy.into_iter().chain(reason) {
+                    errln!("trops: {message}");
+                }
+            }
             Err(error) => errln!("trops: the changed files were not recorded: {error}"),
         }
         let _ = changes.clean_up();

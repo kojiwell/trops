@@ -94,7 +94,17 @@ impl SessionLog {
     }
 
     /// Adds one record, and returns the ID it was given.
-    pub fn append(&self, mut entry: Entry) -> Result<RecordId, LogError> {
+    pub fn append(&self, entry: Entry) -> Result<RecordId, LogError> {
+        self.add(entry, true)
+    }
+
+    /// The same for something that happened earlier. It keeps its time, also if
+    /// the record before is a little newer.
+    pub fn append_earlier(&self, entry: Entry) -> Result<RecordId, LogError> {
+        self.add(entry, false)
+    }
+
+    fn add(&self, mut entry: Entry, in_order: bool) -> Result<RecordId, LogError> {
         if matches!(entry.details, Details::Session(_)) {
             return Err(LogError::SecondSession);
         }
@@ -115,7 +125,8 @@ impl SessionLog {
         let number = last + 1;
         // Another process can have taken the time later, but have come first.
         // A larger difference means that the clock was changed.
-        if let Some(last) = end.last_time
+        if in_order
+            && let Some(last) = end.last_time
             && last > entry.time
             && last.duration_since(entry.time) < SignedDuration::from_secs(1)
         {

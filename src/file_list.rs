@@ -6,9 +6,10 @@ use std::path::Path;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::record::{Change, FileChange, Record, Skipped};
+use crate::record::{Change, Record, Skipped};
 use crate::removed::Removed;
 use crate::table::{self, Style, Times, clean, reason, widest};
+use crate::versions;
 use crate::view::Row;
 
 /// One file with what is known about its changes.
@@ -111,32 +112,38 @@ impl LeftOut {
 /// Each file once, the one that changed last at the end. `below` is a file or
 /// a directory.
 pub fn list<'a>(rows: &[Row<'a>], below: Option<&Path>, removed: &Removed) -> Vec<Entry<'a>> {
-    let mut changes: Vec<(&'a Record, &'a FileChange)> =
-        rows.iter().flat_map(|row| row.files.clone()).collect();
-    changes.sort_by_key(|(record, _)| {
+    let mut files: HashMap<&'a str, Vec<versions::Entry<'a>>> = HashMap::new();
+    for row in rows {
+        for (record, file) in &row.files {
+            if below.is_none_or(|below| Path::new(&file.path).starts_with(below)) {
+                let entry = versions::Entry::new(record, file, row.session, Some(row.record));
+                files.entry(&file.path).or_default().push(entry);
+            }
+        }
+    }
+    let order = |record: &Record| {
         let id = &record.id;
         (record.time, id.session.to_string(), id.number)
-    });
-    let mut files: HashMap<&str, (usize, Entry)> = HashMap::new();
-    for (place, (record, file)) in changes.into_iter().enumerate() {
-        if below.is_some_and(|below| !Path::new(&file.path).starts_with(below)) {
-            continue;
-        }
-        let earlier = files.get(file.path.as_str()).map_or(0, |(_, e)| e.changes);
+    };
+    let files = files.into_iter().filter_map(|(path, mut changes)| {
+        changes.sort_by_key(|entry| order(entry.record));
+        // Several commands can have found the same change.
+        let changes = versions::join_same_changes(changes);
+        let last = changes.last()?;
         let entry = Entry {
-            path: &file.path,
-            time: record.time,
-            changes: earlier + 1,
-            change: file.change,
-            skipped: file.skipped.clone(),
+            path,
+            time: last.record.time,
+            changes: changes.len(),
+            change: last.file.change,
+            skipped: last.file.skipped.clone(),
             host: None,
             workspace: None,
-            removed: removed.contains(Path::new(&file.path)),
+            removed: removed.contains(Path::new(path)),
         };
-        files.insert(&file.path, (place, entry));
-    }
-    let mut files: Vec<_> = files.into_values().collect();
-    files.sort_by_key(|(place, _)| *place);
+        Some((order(last.record), entry))
+    });
+    let mut files: Vec<_> = files.collect();
+    files.sort_by(|(a, _), (b, _)| a.cmp(b));
     files.into_iter().map(|(_, entry)| entry).collect()
 }
 

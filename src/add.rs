@@ -9,6 +9,7 @@ use crate::deletion;
 use crate::files::{FileError, Rules, Store, full_path};
 use crate::history;
 use crate::record::{Change, Details, FileChange, SessionId, Skipped};
+use crate::recorded_files::RecordedFiles;
 use crate::session::{self, SessionError};
 use crate::session_log::LogError;
 
@@ -33,6 +34,8 @@ pub struct Added {
     /// Nothing if the file is still as it was last recorded.
     pub change: Option<Change>,
     pub skipped: Option<Skipped>,
+    /// It is as it was, but trops had stopped looking at it around each command.
+    pub looked_at_again: bool,
 }
 
 /// Compares the file with its last recorded version, and records it if it is
@@ -50,7 +53,51 @@ pub fn add(
         path: dir.recording_lock(),
         source,
     })?;
-    add_with(dir, session, &rules, cwd, path)
+    let added = add_with(dir, session, &rules, cwd, path)?;
+    if added.change.is_none() && is_busy(dir, session, &added.path) {
+        look_again(dir, session, cwd, &added.path)?;
+        return Ok(Added {
+            looked_at_again: true,
+            ..added
+        });
+    }
+    Ok(added)
+}
+
+/// Whether trops does not look at the file around each command any more, because
+/// it changes all the time.
+fn is_busy(dir: &TropsDir, session: &SessionId, path: &Path) -> bool {
+    let list = RecordedFiles::load(dir, session);
+    let path = path.to_string_lossy();
+    list.is_ok_and(|list| list.files().get(&*path).is_some_and(|file| file.is_busy()))
+}
+
+/// Any record with the name of the file starts that again. Nothing changed, so
+/// this one only says that the user has added it.
+fn look_again(
+    dir: &TropsDir,
+    session: &SessionId,
+    cwd: Option<&Path>,
+    path: &Path,
+) -> Result<(), AddError> {
+    let root = session::root(dir, session)?;
+    let last = history::last(dir, &root, path)?;
+    let Some((state, skipped)) = last.map(|last| (last.file.after, last.file.skipped)) else {
+        return Ok(());
+    };
+    let details = Details::File(FileChange {
+        of: None,
+        found: None,
+        cwd: cwd.map(|cwd| cwd.to_string_lossy().into_owned()),
+        path: path.to_string_lossy().into_owned(),
+        change: Change::Added,
+        skipped,
+        before: state.clone(),
+        after: state,
+    });
+    let actor = session::actor(dir, session)?;
+    session::append(dir, session.clone(), actor, details)?;
+    Ok(())
 }
 
 /// Also for a file that nobody asked for. Then the rules say more. The caller
@@ -86,6 +133,7 @@ pub fn add_with(
                 path,
                 change: None,
                 skipped: None,
+                looked_at_again: false,
             });
         }
         (Some(_), Some(_)) => Change::Modified,
@@ -106,5 +154,6 @@ pub fn add_with(
         path,
         change: Some(change),
         skipped: now.skipped,
+        looked_at_again: false,
     })
 }
