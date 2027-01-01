@@ -1,7 +1,8 @@
 //! Starts sessions, and adds records to them.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use jiff::{Timestamp, Unit};
@@ -95,6 +96,20 @@ fn create(
 /// A hook of such a tool runs anew for every command, and often it only knows
 /// the ID that the tool itself uses.
 pub fn of_tool(
+    dir: &TropsDir,
+    workspace: Option<Name>,
+    tool: &str,
+    tool_session: &str,
+    parent: Option<&SessionId>,
+) -> Result<SessionId, SessionError> {
+    let id = find_or_start(dir, workspace, tool, tool_session, parent)?;
+    if let Some(parent) = parent {
+        note_started_from(dir, &id, parent);
+    }
+    Ok(id)
+}
+
+fn find_or_start(
     dir: &TropsDir,
     workspace: Option<Name>,
     tool: &str,
@@ -201,14 +216,61 @@ pub fn append(
     actor: Actor,
     details: Details,
 ) -> Result<RecordId, SessionError> {
+    let (log, entry) = new_entry(dir, id, now(), actor, details)?;
+    Ok(log.append(entry)?)
+}
+
+/// The same for a change that another session has recorded already, with the
+/// time from there.
+pub(crate) fn append_earlier(
+    dir: &TropsDir,
+    id: SessionId,
+    time: Timestamp,
+    actor: Actor,
+    details: Details,
+) -> Result<RecordId, SessionError> {
+    let (log, entry) = new_entry(dir, id, time, actor, details)?;
+    Ok(log.append_earlier(entry)?)
+}
+
+fn new_entry(
+    dir: &TropsDir,
+    id: SessionId,
+    time: Timestamp,
+    actor: Actor,
+    details: Details,
+) -> Result<(SessionLog, Entry), SessionError> {
     let tags = tags::current(dir, &id).map_err(|error| SessionError::Tags(error.to_string()))?;
-    let log = SessionLog::open(dir.live_log(&id), id);
-    Ok(log.append(Entry {
-        time: now(),
+    let entry = Entry {
+        time,
         actor,
         tags,
         details,
-    })?)
+    };
+    Ok((SessionLog::open(dir.live_log(&id), id), entry))
+}
+
+/// Notes that the session works inside of another one. The log only says where
+/// the session of an AI was started first, but it can go on in another shell,
+/// and a person can open a shell in a shell. Without the note, more is recorded
+/// than needed, so a problem here stops nothing.
+pub fn note_started_from(dir: &TropsDir, id: &SessionId, parent: &SessionId) {
+    if id == parent || started_from(dir, id).contains(parent) {
+        return;
+    }
+    let path = dir.started_from(id);
+    let place = path.parent().expect("it is in the trops directory");
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true).mode(0o600);
+    let _ = fs::create_dir_all(place)
+        .and_then(|()| options.open(&path))
+        .and_then(|mut file| file.write_all(format!("{parent}\n").as_bytes()));
+}
+
+/// The sessions that `note_started_from` has noted.
+pub(crate) fn started_from(dir: &TropsDir, id: &SessionId) -> Vec<SessionId> {
+    let text = fs::read_to_string(dir.started_from(id)).unwrap_or_default();
+    text.lines().filter_map(|line| line.parse().ok()).collect()
 }
 
 /// The current time. Milliseconds tell what came first in several sessions.

@@ -1,9 +1,11 @@
 //! Writes rows for use in other places: Markdown and JSON.
 
+use std::collections::HashMap;
+
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
-use crate::record::{Details, FileChange, Output, Record};
+use crate::record::{Details, FileChange, Output, Record, RecordId};
 use crate::table::{File, clean, differs, has_users, name, needs_hosts, what};
 use crate::view::Row;
 
@@ -67,9 +69,11 @@ fn code(text: &str) -> String {
 
 /// One record on each line, in the format of the logs. A command is followed
 /// by the files that it changed and the output that was kept. `diff` and `text`
-/// can add what they contain.
+/// can add what they contain. `also` has the commands that a change was recorded
+/// with, apart from that of the record.
 pub fn json<E: From<serde_json::Error>>(
     rows: &[Row],
+    also: &HashMap<&RecordId, Vec<&RecordId>>,
     diff: impl Fn(&FileChange) -> Result<Option<String>, E>,
     text: impl Fn(&Output) -> Result<Option<String>, E>,
 ) -> Result<String, E> {
@@ -79,6 +83,8 @@ pub fn json<E: From<serde_json::Error>>(
         record: &'a Record,
         host: &'a str,
         workspace: &'a Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        also: Option<&'a Vec<&'a RecordId>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         diff: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,6 +107,7 @@ pub fn json<E: From<serde_json::Error>>(
                 record: &record,
                 host: &row.session.host,
                 workspace: &row.session.workspace,
+                also: also.get(&record.id),
                 diff: match &record.details {
                     Details::File(file) => diff(file)?,
                     _ => None,

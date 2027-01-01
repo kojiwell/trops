@@ -171,6 +171,11 @@ impl TropsDir {
         self.0.join(format!("state/tools/{key}"))
     }
 
+    /// The sessions that this one was started from, if they are on this host.
+    pub fn started_from(&self, session: &SessionId) -> PathBuf {
+        self.0.join(format!("state/started-from/{session}"))
+    }
+
     /// The plugin for Claude Code that was in use last.
     pub fn plugin(&self) -> PathBuf {
         self.0.join("state/plugin.json")

@@ -12,6 +12,10 @@ const GAP: usize = 2;
 const WIDE: usize = 80;
 /// Before a file that is shown below its command.
 const INDENT: &str = "  ";
+/// A command such as `git switch` can change hundreds of files that it does not
+/// name. If there are more of them than this, only some are shown.
+const MANY: usize = 10;
+const SOME: usize = 5;
 /// A column that has to be cut keeps at least this much.
 pub(crate) const NARROW: usize = 12;
 
@@ -121,10 +125,8 @@ pub fn table(rows: &[Row], style: &Style) -> String {
         .map(|(h, c)| widest(h, c) + GAP)
         .sum();
     let commands: Vec<String> = rows.iter().map(|row| clean(&what(row))).collect();
-    let files: Vec<Vec<File>> = rows
-        .iter()
-        .map(|row| row.files.iter().map(|(_, file)| File::new(file)).collect())
-        .collect();
+    let shown: Vec<(Vec<File>, usize)> = rows.iter().map(files_to_show).collect();
+    let (files, left_out): (Vec<Vec<File>>, Vec<usize>) = shown.into_iter().unzip();
     let has_files = files.iter().any(|files| !files.is_empty());
     let space = style
         .width
@@ -163,7 +165,14 @@ pub fn table(rows: &[Row], style: &Style) -> String {
     line(&heads, last_head);
     for (index, files) in files.iter().enumerate() {
         let row: Vec<&str> = cells.iter().map(|column| column[index].as_str()).collect();
-        let mut files = files.iter().map(|file| file.show(file_width));
+        let more = left_out[index];
+        let more = (more > 0).then(|| {
+            let id = &rows[index].record.id;
+            let text = format!("and {more} more files: trops show {id}");
+            cut_end(&text, file_width)
+        });
+        let files = files.iter().map(|file| file.show(file_width));
+        let mut files = files.chain(more);
         let first = if is_beside { files.next() } else { None };
         line(&row, &first.unwrap_or_default());
         for file in files {
@@ -179,6 +188,24 @@ pub fn table(rows: &[Row], style: &Style) -> String {
         }
     }
     text
+}
+
+/// Not all of them if there are many that the command does not name. Also how
+/// many are left out.
+fn files_to_show(row: &Row) -> (Vec<File>, usize) {
+    let all = row.files.iter().map(|(_, file)| *file);
+    let during = all.clone().filter(|file| file.found.is_some()).count();
+    let mut shown = if during > MANY { SOME } else { during };
+    let left_out = during - shown;
+    let files = all.filter(|file| {
+        if file.found.is_none() {
+            return true;
+        }
+        let is_shown = shown > 0;
+        shown = shown.saturating_sub(1);
+        is_shown
+    });
+    (files.map(File::new).collect(), left_out)
 }
 
 /// A person, or the name of the AI tool.
