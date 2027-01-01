@@ -11,4 +11,8 @@ build-dir = "build"
 create-missing = false
 
 [output.html]
+# With the colors of the front page.
 additional-css = ["theme/book.css"]
+additional-js = ["theme/front-page.js"]
+default-theme = "light"
+preferred-dark-theme = "navy"
