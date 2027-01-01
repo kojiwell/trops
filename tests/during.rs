@@ -547,6 +547,9 @@ const SECOND_AI: &[&str] = &[
     "second",
 ];
 
+/// The time since the command started, however slow the computer is.
+const LONG: &str = "600000";
+
 #[test]
 fn two_commands_at_the_same_time_share_a_change() {
     for last in [AI, SECOND_AI] {
@@ -613,13 +616,13 @@ fn several_changes_while_several_commands_run() {
     work.start(AI, "sh a.sh");
     work.start(SECOND_AI, "sh b.sh");
     work.write("f", "2");
-    work.end_after(AI, "sh a.sh", "500");
+    work.end_after(AI, "sh a.sh", LONG);
     work.start(AI, "sh c.sh");
     work.write("f", "3");
     work.end_after(AI, "sh c.sh", "1");
     // Nobody else sees this one.
     work.write("f", "4");
-    work.end_after(SECOND_AI, "sh b.sh", "1000");
+    work.end_after(SECOND_AI, "sh b.sh", LONG);
     let mut changes = work.changes();
     changes.sort();
     assert_eq!(
@@ -650,7 +653,7 @@ fn a_change_that_only_one_of_them_saw_is_not_lost() {
     work.start(SECOND_AI, "sh b.sh");
     work.write("f", "3");
     work.end_after(SECOND_AI, "sh b.sh", "5");
-    work.end_after(AI, "sh a.sh", "500");
+    work.end_after(AI, "sh a.sh", LONG);
     let mut changes = work.changes();
     changes.sort();
     assert_eq!(
@@ -673,8 +676,9 @@ fn a_change_that_only_one_of_them_saw_is_not_lost() {
     wait();
     work.start(SECOND_AI, "sh d.sh");
     work.write("f", "5");
-    work.end_after(AI, "sh c.sh", "500");
-    work.end_after(SECOND_AI, "sh d.sh", "5");
+    // It had waited for a permission, so it ran for a shorter time.
+    work.end_after(AI, "sh c.sh", "1");
+    work.end_after(SECOND_AI, "sh d.sh", LONG);
     let changes = work.changes();
     assert!(
         changes.contains(&"sh c.sh | f: 3 -> 5".to_owned()),
@@ -697,16 +701,16 @@ fn a_change_with_the_name_of_the_file_is_left_out() {
     work.start(AI, "sh x.sh >f");
     work.write("f", "2");
     work.end_after(AI, "sh x.sh >f", "5");
-    work.end_after(SECOND_AI, "make", "500");
+    work.end_after(SECOND_AI, "make", LONG);
     assert_eq!(work.changes(), [] as [&str; 0]);
 
     // If it ends last, both have the change, but it is one.
     work.start(SECOND_AI, "make");
     work.start(AI, "sh x.sh >f");
     work.write("f", "3");
-    work.end_after(SECOND_AI, "make", "500");
+    work.end_after(SECOND_AI, "make", LONG);
     work.write("f", "4");
-    work.end_after(AI, "sh x.sh >f", "500");
+    work.end_after(AI, "sh x.sh >f", LONG);
     assert_eq!(work.changes(), ["make | f: 2 -> 3"]);
     let out = work.history("f");
     assert!(!out.contains("outside trops"), "{out}");

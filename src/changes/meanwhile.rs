@@ -159,6 +159,7 @@ impl<'a> Meanwhile<'a> {
         let Some(steps) = self.steps.get(path) else {
             return Vec::new();
         };
+        let recorded = state_of(self.dir, newest, path);
         let (start, skip) = match seen {
             Some(seen) => {
                 let is_first = steps[0].before == seen;
@@ -168,18 +169,20 @@ impl<'a> Meanwhile<'a> {
                 (seen, skip)
             }
             None => {
-                let start = state_of(self.dir, newest, path);
+                let start = recorded.clone();
                 (start.unwrap_or_else(|| steps[0].before.clone()), 0)
             }
         };
-        pieces(start, &steps[skip..], self.noted)
+        pieces(start, recorded, &steps[skip..], self.noted)
     }
 }
 
 /// Goes through the steps, from what the file was when the command started.
-fn pieces(mut now: State, steps: &[Step], noted: Timestamp) -> Vec<Piece> {
+/// `recorded` is its newest record at that time.
+fn pieces(mut now: State, recorded: Option<State>, steps: &[Step], noted: Timestamp) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let mut known = HashSet::from([now.clone()]);
+    known.extend(recorded);
     for step in steps {
         let mut add = |time, before: &State, after: &State| {
             pieces.push(Piece {
@@ -325,6 +328,11 @@ mod tests {
 
     /// Each step is such as `10 1>2 from 5`. One with `no` is left out.
     fn check(start: &str, steps: &[&str], expected: &[&str]) {
+        // `2(1)` is 2, while 1 was recorded.
+        let (start, recorded) = match start.split_once('(') {
+            Some((start, recorded)) => (start, Some(state(recorded.trim_end_matches(')')))),
+            None => (start, None),
+        };
         let steps = steps.iter().map(|step| {
             let words: Vec<&str> = step.split(' ').collect();
             let (before, after) = words[1].split_once('>').unwrap();
@@ -343,7 +351,7 @@ mod tests {
             let blob = state.as_ref().and_then(|state| state.blob.clone());
             blob.unwrap_or_else(|| "-".to_owned())
         };
-        let found: Vec<String> = pieces(state(start), &steps, time(0))
+        let found: Vec<String> = pieces(state(start), recorded, &steps, time(0))
             .iter()
             .map(|piece| {
                 let ms = piece.time.as_millisecond() - time(0).as_millisecond();
@@ -380,5 +388,7 @@ mod tests {
         check("2", &["10 1>3 from -5"], &["10 2>3"]);
         check("2", &["10 1>3"], &["10 2>3"]);
         check("2", &["10 1>3 no from -5"], &[]);
+        // It had looked at the file first, but waited before it ran.
+        check("2(1)", &["10 1>3 from 5"], &["10 2>3"]);
     }
 }
