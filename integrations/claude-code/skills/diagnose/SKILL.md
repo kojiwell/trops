@@ -43,6 +43,7 @@ trops show <id>                                                          # one c
 
 - **An earlier run that worked** is the best start: the cause is probably among the changes between the two. Search for the command without `trops capture --`. If there is none, begin with the files that the error names, or that the program reads.
 - Only look at the records of the host where it failed, and at commands that work on that host from elsewhere, such as `ssh host2 '…'`.
+- "Modified during the command" says when a file changed, and not that this command did it.
 - A change just before the problem is only a suspect. Say how it leads to this error, or mark it as a guess.
 - If a message on the error output says that earlier rows are missing, you have read only a part. Read more, or say so.
 

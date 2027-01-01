@@ -13,7 +13,7 @@ use common::repo::{Stopper, copy_of, run, shared, snapshot, text};
 use common::{Host, SHELLS};
 use serde_json::{Value, json};
 use trops::config::TropsDir;
-use trops::files::Stat;
+use trops::files::{FoundFile, Stat};
 use trops::history;
 use trops::record::{FileState, RecordId, SessionId, Skipped};
 use trops::recorded_files::{LIMIT, Recorded, RecordedFiles};
@@ -527,29 +527,62 @@ fn a_list_that_cannot_be_kept_stops_nothing() {
     assert!(!half.exists());
 }
 
+/// What is at the path now, with the content ID instead of the content.
+fn look(path: &str, skipped: Option<Skipped>) -> FoundFile {
+    let content = fs::read(path).unwrap();
+    let metadata = fs::metadata(path).unwrap();
+    FoundFile {
+        stat: Stat::of(path.as_ref()).unwrap(),
+        state: FileState {
+            blob: None,
+            owner: "user1".into(),
+            group: "user1".into(),
+            mode: format!("{:04o}", metadata.permissions().mode() & 0o7777),
+        },
+        skipped,
+        hash: Some(trops::git::blob_id(&content)),
+        content: None,
+    }
+}
+
 #[test]
 fn what_was_compared_is_remembered_until_the_next_record() {
     let setup = Setup::new();
     let path = setup.write("f", "1");
-    setup.append(&setup.session, 2, &path, json!({}));
+    let state = json!({"blob": trops::git::blob_id(b"1"), "owner": "user1", "group": "user1", "mode": "0644"});
+    setup.append(&setup.session, 2, &path, json!({"after": state}));
     let remember = || {
         let mut files = setup.load();
-        files.remember_unchanged(&path, Stat::of(path.as_ref()).unwrap());
-        files.remember_unchanged("/unknown", Stat::of(path.as_ref()).unwrap());
+        let found = look(&path, None);
+        let is_known = files.remember(&path, &found);
+        assert!(!files.remember("/unknown", &found));
         files.keep().unwrap();
-        setup.list()
+        (is_known, setup.list().remove(&path).unwrap())
     };
+    let wait = || std::thread::sleep(Duration::from_millis(40));
     // It could change once more at the same moment.
+    fs::write(&path, "1").unwrap();
+    let (is_known, file) = remember();
+    assert!(!is_known && file.stat.is_none() && file.differs.is_none());
+    wait();
+    let (is_known, file) = remember();
+    assert!(is_known && file.differs.is_none());
+    assert_eq!(file.stat, Stat::of(path.as_ref()));
+
+    // A difference is remembered next to what was recorded.
+    let recorded = file.stat;
     fs::write(&path, "2").unwrap();
-    assert_eq!(remember()[&path].stat, None);
-    std::thread::sleep(Duration::from_millis(40));
-    let list = remember();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[&path].stat, Stat::of(path.as_ref()));
+    wait();
+    let (is_known, file) = remember();
+    assert!(is_known);
+    assert_eq!(file.stat, recorded);
+    assert_eq!(file.differs.unwrap().hash, Some(trops::git::blob_id(b"2")));
+
     setup.append(&setup.session, 3, "/g", json!({}));
-    assert_eq!(setup.list()[&path].stat, Stat::of(path.as_ref()));
+    assert!(setup.list()[&path].stat.is_some());
     setup.append(&setup.session, 4, &path, json!({}));
-    assert_eq!(setup.list()[&path].stat, None);
+    let file = &setup.list()[&path];
+    assert!(file.stat.is_none() && file.differs.is_none());
 }
 
 #[test]

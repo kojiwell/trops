@@ -149,15 +149,16 @@ function __trops_off {
         __trops_tags_file __trops_after_ssh TROPS_SESSION LC_TROPS
 }
 
-# Keeps the files that a line names, as they are before it runs. A failure is
-# reported after the command, by __trops_record.
+# Keeps what trops compares after the line has run: the files that it names, and
+# those that were recorded before. A failure is reported after the command, by
+# __trops_record.
 function __trops_before {
-    # The same rule is in src/command_line.rs.
+    # These change nothing. The names are from src/command_line.rs.
     case "$1" in
-        *[[:space:]\>]*|fg|%*) ;;
-        # The first call also tells trops that this shell records its lines.
-        # `trops capture` asks for that, and it may be in a script.
-        *) [ -z "${__trops_is_known-}" ] || return ;;
+        ''|@HARMLESS@)
+            # The first call also tells trops that this shell records its lines.
+            # `trops capture` asks for that, and it may be in a script.
+            [ -z "${__trops_is_known-}" ] || return ;;
     esac
     printf '%s' "$1" | "$__trops_program" before-shell \
         --session "$__trops_session" --cwd "$2" --shell "$$" >/dev/null 2>&1

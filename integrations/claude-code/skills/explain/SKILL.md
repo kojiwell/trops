@@ -45,7 +45,7 @@ For one record, also look at what came before and after it in its session, with 
    - Take apart what is packed: scripts in quotes for `ssh` or `sh -c`, pipes, loops, `&&` and `||`.
    - Shorten long text with `…`, but never leave out a part that changes something. Do not correct or improve the command.
    - Say that the block is for reading, and not for running, if you have shortened it.
-3. **What it changed:** files, services, other hosts. Then what it did not touch yet, if someone could think that it did. The changed files in `trops show` are only those that trops found on the host where it recorded.
+3. **What it changed:** files, services, other hosts. Then what it did not touch yet, if someone could think that it did. The changed files in `trops show` are only those that trops found on the host where it recorded. "Modified during the command" means that the command did not name the file, so do not say that it made the change unless its text shows that.
 4. **Worth knowing,** only if there is something: what cannot be undone, and what the exit code hides. For example, `set -e` does not stop at a failure in the middle of a pipe, and `|| true` hides one.
 
 A short, clear command needs one or two sentences, and not all of this.

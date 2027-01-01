@@ -65,7 +65,7 @@ If trops is on in a shell, a login with a plain `ssh host2` turns trops on there
 trops looks at the files that a command line names, before the command starts and after it ends. If a file is different, it stores both versions and writes a `file` record.
 
 - **Which files:** the words of the line, with quotes, variables, `~`, `{a,b}`, `*` and `>` read as the shell does. With `cp`, `mv` and similar commands, the files in the target directory are included. New files, deleted files, and changes to the owner or mode alone are recorded too.
-- **Which files are not found:** those that the line does not name, such as files changed inside a script, or by `make` or `git pull`. Files that are opened inside an editor are found if [the editor reports them](../editors.md). Directories are not searched, and folders such as `/etc` are not watched. Record such a file with `trops add <file>`.
+- **Which files are not found:** those that the line does not name, such as new files that a script, `make` or `git pull` creates. If trops has recorded such a file before, [it finds the change](#recorded-files-that-a-line-does-not-name-decided). Files that are opened inside an editor are found if [the editor reports them](../editors.md). Directories are not searched, and folders such as `/etc` are not watched. Record such a file with `trops add <file>`.
 - **Commands that only read**, such as `cat`, `less` and `tail`, are not checked. Otherwise a growing log would look as if `tail -f` had changed it.
 - **Files that only root can read** are read with `sudo -n`, which never asks for a password, and only when the command itself was started with `sudo`. If that fails, the file is recorded without its content. This happens before the first `sudo` in a while, because no password has been given yet. It also happens if root cannot run trops, because the program is in a closed home directory [on NFS](../sharing-records.md#what-to-watch-out-for). The shell then says so once. The settings for what is left out are read by the user and passed on, so root does not need `TROPS_DIR`. If even the directory is closed, trops cannot tell that a file was there, so it says that the file was modified.
 - **Binary files** are recorded [without their content](#binary-files), unless the settings allow it.
@@ -76,16 +76,41 @@ trops looks at the files that a command line names, before the command starts an
 
 ### Recorded files that a line does not name (Decided)
 
-> **Not built yet.** Only [the list of recorded files](log-format.md#the-list-of-recorded-files) is there. The work is described in [issue #242](https://github.com/kojiwell/trops/issues/242).
+A script, `make` or `git pull` changes files that the line does not name. So trops also looks at the files that it has already recorded, before and after each command, and records a change as "modified during the command". It does not say "by", because someone else may have made the change.
 
-A script, `make` or `git pull` changes files that the line does not name. trops will also look at the files that it has already recorded, before and after each command, and record a change as "modified during the command". It does not say "by", because someone else may have made the change.
+```text
+2026-12-24 10:05  k7m2q9x4-3  c2e94f0  modified during the command  ./deploy.sh
+```
 
-- **On by default,** with a setting to turn it off.
-- **All recorded files, up to 1,000,** the ones that changed last first. trops says so when the limit is reached.
+- **Which commands:** those of a person in zsh and bash, those of an AI through the hook, and those that `trops capture` records. Lines of one word count too, such as `make`. Commands that only read, such as `ls` and `grep`, are left out.
+- **Only recorded files:** a new file that a script creates is not found. Record it once with `trops add <file>`.
+- **How it compares:** by the size, the times and the inode. trops only reads a file if one of them is different.
+- **A change from before the command** is not counted for it. If a file is already different from its last record, trops compares with what the file was at that moment, and the earlier change stays `(changed outside trops)`. For this, it keeps one copy of the file below `state/`, and does not read it again before each command.
+- **No change is recorded twice:** if the newest record of the file has the state that the file has now, there is nothing to add. This is so for the edits of an AI that was started with the command, and for files that an editor reports.
+- **All recorded files, up to 1,000,** the ones that changed last first. `trops status` says so when there are more.
 - **Files on a network disk are skipped** by default, because looking at many files can be slow there.
+- **The same rules about content:** secret files, binary files, large files and the 20 MB of one command are treated as if the line named them. Files below a directory of `trops no-content` are not looked at. trops never uses `sudo` for this.
+- **A problem stops nothing:** if the files cannot be compared, the command and the files that it names are recorded as usual, without a message.
 - **In the log,** such a record has the field `"found":"during"`. Older versions ignore it, and show the change like any other one of the command.
-- **Time:** at most 10 ms more for each command, with 1,000 files on a local disk.
-- **Files that change all the time,** such as a log: after five commands in a row, trops stops looking at the file. It starts again when a command names it, or with `trops add <file>`.
+- **Time:** at most 10 ms more for each command, with 1,000 files on a local disk. Once after an update, a deletion or a change of the settings, all logs and files are read again, which can take about a second, or several with thousands of logs.
+- **A shell from before the update** does not ask trops before a line of one word. Changes of such lines are found after the shell was opened again.
+
+To change this, edit `config.toml`:
+
+```toml
+[recorded_files]
+check = true
+on_network_disks = false
+```
+
+- **`check = false`** turns it off. Files that a line names are still recorded. `trops status` says that it is off.
+- **`on_network_disks = true`** also looks at files on network disks.
+- Versions up to 1.0.0-alpha.20 do not know these settings, and refuse a `config.toml` with them.
+
+> **Not built yet** ([issue #242](https://github.com/kojiwell/trops/issues/242)):
+>
+> - **Commands at the same time:** if two sessions run commands at once, the one that ends first gets a change, whoever made it.
+> - **Files that change all the time,** such as a log: after five commands in a row, trops will stop looking at the file. It starts again when a command names it, or with `trops add <file>`.
 
 ## The full set
 
@@ -217,7 +242,7 @@ In `trops log`, a note has a row of its own that starts with `(note)`. `trops sh
 
 ## Recording a file now
 
-`trops add` is for changes that trops cannot find by itself, for example those made by a script. Run it before and after the script to get a diff.
+`trops add` is for changes that trops cannot find by itself, for example new files that a script creates. A file that was added once is then [looked at around each command](#recorded-files-that-a-line-does-not-name-decided).
 
 - It compares the file with the version that was last recorded in the same workspace, and records the change. The diff can therefore show changes that others made in between.
 - A file that has not changed is not recorded again. A file that is gone is recorded as deleted.
@@ -776,6 +801,7 @@ SSH:       a login turns trops on there, with the same tags
 - `SSH from` is added after [a login with SSH](#after-a-login-with-ssh) that turned trops on. It is the session on the other host.
 - `Sync` says first whether the sync is `automatic` or `manual`. `trops setup --sync` changes this. `trops log --unsent` lists the records to send.
 - `Sync` says `a deletion to send` if only [deleted records](#deleting-records) are left to send.
+- `Files` is added if [some recorded files are not looked at](#recorded-files-that-a-line-does-not-name-decided) around each command, with the reason.
 - `Sending` is added until [the first send](sharing.md#before-the-first-send-decided) to this repository and branch was allowed.
 - `Failed` is added if the last sync did not work, with the reason. A password in the address is masked.
 - Without a shared repository, `Shared` says so, and `Branch` and `Sync` are left out.

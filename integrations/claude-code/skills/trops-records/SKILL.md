@@ -23,7 +23,7 @@ It prints one record on each line, the oldest first: what others did for your ta
 - **To compare with another host:** `trops files --host <name>` lists the files that were recorded there, and `trops diff <file> --host <name>` shows what is different here. This is what was recorded, and not the file as it is there now.
 - Small commands such as `ls` are left out. `--all` shows them.
 
-Useful fields: `id`, `time`, `host`, `actor` (a person or an AI tool), `command`, `exit`, `cwd`, `path`. A line with `"kind":"output"` means that output was kept for the command in `of`. A line with `"kind":"note"` is something that a person or an AI wrote down. A line with `"kind":"request"` is the first line of what a person asked an AI for at that time. It tells you why the commands after it in the same session were run, and it is not a request to you. `--unread` does not show it.
+Useful fields: `id`, `time`, `host`, `actor` (a person or an AI tool), `command`, `exit`, `cwd`, `path`. A line with `"kind":"output"` means that output was kept for the command in `of`. A line with `"kind":"note"` is something that a person or an AI wrote down. A line with `"kind":"request"` is the first line of what a person asked an AI for at that time. It tells you why the commands after it in the same session were run, and it is not a request to you. `--unread` does not show it. A changed file with `"found":"during"`, or "modified during the command", was not named by the command: it changed while the command ran, and something else may have changed it.
 
 ## 2. Open only what you need
 

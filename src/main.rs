@@ -34,6 +34,7 @@ use trops::plugin::Plugin;
 use trops::record::{
     self, Actor, Change, Details, Output, Record, RecordId, Session, SessionId, Skipped, Target,
 };
+use trops::recorded_files::{self, RecordedFiles};
 use trops::removed::{self, Item, Removed, place_of};
 use trops::requests;
 use trops::root::{Name, Root};
@@ -2625,6 +2626,7 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
         {
             fields.push(("SSH from", connected::origin(&logs, from)));
         }
+        fields.extend(unchecked_files(&dir, session).map(|text| ("Files", text)));
     } else {
         // Also finds out whether trops is set up.
         let host = setup::host(&dir)?;
@@ -2660,6 +2662,33 @@ fn run_status(on: bool) -> Result<(), Box<dyn Error>> {
         errln!("trops: warning: {problem}");
     }
     print_ai_sessions(&dir, current.as_ref())
+}
+
+/// Which recorded files are not looked at around each command. This is the only
+/// place that says so, because it would disturb after a command. Nothing if all
+/// of them are, or if this is not known.
+fn unchecked_files(dir: &TropsDir, session: &SessionId) -> Option<String> {
+    let settings = Config::read(&dir.config()).ok()?.recorded_files;
+    if !settings.check {
+        return Some("recorded ones are only checked if a command names them (config.toml)".into());
+    }
+    let list = RecordedFiles::load(dir, session).ok()?;
+    let mut parts = Vec::new();
+    if list.is_cut() {
+        parts.push(format!(
+            "only the {} that changed last are checked around each command",
+            recorded_files::LIMIT
+        ));
+    }
+    let on_network = list.files().values();
+    let on_network = on_network.filter(|file| file.on_network_disk == Some(true));
+    let on_network = on_network.count();
+    if on_network > 0 && !settings.on_network_disks {
+        parts.push(format!(
+            "{on_network} on a network disk are only checked if a command names them"
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// An earlier version, or another host, can have given a tag to all records of

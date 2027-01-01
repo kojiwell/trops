@@ -145,14 +145,14 @@ trops show 5
 | `trops capture -- <command>` | Run a command and keep its output. `trops show <record> --output` shows it |
 | `trops capture --last` | Keep the output of the last command afterwards. Works inside tmux |
 | `trops note '<text>'` | Add a note to this session |
-| `trops add <file>` | Record a file now, for example after a script changed it |
+| `trops add <file>` | Record a file now, for example after a script created it |
 | `trops remove <ID>` | Delete a command with its kept output, a note, or the words of a request. It asks first. [What is gone afterwards](docs/book/src/deleting-records.md) depends on whether it was sent |
 | `trops remove <path>` | Delete the records of a file, or of all files below a directory, and stop recording them. It asks first; `--dry-run` only shows what would be deleted, and `--keep-records` keeps the earlier records |
 | `trops no-content add <directory>` | Record which files change below it, but not their content. For example for source code. `trops no-content list` shows the directories. Those for temporary files, such as `/tmp`, are [on it by default](docs/book/src/design/commands.md#temporary-files) |
 
 `trops <command> --help` explains the options. Some things to know:
 
-- trops finds changes in the files that are **named on the command line**. For files that a script changes, use `trops add` before and after it, without `sudo`.
+- trops finds changes in the files that are **named on the command line**. Files that it has recorded before are also found when a script changes them. For a new file that a script creates, use `trops add`, without `sudo`.
 - A file that you open **inside an editor** is not on the command line either. For Vim, [one line of setup](docs/book/src/editors.md) records these files too.
 - A line that your shell keeps out of its history is not recorded. In many setups, this is a line that starts with a space.
 - Secrets are masked by their form. A password that is typed as a plain argument is not recognized.

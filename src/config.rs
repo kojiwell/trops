@@ -222,6 +222,8 @@ pub struct Config {
     #[serde(default)]
     pub binary_files: binary_files::Settings,
     #[serde(default)]
+    pub recorded_files: RecordedFileSettings,
+    #[serde(default)]
     pub output: OutputSettings,
     #[serde(default)]
     pub sync: SyncSettings,
@@ -229,6 +231,25 @@ pub struct Config {
     pub tags: TagSettings,
     #[serde(default)]
     pub requests: RequestSettings,
+}
+
+/// About files that were recorded before, and that a command does not name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RecordedFileSettings {
+    /// Look at them before and after each command.
+    pub check: bool,
+    /// Also at those on a network disk.
+    pub on_network_disks: bool,
+}
+
+impl Default for RecordedFileSettings {
+    fn default() -> Self {
+        Self {
+            check: true,
+            on_network_disks: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -395,6 +416,14 @@ allow = []
 # [binary_files]
 # without_content = true
 # allow = []
+
+# Files that were recorded before are looked at around each command, also if it
+# does not name them, to find what a script changes. Not on network disks, where
+# this can be slow. To change this, remove the # in front of the three lines.
+# Versions up to 1.0.0-alpha.20 do not know them.
+# [recorded_files]
+# check = true
+# on_network_disks = false
 
 [output]
 # How much of one captured output is kept. A longer one loses its middle.

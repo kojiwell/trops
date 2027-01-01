@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::command_line;
 use crate::git;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -27,7 +28,9 @@ fn template(shell: Shell) -> String {
         Shell::Zsh => include_str!("shell/zsh.sh"),
         Shell::Bash => include_str!("shell/bash.sh"),
     };
-    include_str!("shell/common.sh").replace("@HOOKS@", hooks)
+    include_str!("shell/common.sh")
+        .replace("@HOOKS@", hooks)
+        .replace("@HARMLESS@", &command_line::harmless_pattern())
 }
 
 /// Made from the content, so it stays the same if an update does not change the

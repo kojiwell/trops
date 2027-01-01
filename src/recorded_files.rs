@@ -19,9 +19,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::TropsDir;
 use crate::deletion;
-use crate::files::{self, Stat};
+use crate::files::{self, FoundFile, Stat, stat_as_list};
 use crate::git;
 use crate::history::Log;
+use crate::network_disk;
 use crate::record::{Details, FileChange, FileState, Record, RecordId, SessionId, Skipped};
 use crate::removed::{Removed, RemovedError};
 use crate::root::Root;
@@ -33,7 +34,7 @@ use crate::versions;
 pub const LIMIT: usize = 1_000;
 
 /// Changes with the meaning of the fields below.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// A log that nobody has written to for this long is only looked at now and
 /// then. There can be thousands of them, and on a network disk each look takes
@@ -47,8 +48,9 @@ const WORTH_KEEPING: u64 = 64 * 1024;
 /// How much of what was read is compared, to see that a log has only grown.
 const END: u64 = 256;
 
-/// A file can change again without another time if this is too short.
-const CLOCK_STEP: Duration = Duration::from_millis(20);
+/// A copy that the list does not need any more may still be wanted by a command
+/// that runs. What is kept for a command goes away after the same time.
+const COPY_KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecordedFilesError {
@@ -72,8 +74,26 @@ pub struct Recorded {
     pub skipped: Option<Skipped>,
     /// While the file has these values, it is as it was recorded. Nothing if
     /// nobody has compared it since then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "stat_as_list"
+    )]
     pub stat: Option<Stat>,
+    /// It was recorded after the list was made, so with the settings of now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_new: bool,
+    /// The content ID at that time, if `state` has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    /// The file as it was found since then, if it was different. There is a copy
+    /// of its content, so that it is not read again before each command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub differs: Option<Box<FoundFile>>,
+    /// Nothing if nobody has looked yet. Then the disk is not asked again, which
+    /// would take time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_network_disk: Option<bool>,
 }
 
 impl Recorded {
@@ -89,7 +109,31 @@ impl Recorded {
             state: file.after.clone()?,
             skipped: file.skipped.clone(),
             stat: None,
+            is_new: false,
+            hash: None,
+            differs: None,
+            on_network_disk: None,
         })
+    }
+
+    /// Whether the file is as it was recorded, as far as anyone can tell. Without
+    /// content IDs, that is the size and the time.
+    pub fn is_same(&self, file: &FoundFile) -> bool {
+        let state = FileState {
+            blob: None,
+            ..self.state.clone()
+        };
+        let same_content = match (self.content_id(), file.content_id()) {
+            (Some(recorded), Some(now)) => *recorded == now,
+            _ => self.stat.as_ref().is_none_or(|stat| {
+                stat.size == file.stat.size && stat.modified == file.stat.modified
+            }),
+        };
+        state == file.state && same_content
+    }
+
+    pub(crate) fn content_id(&self) -> Option<&String> {
+        self.state.blob.as_ref().or(self.hash.as_ref())
     }
 
     fn order(&self) -> (Timestamp, String, u64) {
@@ -104,7 +148,8 @@ fn order(time: Timestamp, id: &RecordId) -> (Timestamp, String, u64) {
 /// How far a log was read.
 #[derive(Debug, Serialize, Deserialize)]
 struct Seen {
-    stat: Stat,
+    #[serde(with = "stat_as_list")]
+    stat: Option<Stat>,
     /// Up to the end of the last whole line.
     read: u64,
     /// The hash of the last bytes before that.
@@ -118,9 +163,12 @@ struct Seen {
 struct List {
     format: u32,
     root: Root,
-    /// Of the lists of what was removed and deleted. An older version may have
-    /// changed them.
-    removals: [Option<Stat>; 2],
+    /// Of the lists of what was removed and deleted, which an older version may
+    /// have changed, and of the settings that say what is recorded.
+    settings: [Option<Stat>; 5],
+    /// Of the directory of the logs, if all of them are below. While it stays the
+    /// same, there is no new log.
+    live: Option<Stat>,
     /// Since 1970, when all logs were looked at.
     looked_at_all: Duration,
     logs: BTreeMap<String, Seen>,
@@ -138,6 +186,8 @@ pub struct RecordedFiles {
     /// Without it, the list cannot be kept: someone is deleting records, and
     /// they could come back with it.
     recording: Option<File>,
+    /// Which disks are on the network, by their number.
+    disks: HashMap<u64, bool>,
 }
 
 /// The list does not fit the logs any more.
@@ -150,30 +200,39 @@ impl RecordedFiles {
         // Not waiting, because this runs before a command.
         let recording = deletion::try_recording(dir).ok();
         let path = dir.recorded_files().join(format!("{}.json", root.folder()));
-        let removals = [dir.removed(), dir.deleted()].map(|path| Stat::of(&path));
+        let settings = [
+            dir.removed(),
+            dir.deleted(),
+            dir.no_content(),
+            dir.content_kept(),
+            dir.config(),
+        ];
+        let settings = settings.map(|path| Stat::of(&path));
         let removed = Removed::load(dir)?;
-        let logs = names(&dir.live())?;
-
+        // First, so that a log that is added from now on makes a difference.
+        let live = Stat::of(&dir.live()).filter(|stat| !stat.is_recent());
         // A list that cannot be read is as good as none.
         let known = fs::read(&path)
             .ok()
             .and_then(|json| serde_json::from_slice::<List>(&json).ok())
-            .filter(|list| list.format == FORMAT && list.root == root && list.removals == removals);
+            .filter(|list| list.format == FORMAT && list.root == root && list.settings == settings);
         if let Some(mut list) = known
-            && let Ok(is_worth_keeping) = list.catch_up(dir, &logs, session, &removed)?
+            && let Ok(is_worth_keeping) = list.catch_up(dir, live.clone(), session, &removed)?
         {
             return Ok(Self {
                 path,
                 list,
                 is_worth_keeping,
                 recording,
+                disks: HashMap::new(),
             });
         }
         Ok(Self {
             path,
-            list: List::new(dir, root, removals, &logs, &removed)?,
+            list: List::new(dir, root, settings, live, &removed)?,
             is_worth_keeping: true,
             recording,
+            disks: HashMap::new(),
         })
     }
 
@@ -188,24 +247,63 @@ impl RecordedFiles {
         self.list.is_cut
     }
 
-    /// Remembers that the file is as it was recorded while it has these values.
-    /// Ignored if it changed just now, because it could change once more without
-    /// other values.
-    pub fn remember_unchanged(&mut self, path: &str, stat: Stat) {
-        let (seconds, nanoseconds) = stat.changed;
-        let changed = Duration::new(
-            seconds.try_into().unwrap_or(0),
-            nanoseconds.try_into().unwrap_or(0),
-        );
-        if changed + CLOCK_STEP >= now() {
-            return;
+    /// Remembers what was found at the path, until the file has other values.
+    /// Returns whether it can be trusted. If the file changed just now, it could
+    /// change once more without other values.
+    pub fn remember(&mut self, path: &str, found: &FoundFile) -> bool {
+        let Some(file) = self.list.files.get_mut(path) else {
+            return false;
+        };
+        if found.stat.is_recent() {
+            return false;
         }
-        if let Some(file) = self.list.files.get_mut(path)
-            && file.stat.as_ref() != Some(&stat)
-        {
-            file.stat = Some(stat);
+        if file.is_same(found) {
+            file.hash = match file.state.blob {
+                Some(_) => None,
+                None => found.content_id(),
+            };
+            file.stat = Some(found.stat.clone());
+            file.differs = None;
+        } else {
+            file.differs = Some(Box::new(FoundFile {
+                content: None,
+                hash: found.content_id(),
+                ..found.clone()
+            }));
+        }
+        self.is_worth_keeping = true;
+        true
+    }
+
+    /// Whether the file is on a network disk. The disk is only asked once.
+    pub(crate) fn is_on_network_disk(&mut self, path: &str, stat: &Stat) -> bool {
+        let known = self.list.files.get(path).and_then(|f| f.on_network_disk);
+        if let Some(known) = known {
+            return known;
+        }
+        let disks = &mut self.disks;
+        let is_on_network = *disks
+            .entry(stat.device())
+            .or_insert_with(|| network_disk::has(Path::new(path)));
+        if let Some(file) = self.list.files.get_mut(path) {
+            file.on_network_disk = Some(is_on_network);
             self.is_worth_keeping = true;
         }
+        is_on_network
+    }
+
+    /// Keeps the content of a file that is not as it was recorded, until the
+    /// command that is about to run has ended.
+    pub(crate) fn keep_copy(&self, dir: &TropsDir, content: &[u8]) -> io::Result<()> {
+        if self.recording.is_none() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let copies = copies(dir);
+        create_private(&copies)?;
+        let place = copies.join(git::blob_id(content));
+        let new = place.with_extension(format!("{}.new", std::process::id()));
+        files::write_private(&new, content)?;
+        fs::rename(&new, place)
     }
 
     /// Writes the list down, if that saves work the next time. Nothing is lost
@@ -216,8 +314,7 @@ impl RecordedFiles {
         }
         let place = self.path.parent().expect("it is in the trops directory");
         let write = || {
-            let mut create = fs::DirBuilder::new();
-            create.recursive(true).mode(0o700).create(place)?;
+            create_private(place)?;
             let mut options = OpenOptions::new();
             options.create(true).append(true).mode(0o600);
             let lock = options.open(place.join("lock"))?;
@@ -227,10 +324,54 @@ impl RecordedFiles {
             let json = serde_json::to_vec(&self.list).expect("its keys are texts");
             let new = self.path.with_extension("new");
             files::write_private(&new, &json)?;
-            fs::rename(&new, &self.path)
+            fs::rename(&new, &self.path)?;
+            self.remove_old_copies(place)
         };
         write().map_err(io_error(&self.path))
     }
+
+    /// Those that another workspace still needs are made again.
+    fn remove_old_copies(&self, place: &Path) -> io::Result<()> {
+        let entries = match fs::read_dir(place.join(COPIES)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        let differs = self.list.files.values().filter_map(|f| f.differs.as_ref());
+        let needed: HashSet<&str> = differs.filter_map(|file| file.hash.as_deref()).collect();
+        for entry in entries.flatten() {
+            let age = entry.metadata().and_then(|found| found.modified());
+            let age = age.ok().and_then(|time| time.elapsed().ok());
+            let is_needed = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| needed.contains(n));
+            if !is_needed && age.is_some_and(|age| age > COPY_KEPT_FOR) {
+                // Someone else may be doing the same.
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        Ok(())
+    }
+}
+
+const COPIES: &str = "copies";
+
+fn copies(dir: &TropsDir) -> PathBuf {
+    dir.recorded_files().join(COPIES)
+}
+
+/// The content that `keep_copy` has kept. Nothing if it is gone.
+pub(crate) fn copy(dir: &TropsDir, hash: &str) -> Option<Vec<u8>> {
+    fs::read(copies(dir).join(hash)).ok()
+}
+
+pub(crate) fn has_copy(dir: &TropsDir, hash: &str) -> bool {
+    copies(dir).join(hash).exists()
+}
+
+fn create_private(path: &Path) -> io::Result<()> {
+    let mut create = fs::DirBuilder::new();
+    create.recursive(true).mode(0o700).create(path)
 }
 
 /// Deletes the lists of all workspaces, because they can name what is deleted
@@ -247,23 +388,28 @@ impl List {
     fn new(
         dir: &TropsDir,
         root: Root,
-        removals: [Option<Stat>; 2],
-        names: &HashSet<String>,
+        settings: [Option<Stat>; 5],
+        live: Option<Stat>,
         removed: &Removed,
     ) -> Result<Self, RecordedFilesError> {
         let mut list = Self {
             format: FORMAT,
             root,
-            removals,
+            settings,
+            live: None,
             looked_at_all: now(),
             logs: BTreeMap::new(),
             files: HashMap::new(),
             is_cut: false,
         };
         let mut logs = Vec::new();
-        for name in names {
-            logs.extend(list.start(dir, name)?);
+        let mut is_complete = true;
+        for name in names(&dir.live())? {
+            logs.extend(list.start(dir, &name)?);
+            is_complete &= list.logs.contains_key(&name);
         }
+        // One that is only being created is missing.
+        list.live = live.filter(|_| is_complete);
         for (path, entry) in versions::last_of_each(&logs, &list.root) {
             list.set(path, Recorded::new(entry.record, entry.file), removed);
         }
@@ -286,7 +432,7 @@ impl List {
         };
         let is_own = versions::is_of(&log, &self.root);
         let seen = Seen {
-            stat,
+            stat: Some(stat),
             read: text.len() as u64,
             end: hash_of_end(&text),
             is_own,
@@ -300,12 +446,18 @@ impl List {
     fn catch_up(
         &mut self,
         dir: &TropsDir,
-        names: &HashSet<String>,
+        live: Option<Stat>,
         session: &SessionId,
         removed: &Removed,
     ) -> Result<Result<bool, Outdated>, RecordedFilesError> {
-        if self.logs.keys().any(|name| !names.contains(name)) {
-            return Ok(Err(Outdated));
+        let is_same_directory = live.is_some() && live == self.live;
+        let mut new = Vec::new();
+        if !is_same_directory {
+            let names = names(&dir.live())?;
+            if self.logs.keys().any(|name| !names.contains(name)) {
+                return Ok(Err(Outdated));
+            }
+            new.extend(names.into_iter().filter(|n| !self.logs.contains_key(n)));
         }
         let now = now();
         let session = session.to_string();
@@ -315,20 +467,27 @@ impl List {
         if all {
             self.looked_at_all = now;
         }
-        let mut is_worth_keeping = all;
+        let mut is_worth_keeping = all || !new.is_empty();
         let mut added = Vec::new();
         let mut bytes = 0;
-        for name in names {
-            let Some(seen) = self.logs.get_mut(name) else {
-                added.extend(
-                    self.start(dir, name)?
-                        .into_iter()
-                        .flat_map(|log| log.records),
-                );
-                is_worth_keeping = true;
-                continue;
+        let mut is_complete = true;
+        for name in &new {
+            added.extend(
+                self.start(dir, name)?
+                    .into_iter()
+                    .flat_map(|log| log.records),
+            );
+            is_complete &= self.logs.contains_key(name);
+        }
+        if !is_same_directory {
+            self.live = live.filter(|_| is_complete);
+            is_worth_keeping |= self.live.is_some();
+        }
+        for (name, seen) in &mut self.logs {
+            let Some(known) = &seen.stat else {
+                return Ok(Err(Outdated));
             };
-            let modified = Duration::from_secs(seen.stat.modified.0.try_into().unwrap_or(0));
+            let modified = Duration::from_secs(known.modified.0.try_into().unwrap_or(0));
             let is_idle = modified + IDLE_AFTER < now;
             if !seen.is_own || (is_idle && !all && *name != session) {
                 continue;
@@ -337,7 +496,7 @@ impl List {
             let Some(stat) = Stat::of(&path) else {
                 return Ok(Err(Outdated));
             };
-            if stat == seen.stat {
+            if stat == *known {
                 continue;
             }
             let Some(text) = seen.read_on(&path, &stat) else {
@@ -346,7 +505,7 @@ impl List {
             bytes += text.len() as u64;
             // The others then look at it again, too.
             is_worth_keeping |= is_idle;
-            seen.stat = stat;
+            seen.stat = Some(stat);
             added.extend(session_log::parse(&text).records);
         }
         added.sort_by_key(|record| order(record.time, &record.id));
@@ -359,7 +518,11 @@ impl List {
                 .get(&file.path)
                 .is_none_or(|known| known.order() < order(record.time, &record.id));
             if is_newer {
-                self.set(&file.path, Recorded::new(record, file), removed);
+                let recorded = Recorded::new(record, file).map(|file| Recorded {
+                    is_new: true,
+                    ..file
+                });
+                self.set(&file.path, recorded, removed);
                 is_worth_keeping = true;
             }
         }
@@ -393,7 +556,8 @@ impl List {
 impl Seen {
     /// The whole lines that were added. Nothing if the log has not only grown.
     fn read_on(&mut self, path: &Path, stat: &Stat) -> Option<Vec<u8>> {
-        if stat.size <= self.stat.size || !stat.is_same_file(&self.stat) {
+        let before = self.stat.as_ref()?;
+        if stat.size <= before.size || !stat.is_same_file(before) {
             return None;
         }
         let known = self.read.min(END);

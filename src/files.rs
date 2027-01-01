@@ -5,6 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -47,7 +48,7 @@ pub enum Found {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundFile {
     pub stat: Stat,
-    /// Without a content ID, because nothing is stored yet.
+    /// Without a content ID, unless this version is stored already.
     pub state: FileState,
     /// Why there is no content.
     pub skipped: Option<Skipped>,
@@ -68,7 +69,7 @@ pub struct Rules {
 }
 
 /// If nothing in here changed, the file did not change.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Stat {
     device: u64,
     inode: u64,
@@ -94,9 +95,56 @@ impl Stat {
         (self.device, self.inode) == (other.device, other.inode)
     }
 
+    /// Whether it changed just now. It could then change once more without
+    /// having other values.
+    pub(crate) fn is_recent(&self) -> bool {
+        const CLOCK_STEP: Duration = Duration::from_millis(20);
+
+        let (seconds, nanoseconds) = self.changed;
+        let changed = Duration::new(
+            seconds.try_into().unwrap_or(0),
+            nanoseconds.try_into().unwrap_or(0),
+        );
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        changed + CLOCK_STEP >= now.unwrap_or_default()
+    }
+
+    pub(crate) fn device(&self) -> u64 {
+        self.device
+    }
+
     /// Reads only the information about the file, not its content.
     pub fn of(path: &Path) -> Option<Self> {
         fs::metadata(path).ok().map(|found| Self::new(&found))
+    }
+}
+
+/// Writes a `Stat` as a list of numbers. Names would take most of the time to
+/// read a file with very many of them.
+pub(crate) mod stat_as_list {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::Stat;
+
+    type List = (u64, u64, u64, (i64, i64), (i64, i64));
+
+    pub fn serialize<S: Serializer>(stat: &Option<Stat>, to: S) -> Result<S::Ok, S::Error> {
+        let list = stat.as_ref().map(|stat| -> List {
+            let (modified, changed) = (stat.modified, stat.changed);
+            (stat.device, stat.inode, stat.size, modified, changed)
+        });
+        list.serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Stat>, D::Error> {
+        let list = Option::<List>::deserialize(from)?;
+        Ok(list.map(|(device, inode, size, modified, changed)| Stat {
+            device,
+            inode,
+            size,
+            modified,
+            changed,
+        }))
     }
 }
 
@@ -172,6 +220,29 @@ pub fn look(path: &Path, rules: &Rules) -> io::Result<Found> {
         content: Some(content),
         hash: None,
     })))
+}
+
+/// The file, if it is exactly as in this state. This needs no rules, which take
+/// time to make. It is only for content that the rules of now have let through.
+pub(crate) fn look_if_same(path: &Path, recorded: &FileState) -> Option<FoundFile> {
+    if !fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let (metadata, content) = read(path).ok()?;
+    let blob = Some(git::blob_id(&content));
+    let now = state(&metadata);
+    let is_same = *recorded
+        == FileState {
+            blob: blob.clone(),
+            ..now.clone()
+        };
+    is_same.then(|| FoundFile {
+        stat: Stat::new(&metadata),
+        state: now,
+        skipped: None,
+        content: None,
+        hash: blob,
+    })
 }
 
 /// A file as it was at one moment, with its content in the repository.
@@ -299,10 +370,20 @@ pub(crate) fn place_below_files(path: &Path) -> PathBuf {
 }
 
 impl FoundFile {
+    /// The content ID that the file would have, if its content could be read.
+    pub(crate) fn content_id(&self) -> Option<String> {
+        let content = self.content.as_deref();
+        self.hash.clone().or_else(|| content.map(git::blob_id))
+    }
+
     /// The state for a record. It has a content ID if there is content.
     pub fn state_with_blob(&self) -> FileState {
         FileState {
-            blob: self.content.as_deref().map(git::blob_id),
+            blob: self
+                .content
+                .as_deref()
+                .map(git::blob_id)
+                .or_else(|| self.state.blob.clone()),
             ..self.state.clone()
         }
     }

@@ -661,7 +661,7 @@ pub fn details(
 
 /// Such as `modified, 0644 -> 0600`.
 fn change(file: &FileChange) -> String {
-    let mut text = file.change.to_string();
+    let mut text = file.what();
     if let Some(skipped) = &file.skipped {
         text += &reason(skipped);
     }

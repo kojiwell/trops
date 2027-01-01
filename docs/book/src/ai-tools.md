@@ -147,7 +147,7 @@ An AI must not decide what leaves this host. When it runs `trops sync` before a 
 
 - A command in the background is recorded when it starts, with the exit code 0. Files that it changes later are not found.
 - If Claude Code does not say the exit code of a failed command, trops records 1, or 130 if it was interrupted.
-- Files that a script changes are not found, as in your own shell.
+- New files that a script creates are not found, as in your own shell. Files that were recorded before are.
 
 ## Another AI tool
 

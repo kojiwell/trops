@@ -74,6 +74,9 @@ const ONLY_READ: &[&str] = &[
     "zless",
 ];
 
+/// These change no file, although they do more than read.
+const QUIET: &[&str] = &["alias", "exit", "export", "jobs", "unset"];
+
 /// These start the program that follows them.
 const PREFIXES: &[&str] = &["command", "env", "exec", "nice", "nohup", "sudo", "time"];
 
@@ -99,10 +102,52 @@ pub fn is_small(line: &str) -> bool {
         })
 }
 
-/// Most lines without a space or `>` name no file, so the shell setup does not
-/// even ask for them. The same rule is in `src/shell/common.sh`.
+/// Most lines without a space or `>` name no file.
 pub fn may_name_files(line: &str) -> bool {
     continues_a_job(line) || line.contains(|c: char| c.is_whitespace() || c == '>')
+}
+
+/// Whether something in the line may change files that it does not name, as a
+/// script does.
+pub fn may_change_more(line: &str) -> bool {
+    // These run commands that are not looked at here.
+    if ["$(", "`", "<(", ">("]
+        .iter()
+        .any(|sign| line.contains(sign))
+    {
+        return true;
+    }
+    split(line, &|name| Some(format!("${name}")))
+        .iter()
+        .any(|words| {
+            let words = words.iter().filter(|word| word.role == Role::Argument);
+            let words: Vec<String> = words.map(|word| text(&word.letters)).collect();
+            let words: Vec<&str> = words
+                .iter()
+                .map(String::as_str)
+                .skip_while(|word| is_assignment(word))
+                .collect();
+            let mut words = without_capture(&words).iter().filter(|word| {
+                !PREFIXES.contains(word) && !word.starts_with('-') && !is_assignment(word)
+            });
+            words.next().is_some_and(|program| {
+                let name = program.rsplit('/').next().unwrap_or(program);
+                !harmless().any(|harmless| harmless == name)
+            })
+        })
+}
+
+/// The names of programs that change no file which is not named.
+fn harmless() -> impl Iterator<Item = &'static str> {
+    [ONLY_READ, SMALL, QUIET].into_iter().flatten().copied()
+}
+
+/// The same names as a pattern for `case` in a shell, so that it does not have
+/// to start trops for them. In quotes, because some can be aliases.
+pub(crate) fn harmless_pattern() -> String {
+    let names = harmless().filter(|name| name.chars().all(char::is_alphanumeric));
+    let names: std::collections::BTreeSet<_> = names.map(|name| format!("'{name}'")).collect();
+    names.into_iter().collect::<Vec<_>>().join("|")
 }
 
 /// Whether the line goes on with a program that was stopped with Ctrl-Z.

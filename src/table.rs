@@ -264,7 +264,7 @@ pub(crate) struct File {
 
 impl File {
     pub fn new(file: &FileChange) -> Self {
-        let mut about = file.change.to_string();
+        let mut about = file.what();
         if let Some(skipped) = &file.skipped {
             about.push_str(&reason(skipped));
         }

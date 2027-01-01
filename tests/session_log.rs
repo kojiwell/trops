@@ -82,6 +82,7 @@ fn every_kind_is_written_and_read_back() {
         })),
         entry(Details::File(FileChange {
             of: Some("k7m2q9x4-2".parse().unwrap()),
+            found: None,
             cwd: None,
             path: "/etc/hosts".into(),
             change: Change::Modified,
@@ -91,6 +92,7 @@ fn every_kind_is_written_and_read_back() {
         })),
         entry(Details::File(FileChange {
             of: None,
+            found: None,
             cwd: Some("/home/user1".into()),
             path: "/etc/shadow".into(),
             change: Change::Created,
