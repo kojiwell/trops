@@ -2,7 +2,9 @@
 
 trops records the commands you run and the files you change, without you having to think about it. You can then look back at what was done, when, on which host, and for which task.
 
-trops is for handing over work, working together and looking back. It is not made for audits or for watching people: you decide when it records, and what you share.
+trops is for sharing what you know with people and AI agents that you trust: to hand over work, to explain it, to work together, and to look back.
+
+It is not for audits, or for watching people and AI agents. The records are only as honest as those who make them, and everyone can change or delete their own. So do not use them as proof of what someone did or did not do.
 
 This book describes trops for macOS and Linux, a from-scratch redesign of [trops-legacy](https://github.com/kojiwell/trops-legacy).
 
