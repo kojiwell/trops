@@ -38,6 +38,8 @@ pub struct Lines {
     pub rows: Vec<(String, String)>,
     /// What a search should find too, although it is not shown.
     pub more: Vec<String>,
+    /// To find the same row again when the records are read once more.
+    pub ids: Vec<String>,
 }
 
 pub fn lines_to_choose(rows: &[Row], style: &Style) -> Lines {
@@ -68,6 +70,7 @@ pub fn lines_to_choose(rows: &[Row], style: &Style) -> Lines {
         head: line(&heads, head),
         rows: shown.collect(),
         more: rows.iter().map(more).collect(),
+        ids: rows.iter().map(|row| row.record.id.to_string()).collect(),
     }
 }
 

@@ -1,5 +1,6 @@
 //! `trops log -i`: choose a record in the list, and see its details.
 
+use std::collections::{HashMap, HashSet};
 use std::io;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -9,7 +10,8 @@ use crate::passed_on::changes_direction;
 use crate::table::{Lines, NARROW, cut_start};
 use crate::terminal::{Event, Key, Terminal, end_by};
 
-const LIST_KEYS: &str = "↑↓ choose   Enter details   / search   q quit";
+const LIST_KEYS: &str = "↑↓ choose   Enter details   / search   r reload   q quit";
+const UNREAD_KEYS: &str = "↑↓ choose   Enter details   / search   q quit";
 const DETAILS_KEYS: &str = "↑↓ scroll   q back";
 const REVERSE: &str = "\x1b[7m";
 const PLAIN: &str = "\x1b[0m";
@@ -17,42 +19,80 @@ const PLAIN: &str = "\x1b[0m";
 const COLOURS: [&str; 3] = ["\x1b[31m", "\x1b[32m", "\x1b[36m"];
 const TAB: usize = 8;
 
-/// Shows the list until the user leaves it. `details` is asked only for a row
-/// that the user opens.
-///
-/// A signal such as that of Ctrl-C ends the program, with the terminal as before.
-pub fn browse(
-    lines: Lines,
-    from_first: bool,
-    colours: bool,
-    details: impl Fn(usize) -> String,
-) -> io::Result<()> {
-    let mut terminal = Terminal::new()?;
-    let mut list = List::new(lines, from_first);
-    let mut open: Option<Details> = None;
-    loop {
-        let (width, height) = terminal.size();
-        let lines = match &mut open {
-            Some(details) => details.draw(width, height),
-            None => list.draw(width, height, colours),
+/// Why the list is not shown any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    Quit,
+    /// The user wants to see the records as they are now. The screen stays as it
+    /// is until `show` is called again.
+    Reload,
+}
+
+/// The list on the whole screen. It stays open while the records are read again.
+pub struct Browser {
+    /// What is unread starts with the oldest row. It cannot be read again, because
+    /// it would not be clear which rows count as read.
+    is_unread: bool,
+    open: Option<(Terminal, List)>,
+}
+
+impl Browser {
+    pub fn new(is_unread: bool) -> Self {
+        Self {
+            is_unread,
+            open: None,
+        }
+    }
+
+    /// Gives the terminal back, so that something else can be written.
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+
+    /// Shows the list until the user leaves it. `details` is asked only for a row
+    /// that the user opens.
+    ///
+    /// A signal such as that of Ctrl-C ends the program, with the terminal as
+    /// before.
+    pub fn show(
+        &mut self,
+        lines: Lines,
+        colours: bool,
+        details: impl Fn(usize) -> String,
+    ) -> io::Result<Left> {
+        let (mut terminal, mut list) = match self.open.take() {
+            Some((terminal, list)) => (terminal, list.reloaded(lines)),
+            None => (Terminal::new()?, List::new(lines, self.is_unread)),
         };
-        terminal.draw(&lines)?;
-        let key = match terminal.wait_for_event()? {
-            Event::Key(key) => key,
-            Event::Redraw => continue,
-            Event::Signal(signal) => end_by(signal),
-        };
-        match &mut open {
-            Some(details) => {
-                if details.press(key) {
-                    open = None;
+        let mut open: Option<Details> = None;
+        loop {
+            let (width, height) = terminal.size();
+            let lines = match &mut open {
+                Some(details) => details.draw(width, height),
+                None => list.draw(width, height, colours),
+            };
+            terminal.draw(&lines)?;
+            let key = match terminal.wait_for_event()? {
+                Event::Key(key) => key,
+                Event::Redraw => continue,
+                Event::Signal(signal) => end_by(signal),
+            };
+            match &mut open {
+                Some(details) => {
+                    if details.press(key) {
+                        open = None;
+                    }
                 }
+                None => match list.press(key) {
+                    Pressed::Stay => {}
+                    Pressed::Open(row) => open = Some(Details::new(details(row))),
+                    Pressed::Quit => return Ok(Left::Quit),
+                    Pressed::Reload => {
+                        self.open = Some((terminal, list));
+                        return Ok(Left::Reload);
+                    }
+                },
             }
-            None => match list.press(key) {
-                Pressed::Stay => {}
-                Pressed::Open(row) => open = Some(Details::new(details(row))),
-                Pressed::Quit => return Ok(()),
-            },
         }
     }
 }
@@ -61,10 +101,14 @@ enum Pressed {
     Stay,
     Open(usize),
     Quit,
+    Reload,
 }
 
 struct List {
     lines: Lines,
+    is_unread: bool,
+    /// What the last reload has found, until the next key.
+    news: Option<String>,
     /// For the search, in small letters. Made when it is used first.
     texts: Vec<String>,
     search: String,
@@ -82,10 +126,12 @@ struct List {
 }
 
 impl List {
-    fn new(lines: Lines, from_first: bool) -> Self {
+    fn new(lines: Lines, is_unread: bool) -> Self {
         let last = lines.rows.len().saturating_sub(1);
-        let chosen = if from_first { 0 } else { last };
+        let chosen = if is_unread { 0 } else { last };
         Self {
+            is_unread,
+            news: None,
             texts: Vec::new(),
             search: String::new(),
             is_typing: false,
@@ -98,7 +144,46 @@ impl List {
         }
     }
 
+    /// The same list with the records as they are now.
+    fn reloaded(self, lines: Lines) -> Self {
+        let was_newest = self.chosen + 1 >= self.lines.ids.len()
+            || (!self.found.is_empty() && self.place + 1 == self.found.len());
+        // How far down on the screen the marked row is.
+        let line = self.place.saturating_sub(self.top);
+        let before: HashSet<&String> = self.lines.ids.iter().collect();
+        let new: Vec<usize> = (0..lines.ids.len())
+            .filter(|row| !before.contains(&lines.ids[*row]))
+            .collect();
+        let rows: HashMap<&String, usize> = lines.ids.iter().zip(0..).collect();
+        // It can be gone, and then it is the one before it.
+        let until = (self.chosen + 1).min(self.lines.ids.len());
+        let same = self.lines.ids[..until].iter().rev();
+        let chosen = same.filter_map(|id| rows.get(id)).next().copied();
+
+        let mut list = Self::new(lines, self.is_unread);
+        list.chosen = chosen.unwrap_or(0);
+        list.page = self.page;
+        list.change_search(|search| search.clone_from(&self.search));
+        if was_newest {
+            list.go_to(usize::MAX);
+        }
+        list.top = list.place.saturating_sub(line);
+        let fitting = new.iter().filter(|row| list.found.contains(row)).count();
+        list.news = Some(match new.len() {
+            0 => "nothing new".to_owned(),
+            count => {
+                let rows = if count == 1 { "row" } else { "rows" };
+                match fitting == count {
+                    true => format!("{count} new {rows}"),
+                    false => format!("{count} new {rows}, {fitting} with this text"),
+                }
+            }
+        });
+        list
+    }
+
     fn press(&mut self, key: Key) -> Pressed {
+        self.news = None;
         if self.is_typing {
             match key {
                 Key::Char(c) => self.change_search(|search| search.push(c)),
@@ -118,6 +203,7 @@ impl List {
         }
         match key {
             Key::Char('q') => return Pressed::Quit,
+            Key::Char('r') if !self.is_unread => return Pressed::Reload,
             Key::Char('/') => self.is_typing = true,
             Key::Esc => self.end_search(),
             Key::Enter if !self.found.is_empty() => {
@@ -210,11 +296,18 @@ impl List {
                 0 => "0".to_owned(),
                 found => format!("{} of {found}", self.place + 1),
             };
-            let keys = match (self.is_typing, self.search.is_empty()) {
-                (true, _) => format!("/{}_   Enter keep   Esc clear", self.search),
-                (false, true) => LIST_KEYS.to_owned(),
-                (false, false) => format!("/{}   Esc clear   {LIST_KEYS}", self.search),
+            let list_keys = match self.is_unread {
+                true => UNREAD_KEYS,
+                false => LIST_KEYS,
             };
+            let mut keys = match (self.is_typing, self.search.is_empty()) {
+                (true, _) => format!("/{}_   Enter keep   Esc clear", self.search),
+                (false, true) => list_keys.to_owned(),
+                (false, false) => format!("/{}   Esc clear   {list_keys}", self.search),
+            };
+            if let Some(news) = &self.news {
+                keys = format!("{news}   {keys}");
+            }
             lines.push(foot(&keys, &place, width));
         }
         lines
@@ -417,16 +510,20 @@ fn without_tabs(line: &str) -> String {
 mod tests {
     use super::*;
 
-    fn list(rows: &[&str]) -> List {
-        let lines = Lines {
+    fn lines(rows: &[&str]) -> Lines {
+        Lines {
             head: "COMMAND".to_owned(),
             rows: rows
                 .iter()
                 .map(|row| ((*row).to_owned(), String::new()))
                 .collect(),
             more: vec!["app#12".to_owned(); rows.len()],
-        };
-        List::new(lines, false)
+            ids: rows.iter().map(|row| (*row).to_owned()).collect(),
+        }
+    }
+
+    fn list(rows: &[&str]) -> List {
+        List::new(lines(rows), false)
     }
 
     fn type_text(list: &mut List, text: &str) {
@@ -493,6 +590,63 @@ mod tests {
         // What is not in a column is found too.
         type_text(&mut list, "/app#12");
         assert_eq!(list.found.len(), 4);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_chosen_row_and_the_search() {
+        let marked = |list: &mut List| {
+            let rows = list.draw(70, 5, false);
+            let marked = rows.iter().find(|row| row.starts_with("> ")).cloned();
+            (marked.unwrap_or_default(), rows[4].clone())
+        };
+        let check = |list: &mut List, row: &str, foot: &str| {
+            let (marked, shown) = marked(list);
+            assert_eq!(marked, row);
+            assert!(shown.starts_with(foot), "{shown}");
+        };
+        // The newest row is followed.
+        let mut one = list(&["a", "b"]);
+        assert!(matches!(one.press(Key::Char('r')), Pressed::Reload));
+        let mut one = one.reloaded(lines(&["a", "b", "c", "d"]));
+        check(&mut one, "> d", "2 new rows   ↑↓ choose");
+        // Another one stays, at the same place of the screen.
+        one.press(Key::Up);
+        check(&mut one, "> c", LIST_KEYS);
+        let screen = one.draw(70, 5, false)[1..4].to_vec();
+        let mut one = one.reloaded(lines(&["a", "b", "c", "d", "e", "f", "g"]));
+        assert_eq!(one.draw(70, 5, false)[1..4], screen);
+        check(&mut one, "> c", "3 new rows ");
+        let mut one = one.reloaded(lines(&["a", "b", "c", "d", "e", "f", "g"]));
+        check(&mut one, "> c", "nothing new ");
+        // With a limit, the first ones go away. If it is gone, it is the one
+        // before it, or the first one.
+        let mut one = one.reloaded(lines(&["b", "d", "e", "f", "g", "h"]));
+        check(&mut one, "> b", "1 new row ");
+        let mut one = one.reloaded(lines(&["f", "g", "h"]));
+        check(&mut one, "> f", "nothing new ");
+
+        let mut one = list(&["vi a", "ls", "vi b", "pwd"]);
+        type_text(&mut one, "/vi r");
+        assert_eq!(one.search, "vi r");
+        one.press(Key::Ctrl('u'));
+        type_text(&mut one, "vi");
+        one.press(Key::Enter);
+        one.press(Key::Up);
+        let mut one = one.reloaded(lines(&["vi a", "ls", "vi b", "pwd", "vi c", "ls 2"]));
+        check(&mut one, "> vi a", "2 new rows, 1 with this text   /vi ");
+        assert_eq!(one.found, [0, 2, 4]);
+        // The newest one that fits.
+        one.press(Key::End);
+        let mut one = one.reloaded(lines(&["vi a", "vi c", "vi d", "ls 3"]));
+        check(&mut one, "> vi d", "2 new rows, 1 with this text ");
+        let mut one = one.reloaded(lines(&["ls"]));
+        check(&mut one, "", "1 new row, 0 with this text ");
+        one.reloaded(lines(&["vi e"])).press(Key::Enter);
+
+        // What is unread is not read again.
+        let mut unread = List::new(lines(&["a", "b"]), true);
+        assert!(matches!(unread.press(Key::Char('r')), Pressed::Stay));
+        check(&mut unread, "> a", UNREAD_KEYS);
     }
 
     #[test]

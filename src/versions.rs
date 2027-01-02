@@ -744,10 +744,13 @@ pub fn lines_to_choose<'h, 'a>(
         let who = who(&entry.record.actor);
         format!("{tags}\n{}\n{who}", entry.session.host)
     };
+    // A change can have a line for what happened before it.
+    let id = |step: &Step| format!("{} {}", step.entry().record.id, step.gap.is_some());
     let lines = Lines {
         head: line(&columns.heads),
         rows: rows.collect(),
         more: columns.steps.iter().map(more).collect(),
+        ids: columns.steps.iter().map(id).collect(),
     };
     (lines, columns.steps)
 }

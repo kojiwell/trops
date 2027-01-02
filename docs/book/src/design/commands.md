@@ -631,7 +631,7 @@ If an AI works on the task without its tag, `--tag` does not find that work. tro
 > 10:03:10  4   1     some-tool status
   10:04:12  5         systemctl restart some-tool
 
-↑↓ choose   Enter details   / search   q quit                             2 of 3
+↑↓ choose   Enter details   / search   r reload   q quit                  2 of 3
 ```
 
 | Key | In the list | In the details |
@@ -641,6 +641,7 @@ If an AI works on the task without its tag, `--tag` does not find that work. tro
 | Home, End, `g`, `G` | go to the first or last row | go to the start or end |
 | Enter | show the details | |
 | `/` | search; Enter keeps the result, and Esc ends the search | |
+| `r` | read the records again | |
 | `q` | end | go back to the list |
 | Esc | end the search | go back to the list |
 | Ctrl-C, Ctrl-Z | end at once, or stop until `fg` | the same |
@@ -649,8 +650,9 @@ If an AI works on the task without its tag, `--tag` does not find that work. tro
 - **The details** are what `trops show --output` shows, so an output that was kept is there too. They are only read when a row is opened.
 - **With a file,** such as `trops log -i /etc/hosts`, the list is [the history of this file](#the-history-of-a-file).
 - **The search** looks at everything in the row, also at what does not fit on the screen, and at the tags, the host and who did the work. Small and capital letters are the same.
+- **`r` shows what was recorded since then,** such as the work of an AI in another terminal. It uses the same options as at the start, and says what is new, such as `3 new rows`. The chosen row and the search stay. If the newest row was chosen, it is the newest one again, so `r` alone is enough to follow the work. Nothing is fetched from other hosts for it, and the list never changes by itself.
 - **It only shows records.** Tags cannot be changed here, and nothing can be deleted.
-- **With `--unread`,** the list starts at the oldest row. All rows count as read when it is closed with `q`, but not after Ctrl-C.
+- **With `--unread`,** the list starts at the oldest row. All rows count as read when it is closed with `q`, but not after Ctrl-C. `r` is not there, because it would not be clear which rows count as read.
 - **It needs a terminal** for the keyboard and the screen. Without one, or if `TERM` is `dumb`, there is an error. `--json` and `--markdown` cannot be used with it.
 - **The terminal is as before afterwards,** also after an error or a signal. What was on the screen comes back.
 - **Nothing in a record can control the terminal.** Control characters are shown, such as `^[`. Those that change the direction of a text are replaced.
