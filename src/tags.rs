@@ -1,6 +1,6 @@
 //! The tags of a session, and tags for earlier work.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -11,6 +11,7 @@ use crate::history::{self, Log};
 use crate::record::{Actor, Details, Record, RecordId, Request, SessionId, Tag, Target};
 use crate::session::{self, SessionError};
 use crate::session_log::{self, LogError};
+use crate::several::{Part, Range};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("not a valid tag: {0:?}. A tag has no spaces and no commas")]
@@ -60,6 +61,12 @@ pub enum TagError {
     NotTagged(Target, String),
     #[error("{0} has no tags")]
     Untagged(Target),
+    #[error("none of the records {0} has the tag {1}")]
+    NoneTagged(Range, String),
+    #[error("none of the records {0} has tags")]
+    AllUntagged(Range),
+    #[error("there is no work of its own in {0}, only what belongs to a command or to the session")]
+    NoWork(Range),
     #[error(transparent)]
     Log(#[from] LogError),
     #[error(transparent)]
@@ -279,9 +286,10 @@ pub enum Edit {
     Clear,
 }
 
-/// What was changed by `change`.
+/// What was changed for one record or session.
 #[derive(Debug)]
 pub struct Changed {
+    pub target: Target,
     /// Who worked in the session that was tagged, or that the record is in.
     pub actor: Actor,
     /// How many records the session had.
@@ -290,91 +298,275 @@ pub struct Changed {
     pub removed: Vec<String>,
 }
 
-/// Changes the tags of an earlier record or session. Nothing that was written
-/// is changed: a new record says what the tags belong to.
+/// What was done by `change`.
+#[derive(Debug)]
+pub struct Done {
+    pub changed: Vec<Changed>,
+    /// The tags to add.
+    pub wanted: Vec<String>,
+    /// How many records of a range had these tags already.
+    pub unchanged: usize,
+}
+
+/// The tags to add and to remove, without repeated ones.
+enum Names {
+    Change {
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    Clear,
+}
+
+/// A `tag` record that will be written.
+struct Plan<'a> {
+    target: Target,
+    log: &'a Log,
+    add: Vec<String>,
+    remove: Vec<String>,
+}
+
+/// Changes the tags of earlier records and sessions. Nothing that was written is
+/// changed: new records say what the tags belong to, one for each record or
+/// session, which older versions can read too. If one part is wrong, nothing is
+/// changed at all.
 ///
-/// A session can still be in use. The tags that are set there are then changed
-/// too, and the new record only covers what the session has up to now. So
-/// whoever works in it sees the tags, and can replace them for the next task.
+/// In a range, only those records change that need it. What is named alone has to
+/// have the tags that are taken off.
 pub fn change(
     dir: &TropsDir,
     session: Option<SessionId>,
-    target: Target,
+    parts: Vec<Part>,
     edit: Edit,
-) -> Result<Changed, TagError> {
+) -> Result<Done, TagError> {
+    let names = match edit {
+        Edit::Change { add, remove } => {
+            let (add, remove) = different(add, remove)?;
+            Names::Change { add, remove }
+        }
+        Edit::Clear => Names::Clear,
+    };
+    let logs = history::logs(dir)?;
+    let changes = Changes::new(&logs);
+    let mut plans: Vec<Plan> = Vec::new();
+    let mut seen: HashSet<Target> = HashSet::new();
+    let mut unchanged = 0;
+
+    // First, so that a range does not count them again.
+    let (alone, ranges): (Vec<_>, Vec<_>) = parts
+        .into_iter()
+        .partition(|part| matches!(part, Part::One(_)));
+    for part in alone.into_iter().chain(ranges) {
+        match part {
+            Part::One(target) => {
+                if seen.insert(target.clone()) {
+                    plans.push(plan_one(dir, &logs, &changes, target, &names)?);
+                }
+            }
+            Part::Range(range) => {
+                let (found, same) = plan_range(&logs, &changes, &range, &names)?;
+                plans.extend(
+                    found
+                        .into_iter()
+                        .filter(|plan| seen.insert(plan.target.clone())),
+                );
+                unchanged += same
+                    .into_iter()
+                    .filter(|id| seen.insert(Target::Record((*id).clone())))
+                    .count();
+            }
+        }
+    }
+    // Without a session of its own, a new record goes to the tagged one. Only
+    // the other host writes to a log from elsewhere.
+    let writer = match session {
+        Some(session) => {
+            let actor = session::actor(dir, &session)?;
+            Some((session, actor))
+        }
+        None => match plans.iter().find(|plan| plan.log.is_from_elsewhere) {
+            Some(plan) => return Err(TagError::Elsewhere(plan.target.clone())),
+            None => None,
+        },
+    };
+
+    let mut changed = Vec::new();
+    for plan in plans {
+        let owner = plan.log.id().clone();
+        let (session, actor) = writer.clone().unwrap_or((owner, Actor::Human));
+        changed.push(apply(dir, &changes, session, actor, plan)?);
+    }
+    Ok(Done {
+        changed,
+        wanted: match names {
+            Names::Change { add, .. } => add,
+            Names::Clear => Vec::new(),
+        },
+        unchanged,
+    })
+}
+
+fn plan_one<'a>(
+    dir: &TropsDir,
+    logs: &'a [Log],
+    changes: &Changes,
+    target: Target,
+    names: &Names,
+) -> Result<Plan<'a>, TagError> {
     let owner = match &target {
         Target::Session(id) => id,
         Target::Record(id) => &id.session,
     };
-    let logs = history::logs(dir)?;
-    let log = logs
-        .iter()
-        .find(|log| log.records[0].id.session == *owner)
-        .filter(|log| match &target {
-            Target::Session(_) => true,
-            Target::Record(id) => log.records.iter().any(|record| record.id == *id),
-        });
+    let is_there = |log: &&Log| match &target {
+        Target::Session(_) => true,
+        Target::Record(id) => log.records.iter().any(|record| record.id == *id),
+    };
+    let log = logs.iter().find(|log| log.id() == owner).filter(is_there);
     let Some(log) = log else {
         return Err(TagError::NotFound(target));
     };
-    // Without a session of its own, the new record goes to the tagged one.
-    let (session, actor) = match session {
-        Some(session) => {
-            let actor = session::actor(dir, &session)?;
-            (session, actor)
-        }
-        // Only the other host writes to that log.
-        None if log.is_from_elsewhere => return Err(TagError::Elsewhere(target)),
-        None => (owner.clone(), Actor::Human),
-    };
-
-    let changes = Changes::new(&logs);
-    // What is set on another host cannot be changed from here.
-    let in_use = match &target {
-        Target::Session(id) if !log.is_from_elsewhere => Some(id),
-        _ => None,
-    };
-    let set = match in_use {
-        Some(id) => current(dir, id)?,
-        None => Vec::new(),
-    };
-    let had = || {
+    let had = || -> Result<Vec<String>, TagError> {
+        let mut had = match in_use(&target, log) {
+            Some(id) => changes.tags_of_next(id, &current(dir, id)?),
+            None => match &target {
+                Target::Session(id) => changes.tags_of_next(id, &[]),
+                Target::Record(_) => Vec::new(),
+            },
+        };
         let records = log.records.iter().filter(|record| match &target {
             Target::Session(_) => true,
             Target::Record(id) => record.id == *id,
         });
-        let mut had = match &target {
-            Target::Session(id) => changes.tags_of_next(id, &set),
-            Target::Record(_) => Vec::new(),
-        };
-        for tag in tags_of_all(&changes, records) {
-            if !had.contains(&tag) {
-                had.push(tag);
-            }
-        }
-        had
+        add_missing(&mut had, &tags_of_all(changes, records));
+        Ok(had)
     };
-    let (add, remove) = match edit {
-        Edit::Change { add, remove } => {
-            let (add, remove) = different(add, remove)?;
+    let (add, remove) = match names {
+        Names::Change { add, remove } => {
             if !remove.is_empty() {
-                let had = had();
+                let had = had()?;
                 if let Some(tag) = remove.iter().find(|tag| !had.contains(tag)) {
                     return Err(TagError::NotTagged(target, tag.clone()));
                 }
             }
-            (add, remove)
+            (add.clone(), remove.clone())
         }
-        Edit::Clear => match had() {
+        Names::Clear => match had()? {
             had if had.is_empty() => return Err(TagError::Untagged(target)),
             had => (Vec::new(), had),
         },
     };
-    let cancels = changes.adding(&target, &remove);
+    Ok(Plan {
+        target,
+        log,
+        add,
+        remove,
+    })
+}
 
-    let through = match in_use {
+/// Also returns the records that have all of the tags to add already.
+fn plan_range<'a>(
+    logs: &'a [Log],
+    changes: &Changes,
+    range: &Range,
+    names: &Names,
+) -> Result<(Vec<Plan<'a>>, Vec<&'a RecordId>), TagError> {
+    let log = logs.iter().find(|log| *log.id() == range.session);
+    let ids: HashSet<&RecordId> = log
+        .into_iter()
+        .flat_map(|log| &log.records)
+        .map(|record| &record.id)
+        .collect();
+    // A number in between can be missing, because its record was deleted. But a
+    // wrong end is most likely a mistake.
+    let missing = range.ends().into_iter().find(|end| !ids.contains(end));
+    let (Some(log), None) = (log, &missing) else {
+        let [first, _] = range.ends();
+        return Err(TagError::NotFound(Target::Record(missing.unwrap_or(first))));
+    };
+
+    let (mut plans, mut same) = (Vec::new(), Vec::new());
+    let mut removed: HashSet<String> = HashSet::new();
+    let mut has_work = false;
+    for record in &log.records {
+        if !range.contains(&record.id) {
+            continue;
+        }
+        let is_work = match &record.details {
+            Details::Command(_) | Details::Note(_) | Details::Request(_) => true,
+            // Files and output are found by the tags of their command.
+            Details::File(file) => file.of.as_ref().is_none_or(|of| !ids.contains(of)),
+            Details::Session(_) | Details::Output(_) | Details::Tag(_) => false,
+        };
+        if !is_work {
+            continue;
+        }
+        has_work = true;
+        let had = changes.tags_of(record);
+        let (add, remove) = match names {
+            Names::Change { add, remove } => (
+                add.iter()
+                    .filter(|tag| !had.contains(tag))
+                    .cloned()
+                    .collect(),
+                remove
+                    .iter()
+                    .filter(|tag| had.contains(tag))
+                    .cloned()
+                    .collect(),
+            ),
+            Names::Clear => (Vec::new(), had),
+        };
+        removed.extend(remove.iter().cloned());
+        if !add.is_empty() || !remove.is_empty() {
+            plans.push(Plan {
+                target: Target::Record(record.id.clone()),
+                log,
+                add,
+                remove,
+            });
+        } else if matches!(names, Names::Change { add, .. } if !add.is_empty()) {
+            same.push(&record.id);
+        }
+    }
+    match names {
+        _ if !has_work => Err(TagError::NoWork(range.clone())),
+        Names::Change { remove, .. } => match remove.iter().find(|tag| !removed.contains(*tag)) {
+            Some(tag) => Err(TagError::NoneTagged(range.clone(), tag.clone())),
+            None => Ok((plans, same)),
+        },
+        Names::Clear if plans.is_empty() => Err(TagError::AllUntagged(range.clone())),
+        Names::Clear => Ok((plans, same)),
+    }
+}
+
+/// A session that can still be in use. What is set on another host cannot be
+/// changed from here.
+fn in_use<'a>(target: &'a Target, log: &Log) -> Option<&'a SessionId> {
+    match target {
+        Target::Session(id) if !log.is_from_elsewhere => Some(id),
+        _ => None,
+    }
+}
+
+/// A session can still be in use. The tags that are set there are then changed
+/// too, and the new record only covers what the session has up to now. So
+/// whoever works in it sees the tags, and can replace them for the next task.
+fn apply(
+    dir: &TropsDir,
+    changes: &Changes,
+    session: SessionId,
+    actor: Actor,
+    plan: Plan,
+) -> Result<Changed, TagError> {
+    let Plan {
+        target,
+        log,
+        add,
+        remove,
+    } = plan;
+    let cancels = changes.adding(&target, &remove);
+    let through = match in_use(&target, log) {
         Some(id) => {
-            let mut tags = set.clone();
+            let mut tags = current(dir, id)?;
             tags.retain(|tag| !remove.contains(tag));
             add_missing(&mut tags, &add);
             write(dir, id, &tags)?;
@@ -389,21 +581,21 @@ pub fn change(
         }
         None => None,
     };
-    let changed = Changed {
-        actor: log.records[0].actor.clone(),
-        records: log.records.len(),
-        added: add.clone(),
-        removed: remove.clone(),
-    };
     let details = Details::Tag(Tag {
-        of: target,
-        add,
-        remove,
+        of: target.clone(),
+        add: add.clone(),
+        remove: remove.clone(),
         cancels,
         through,
     });
     session::append(dir, session, actor, details)?;
-    Ok(changed)
+    Ok(Changed {
+        target,
+        actor: log.records[0].actor.clone(),
+        records: log.records.len(),
+        added: add,
+        removed: remove,
+    })
 }
 
 /// Without repeated ones.

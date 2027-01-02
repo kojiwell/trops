@@ -25,10 +25,19 @@ pub struct Filter {
     pub host: Option<String>,
     pub by: Option<By>,
     pub since: Option<Timestamp>,
+    /// Only what came before it.
+    pub until: Option<Timestamp>,
     /// Only the newest ones.
     pub limit: Option<usize>,
     /// Also small commands that worked.
     pub all: bool,
+}
+
+impl Filter {
+    pub fn is_in_time(&self, record: &Record) -> bool {
+        self.since.is_none_or(|since| record.time >= since)
+            && self.until.is_none_or(|until| record.time < until)
+    }
 }
 
 /// Who did the work.
@@ -136,7 +145,7 @@ pub fn select_from<'a>(
             let is_wanted = |tag: &String| filter.tags.contains(tag);
             if !(filter.tags.is_empty() || tags.iter().any(is_wanted))
                 || filter.by.is_some_and(|wanted| !wanted.is(&record.actor))
-                || filter.since.is_some_and(|since| record.time < since)
+                || !filter.is_in_time(record)
             {
                 continue;
             }

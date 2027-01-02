@@ -366,3 +366,153 @@ fn a_tag_for_the_whole_session_can_be_ended() {
     assert_eq!(session.found("new"), ["echo c"]);
     assert_eq!(session.works(&["tag"]), "Tags: new\n");
 }
+
+#[test]
+fn several_records_are_tagged_at_once() {
+    let session = Session::new("trops on\necho a\necho b\necho c\necho d\necho e");
+    let other = session.host.shell(
+        "zsh",
+        "trops on\necho x\necho y\nprintf '%s\\n' $TROPS_SESSION",
+    );
+    let other = other.out.lines().last().unwrap().to_owned();
+    let id = session.id.as_str();
+    session.works(&["tag", "--id", &format!("{id}-4"), "new"]);
+
+    // `echo b` to `echo d`, of which one has the tag.
+    let range = format!("{id}-[3-5]");
+    let single = format!("{other}-2");
+    let out = session.works(&["tag", "--id", &range, "--id", &single, "new"]);
+
+    assert_eq!(out, "Tagged 3 records with new. 1 other had it already.\n");
+    assert_eq!(session.found("new").len(), 4);
+    for line in ["echo b", "echo c", "echo d", "echo x"] {
+        assert!(session.found("new").contains(&line.to_owned()), "{line}");
+    }
+    // One for each record, which older versions can read too.
+    let added = || {
+        let logs = session.host.logs();
+        let records = logs.iter().flatten();
+        records
+            .filter(|record| matches!(record.details, Details::Tag(_)))
+            .count()
+    };
+    assert_eq!(added(), 4);
+
+    let out = session.works(&["tag", "--id", &range, "new"]);
+    assert_eq!(out, "All 3 records have new already.\n");
+    assert_eq!(added(), 4);
+
+    // What is named twice is tagged once.
+    let out = session.works(&["tag", "--id", &format!("{id}-[2,2-2],{id}-2"), "twice"]);
+    assert_eq!(out, format!("Tagged record {id}-2 with twice.\n"));
+
+    let out = session.works(&["tag", "--id", &format!("{id}-2,{other}"), "both"]);
+    assert_contains(
+        &out,
+        &format!("Tagged record {id}-2 and session {other} (human, "),
+    );
+}
+
+#[test]
+fn tags_of_several_records_are_removed_at_once() {
+    let session =
+        Session::new("trops on\necho a\ntrops tag x\necho b\ntrops tag x y\necho c\necho d");
+    let id = session.id.as_str();
+    let ids: Vec<u64> = session.host.logs()[0]
+        .iter()
+        .filter(|record| matches!(&record.details, Details::Command(command) if command.command.starts_with("echo")))
+        .map(|record| record.id.number)
+        .collect();
+    let range = |first: usize, last: usize| format!("{id}-[{}-{}]", ids[first], ids[last]);
+
+    let out = session.works(&["tag", "--id", &range(0, 2), "--remove", "x", "--add", "z"]);
+    assert_contains(&out, "Removed x from ");
+    assert_eq!(session.found("x"), ["echo d"]);
+    assert_eq!(session.found("z"), ["echo a", "echo b", "echo c"]);
+    // It can be given again.
+    session.works(&["tag", "--id", &range(0, 1), "x"]);
+    assert_eq!(session.found("x"), ["echo a", "echo b", "echo d"]);
+
+    session.works(&["tag", "--id", &range(1, 3), "--clear"]);
+    assert_eq!(session.found("x"), ["echo a"]);
+    assert_eq!(session.found("y"), [""; 0]);
+
+    // Those without the tag are not mentioned.
+    session.works(&["tag", "--id", &format!("{id}-{}", ids[1]), "w"]);
+    for change in [&["--remove", "w"] as &[&str], &["--clear"]] {
+        session.works(&["tag", "--id", &format!("{id}-{}", ids[1]), "w"]);
+        let out = session.works(&[&["tag", "--id", &range(1, 3)], change].concat());
+        assert_eq!(out, format!("Removed w from record {id}-{}.\n", ids[1]));
+    }
+
+    let err = session.fails(&["tag", "--id", &range(1, 3), "--clear"]);
+    assert_contains(
+        &err,
+        &format!("none of the records {} has tags", range(1, 3)),
+    );
+    let err = session.fails(&["tag", "--id", &range(0, 3), "--remove", "y"]);
+    assert_contains(&err, "has the tag y");
+}
+
+#[test]
+fn nothing_is_tagged_if_one_part_is_wrong() {
+    let session = Session::new("trops on\necho a\necho b\necho c");
+    let id = session.id.as_str();
+    let log = session.host.dir().join(format!("live/{id}.jsonl"));
+    let before = fs::read_to_string(&log).unwrap();
+
+    for (wrong, message) in [
+        (format!("{id}-99"), format!("no record or session {id}-99")),
+        (
+            format!("{id}-[2-99]"),
+            format!("no record or session {id}-99"),
+        ),
+        (
+            "zzzz-[2-3]".to_owned(),
+            "no record or session zzzz-2".to_owned(),
+        ),
+        (format!("{id}-[3-2]"), "ends before it begins".to_owned()),
+        (format!("{id}-2-3"), "not a valid range".to_owned()),
+        (format!("{id}-[1-1]"), "no work of its own".to_owned()),
+    ] {
+        for parts in [
+            [format!("{id}-2"), wrong.clone()],
+            [wrong.clone(), id.to_owned()],
+        ] {
+            let err = session.fails(&["tag", "--id", &parts[0], "--id", &parts[1], "new"]);
+            assert_contains(&err, &message);
+        }
+    }
+    // Only one of the two has the tag.
+    session.works(&["tag", "--id", &format!("{id}-2"), "x"]);
+    let after = fs::read_to_string(&log).unwrap();
+    session.fails(&["tag", "--id", &format!("{id}-2,{id}-3"), "--remove", "x"]);
+
+    assert!(after.starts_with(&before));
+    assert_eq!(fs::read_to_string(&log).unwrap(), after);
+    assert_contains(&session.works(&["tag"]), "No tags are set.");
+}
+
+/// Some numbers can be missing, and a range can begin with the session itself.
+#[test]
+fn a_range_covers_the_work_that_is_there() {
+    let session = Session::new("trops on\necho a\necho b");
+    let id = session.id.as_str();
+    session.add_line(&format!(
+        r#"{{"v":1,"id":"{id}-90","time":"2026-12-24T01:05:00Z","kind":"note","actor":{{"type":"human"}},"tags":[],"text":"Done"}}"#
+    ));
+
+    let out = session.works(&["tag", "--id", &format!("{id}-[1-90]"), "new"]);
+
+    assert_contains(&out, "records with new.");
+    assert_eq!(session.found("new"), ["echo a", "echo b"]);
+    let targets: Vec<String> = session.host.logs()[0]
+        .iter()
+        .filter_map(|record| match &record.details {
+            Details::Tag(tag) => Some(tag.of.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(targets.contains(&format!("{id}-90")));
+    assert!(!targets.contains(&format!("{id}-1")));
+}

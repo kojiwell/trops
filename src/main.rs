@@ -41,16 +41,17 @@ use trops::requests;
 use trops::root::{Name, Root};
 use trops::running;
 use trops::session::SessionError;
+use trops::several::Targets;
 use trops::shell::Shell;
 use trops::show::{self, ShowError, Versions};
-use trops::since::Since;
 use trops::sync::Answer;
 use trops::table::{Style, lines_to_choose, table};
-use trops::tags::{self, Edit, TagName};
+use trops::tags::{self, Changed, Edit, TagName};
 use trops::unread::State;
 use trops::untagged;
 use trops::versions::{self, Diffs, History, Part};
 use trops::view::{self, By, Filter, Row};
+use trops::when::When;
 use trops::{
     capture, changes, check, command_line, connected, diff, export, file_list, history, hooked,
     output, session, session_log, setup, shell, ssh_config, sync, terminal, tmux,
@@ -112,8 +113,8 @@ enum Command {
     ///
     /// If tags are set, shows the newest work with them from all sessions.
     /// Otherwise shows the session of this shell, or the one that started last
-    /// if trops is not on. With --tag, --host, --by or --since, looks at all
-    /// sessions. Small commands such as ls are left out.
+    /// if trops is not on. With --tag, --host, --by, --since or --until, looks at
+    /// all sessions. Small commands such as ls are left out.
     Log(LogOptions),
     /// Show one record in detail, or what is in a version of a file
     ///
@@ -167,7 +168,7 @@ enum Command {
         by: Option<By>,
         /// Only changes since then, such as 2h, 3d, 10:00 or 2026-12-24
         #[arg(long, value_name = "TIME")]
-        since: Option<Since>,
+        since: Option<When>,
         /// Those that this host has recorded and shared, from all of its
         /// workspaces
         #[arg(long, value_name = "NAME")]
@@ -247,8 +248,11 @@ enum Command {
         #[arg(long)]
         clear: bool,
         /// Change the tags of an earlier record or session instead
+        ///
+        /// Can be given several times, and takes a range of records in quotes,
+        /// such as 'k7m2q9x4-[3-8]'. If one part is wrong, nothing is changed.
         #[arg(long, requires = "change")]
-        id: Option<Target>,
+        id: Vec<Targets>,
     },
     /// Add a note to this session
     Note {
@@ -515,7 +519,11 @@ struct LogOptions {
     by: Option<By>,
     /// Only work since then, such as 2h, 3d, 10:00 or 2026-12-24
     #[arg(long, value_name = "TIME")]
-    since: Option<Since>,
+    since: Option<When>,
+    /// Only work before then, in the same forms. A day alone is meant with all
+    /// of its work
+    #[arg(long, value_name = "TIME")]
+    until: Option<When>,
     /// Only the newest rows
     #[arg(long, value_name = "NUMBER")]
     limit: Option<NonZeroUsize>,
@@ -534,7 +542,7 @@ struct LogOptions {
     ///
     /// Looks at the tags of this session, or at --tag, and leaves out the own
     /// work of this session. What is shown counts as read.
-    #[arg(long, conflicts_with_all = ["session", "host", "by", "since"])]
+    #[arg(long, conflicts_with_all = ["session", "host", "by", "since", "until"])]
     unread: bool,
     /// Only records of this host that were not sent to the shared repository yet
     ///
@@ -673,8 +681,8 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             mut add,
             remove,
             clear,
-            id: Some(target),
-        } => {
+            id,
+        } if !id.is_empty() => {
             // Earlier work keeps its tags also without the option.
             add.extend(tags);
             let edit = if clear {
@@ -682,35 +690,16 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             } else {
                 Edit::Change { add, remove }
             };
-            let of = target.clone();
-            let changed = tags::change(&trops_dir()?, current_session()?, target, edit)?;
-            let of = match of {
-                Target::Record(id) => format!("record {id}"),
-                Target::Session(id) => {
-                    let who = match changed.actor {
-                        Actor::Human => "human".to_owned(),
-                        Actor::Ai { tool } => tool,
-                    };
-                    let records = match changed.records {
-                        1 => "1 record".to_owned(),
-                        number => format!("{number} records"),
-                    };
-                    format!("session {id} ({who}, {records})")
-                }
-            };
-            if !changed.removed.is_empty() {
-                outln!("Removed {} from {of}.", changed.removed.join(", "));
-            }
-            if !changed.added.is_empty() {
-                outln!("Tagged {of} with {}.", changed.added.join(", "));
-            }
+            let parts = id.into_iter().flat_map(|Targets(parts)| parts).collect();
+            let done = tags::change(&trops_dir()?, current_session()?, parts, edit)?;
+            outln!("{}", tags_changed(&done));
         }
         Command::Tag {
             tags,
             add,
             remove,
             clear,
-            id: None,
+            id: _,
         } => {
             let dir = trops_dir()?;
             let session = required_session()?;
@@ -805,7 +794,7 @@ fn run(command: Command) -> Result<ExitCode, Box<dyn Error>> {
             let logs = logs_with(&dir, host.as_ref())?;
             let roots = roots(&dir, &logs, host.as_ref())?;
             let (zone, now) = (TimeZone::system(), session::now());
-            let since = since.map(|since| since.timestamp(now, &zone));
+            let since = since.map(|since| since.start(now, &zone));
             let filter = Filter {
                 sessions: session.map(|session| HashSet::from([session])),
                 tags: tag.map(String::from).into_iter().collect(),
@@ -1897,6 +1886,95 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// What `trops tag --id` did.
+fn tags_changed(done: &tags::Done) -> String {
+    let mut lines = Vec::new();
+    if let Some((tags, of)) = changed_together(&done.changed, |changed| &changed.removed) {
+        lines.push(format!("Removed {tags} from {of}."));
+    }
+    if let Some((tags, of)) = changed_together(&done.changed, |changed| &changed.added) {
+        lines.push(format!("Tagged {of} with {tags}."));
+    }
+    let it = match done.wanted.len() {
+        1 => "it",
+        _ => "them",
+    };
+    match (done.unchanged, lines.last_mut()) {
+        (0, _) => {}
+        (1, Some(line)) => *line += &format!(" 1 other had {it} already."),
+        (number, Some(line)) => *line += &format!(" {number} others had {it} already."),
+        (1, None) => lines.push(format!(
+            "The record has {} already.",
+            done.wanted.join(", ")
+        )),
+        (number, None) => lines.push(format!(
+            "All {number} records have {} already.",
+            done.wanted.join(", ")
+        )),
+    }
+    lines.join("\n")
+}
+
+/// The tags that were added or removed, and what they belong to.
+fn changed_together(
+    all: &[Changed],
+    tags_of: fn(&Changed) -> &Vec<String>,
+) -> Option<(String, String)> {
+    let mut tags: Vec<&str> = Vec::new();
+    let mut records = Vec::new();
+    let mut of = Vec::new();
+    for changed in all.iter().filter(|changed| !tags_of(changed).is_empty()) {
+        for tag in tags_of(changed) {
+            if !tags.contains(&tag.as_str()) {
+                tags.push(tag);
+            }
+        }
+        match &changed.target {
+            Target::Record(id) => records.push(id),
+            Target::Session(id) => {
+                let who = match &changed.actor {
+                    Actor::Human => "human",
+                    Actor::Ai { tool } => tool,
+                };
+                let records = match changed.records {
+                    1 => "1 record".to_owned(),
+                    number => format!("{number} records"),
+                };
+                of.push(format!("session {id} ({who}, {records})"));
+            }
+        }
+    }
+    match records.as_slice() {
+        [] => {}
+        [id] => of.insert(0, format!("record {id}")),
+        records => of.insert(0, format!("{} records", records.len())),
+    }
+    let last = of.pop()?;
+    let of = match of.is_empty() {
+        true => last,
+        false => format!("{} and {last}", of.join(", ")),
+    };
+    Some((tags.join(", "), of))
+}
+
+/// The time of --since and --until.
+fn period(
+    since: Option<When>,
+    until: Option<When>,
+    now: Timestamp,
+    zone: &TimeZone,
+) -> Result<(Option<Timestamp>, Option<Timestamp>), Box<dyn Error>> {
+    let since = since.map(|since| since.start(now, zone));
+    let until = until.map(|until| until.end(now, zone));
+    let (since, until) = (since.transpose()?, until.transpose()?);
+    match (since, until) {
+        (Some(since), Some(until)) if until < since => {
+            Err("the time of --until is before the one of --since".into())
+        }
+        _ => Ok((since, until)),
+    }
+}
+
 /// Reads the records and shows them once. With `-i`, the user can ask for them
 /// again, and then nothing is written below the list yet.
 fn show_log(
@@ -1922,7 +2000,8 @@ fn show_log(
     let is_chosen = options.tag.is_some()
         || options.host.is_some()
         || options.by.is_some()
-        || options.since.is_some();
+        || options.since.is_some()
+        || options.until.is_some();
     // Without a choice, the list can get very long.
     let has_usual_limit = options.session.is_none() && !options.ssh && !is_chosen;
     let is_everywhere = is_chosen || options.all;
@@ -1964,7 +2043,7 @@ fn show_log(
         false => HashSet::from([session]),
     });
     let (zone, now) = (TimeZone::system(), session::now());
-    let since = options.since.map(|since| since.timestamp(now, &zone));
+    let (since, until) = period(options.since, options.until, now, &zone)?;
     let filter = Filter {
         sessions,
         records: None,
@@ -1974,7 +2053,8 @@ fn show_log(
         },
         host: options.host.map(String::from),
         by: options.by,
-        since: since.transpose()?,
+        since,
+        until,
         limit: match options.limit {
             Some(limit) => Some(limit.get()),
             None => has_usual_limit.then_some(ROWS_BY_DEFAULT),
@@ -2081,15 +2161,17 @@ fn run_unsent(
     let is_part = options.session.is_some()
         || options.tag.is_some()
         || options.by.is_some()
-        || options.since.is_some();
+        || options.since.is_some()
+        || options.until.is_some();
     let (zone, now) = (TimeZone::system(), session::now());
-    let since = options.since.map(|since| since.timestamp(now, &zone));
+    let (since, until) = period(options.since, options.until, now, &zone)?;
     let filter = Filter {
         sessions: options.session.map(|session| HashSet::from([session])),
         records: Some(waiting.ids.clone()),
         tags: options.tag.into_iter().map(String::from).collect(),
         by: options.by,
-        since: since.transpose()?,
+        since,
+        until,
         limit: options.limit.map(NonZeroUsize::get),
         all: true,
         ..Filter::default()
@@ -2376,15 +2458,13 @@ fn run_file_log(
         .into());
     }
     let (zone, now) = (TimeZone::system(), session::now());
-    let since = options
-        .since
-        .as_ref()
-        .map(|since| since.timestamp(now, &zone));
+    let (since, until) = period(options.since, options.until, now, &zone)?;
     let filter = Filter {
         sessions: options.session.clone().map(|id| HashSet::from([id])),
         tags: options.tag.clone().map(String::from).into_iter().collect(),
         by: options.by,
-        since: since.transpose()?,
+        since,
+        until,
         all: true,
         ..Filter::default()
     };

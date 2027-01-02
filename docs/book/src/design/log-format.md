@@ -104,6 +104,8 @@ The last line tags the session afterwards. Earlier lines stay as they are; trops
 
 `through` is the last record that gets the tag. Later records of the session only have the tags in their own `tags`, so the session can go on to another task. Without `through`, the tag is for all records of the session. That is the case in older logs, and when the session is from another host.
 
+If [several records are tagged at once](commands.md#tag-several-records-at-once), each one gets a `tag` record of its own.
+
 A tag is taken off with another `tag` record:
 
 ```json
