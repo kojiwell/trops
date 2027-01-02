@@ -6,8 +6,8 @@
 
 # The version of this plugin, as in plugin.json, and the oldest trops that fits.
 # An earlier trops ignores these variables, but would refuse an option.
-export TROPS_PLUGIN_VERSION=0.1.0
-export TROPS_PLUGIN_NEEDS=1.0.0-alpha.20
+export TROPS_PLUGIN_VERSION=0.1.1
+export TROPS_PLUGIN_NEEDS=1.0.0-alpha.21
 
 say() {
     printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s"}}]}\n' "$1"
