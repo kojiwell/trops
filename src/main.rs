@@ -17,6 +17,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use trops::add::add;
+use trops::browse::{Browser, Left};
 use trops::changes::{Changes, ChangesError, Key, answer_look, rules_for_one, rules_of};
 use trops::config::{Config, TropsDir};
 use trops::deletion::{self, Chosen, DeletionError, Plan};
@@ -51,8 +52,8 @@ use trops::untagged;
 use trops::versions::{self, Diffs, History, Part};
 use trops::view::{self, By, Filter, Row};
 use trops::{
-    browse, capture, changes, check, command_line, connected, diff, export, file_list, history,
-    hooked, output, session, session_log, setup, shell, ssh_config, sync, terminal, tmux,
+    capture, changes, check, command_line, connected, diff, export, file_list, history, hooked,
+    output, session, session_log, setup, shell, ssh_config, sync, terminal, tmux,
 };
 
 /// Like `println!`, but it is fine if the reader stops early, such as `head`. The
@@ -473,7 +474,7 @@ struct Who {
     tool_session: Option<String>,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct LogOptions {
     /// Show the history of this file instead, from all sessions of the
     /// workspace. Compare its versions with trops diff
@@ -1877,7 +1878,6 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     {
         return Err(format!("the log cannot be opened with -i, because {problem}").into());
     }
-    let form = Form::of(&options);
     // The log on this host can be shown in any case. `trops status` says why
     // a sync did not work.
     // Whoever looks at what was not sent yet may want to delete some of it.
@@ -1889,16 +1889,36 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     if options.this_session {
         options.session = Some(required_session()?);
     }
+    let mut browser = Browser::new(options.unread);
+    // Without trops on, the list is that of the newest session. It stays that one
+    // when another one starts in the meantime.
+    let mut newest = None;
+    while show_log(options.clone(), &mut browser, &mut newest)? == Left::Reload {}
+    Ok(())
+}
+
+/// Reads the records and shows them once. With `-i`, the user can ask for them
+/// again, and then nothing is written below the list yet.
+fn show_log(
+    mut options: LogOptions,
+    browser: &mut Browser,
+    newest: &mut Option<SessionId>,
+) -> Result<Left, Box<dyn Error>> {
+    let form = Form::of(&options);
     if let Some(file) = &options.file {
-        return run_file_log(file, &options);
+        return run_file_log(file, &options, browser);
     }
     if options.unread {
-        return run_unread(options);
+        run_unread(options, browser)?;
+        return Ok(Left::Quit);
     }
     if options.unsent {
-        return run_unsent(options, form);
+        return run_unsent(options, form, browser);
     }
     let logs = history::logs(&trops_dir()?)?;
+    if newest.is_none() {
+        *newest = history::newest(&logs);
+    }
     let is_chosen = options.tag.is_some()
         || options.host.is_some()
         || options.by.is_some()
@@ -1908,7 +1928,7 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
     let is_everywhere = is_chosen || options.all;
     let current = current_session()?;
     if options.ssh && options.session.is_none() {
-        let session = current.clone().or_else(|| history::newest(&logs));
+        let session = current.clone().or_else(|| newest.clone());
         options.session = Some(session.ok_or("nothing was recorded yet. Run trops on first")?);
     }
     // Whoever has set a tag wants to see all work on that task, not only what
@@ -1933,8 +1953,9 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         (None, _) if is_everywhere || is_by_current_tags => None,
         (None, Some(session)) => Some(session),
         (None, None) => {
-            let last =
-                history::newest(&logs).ok_or("nothing was recorded yet. Run trops on first")?;
+            let last = newest
+                .clone()
+                .ok_or("nothing was recorded yet. Run trops on first")?;
             Some(last)
         }
     };
@@ -1961,10 +1982,13 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         all: options.all || options.small,
     };
     if options.requests {
-        return print_requests(&logs, &filter, zone, form);
+        print_requests(&logs, &filter, zone, form)?;
+        return Ok(Left::Quit);
     }
     let view = view::select(&logs, &filter);
-    print_rows(&logs, &view.rows, zone, form)?;
+    if print_rows(&logs, &view.rows, zone, form, browser)? == Left::Reload {
+        return Ok(Left::Reload);
+    }
     if is_by_current_tags {
         let names = filter.tags.join(" or ");
         errln!("This is the work with {names} from all sessions.");
@@ -2028,11 +2052,15 @@ fn run_log(mut options: LogOptions) -> Result<(), Box<dyn Error>> {
         }
     }
     warn_of_unreadable(&logs);
-    Ok(())
+    Ok(Left::Quit)
 }
 
 /// What the next sync sends.
-fn run_unsent(options: LogOptions, form: Form) -> Result<(), Box<dyn Error>> {
+fn run_unsent(
+    options: LogOptions,
+    form: Form,
+    browser: &mut Browser,
+) -> Result<Left, Box<dyn Error>> {
     let dir = trops_dir()?;
     // Finds out whether trops is set up.
     setup::host(&dir)?;
@@ -2068,9 +2096,13 @@ fn run_unsent(options: LogOptions, form: Form) -> Result<(), Box<dyn Error>> {
     };
     let view = view::select(&logs, &filter);
     if waiting.count > 0 {
-        print_rows(&logs, &view.rows, zone, form)?;
+        if print_rows(&logs, &view.rows, zone, form, browser)? == Left::Reload {
+            return Ok(Left::Reload);
+        }
         warn_of_earlier(view.earlier);
     }
+    // All of it can have been sent since the list was opened.
+    browser.close();
 
     let wait = match waiting.count {
         0 => {
@@ -2081,7 +2113,7 @@ fn run_unsent(options: LogOptions, form: Form) -> Result<(), Box<dyn Error>> {
                     false => "All records were sent.",
                 }
             );
-            return Ok(());
+            return Ok(Left::Quit);
         }
         1 => "1 record waits to be sent".to_owned(),
         count => format!("{count} records wait to be sent"),
@@ -2114,7 +2146,7 @@ fn run_unsent(options: LogOptions, form: Form) -> Result<(), Box<dyn Error>> {
         errln!("trops sync sends this.");
     }
     warn_of_unreadable(&logs);
-    Ok(())
+    Ok(Left::Quit)
 }
 
 /// The records that are sent without a row of their own in the log, such as `the
@@ -2315,7 +2347,11 @@ fn run_check(
 }
 
 /// The history of one file.
-fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>> {
+fn run_file_log(
+    file: &Path,
+    options: &LogOptions,
+    browser: &mut Browser,
+) -> Result<Left, Box<dyn Error>> {
     let dir = trops_dir()?;
     let host = options.host.as_ref();
     let logs = history::logs(&dir)?;
@@ -2390,6 +2426,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
 
     let repo = Repo::new(dir.repo());
     if rows.is_empty() {
+        browser.close();
         errln!("Nothing to show.");
     } else if options.json {
         let diff = |file: &_| {
@@ -2444,7 +2481,9 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
                 let text = versions::details(&logs, &steps[line], &dir, show);
                 text.unwrap_or_else(|error| format!("trops: {error}"))
             };
-            browse::browse(lines, false, show.colours, details)?;
+            if browser.show(lines, show.colours, details)? == Left::Reload {
+                return Ok(Left::Reload);
+            }
         } else {
             let diffs = options.diff.then_some(Diffs { repo, style: show });
             let mut tables = Vec::new();
@@ -2475,7 +2514,7 @@ fn run_file_log(file: &Path, options: &LogOptions) -> Result<(), Box<dyn Error>>
     }
     warn_of_earlier(earlier);
     warn_of_unreadable(&logs);
-    Ok(())
+    Ok(Left::Quit)
 }
 
 /// Work from before the tag was set would otherwise be missed without a word.
@@ -2512,7 +2551,7 @@ fn current_root(dir: &TropsDir) -> Result<Root, Box<dyn Error>> {
     })
 }
 
-fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
+fn run_unread(options: LogOptions, browser: &mut Browser) -> Result<(), Box<dyn Error>> {
     let form = Form::of(&options);
     let dir = trops_dir()?;
     let session = required_session()?;
@@ -2537,7 +2576,7 @@ fn run_unread(options: LogOptions) -> Result<(), Box<dyn Error>> {
     let mut state = State::load(&dir, &session)?;
     let limit = options.limit.map(NonZeroUsize::get);
     let left = state.read(&logs, &mut rows, &tags, limit);
-    print_rows(&logs, &rows, TimeZone::system(), form)?;
+    print_rows(&logs, &rows, TimeZone::system(), form, browser)?;
     // Only now, so that nothing is lost if it could not be printed.
     state.save(&dir, &session)?;
     match left {
@@ -2557,7 +2596,7 @@ enum Form {
     Table,
     Json,
     Markdown,
-    Interactive { from_first: bool },
+    Interactive,
 }
 
 impl Form {
@@ -2565,12 +2604,9 @@ impl Form {
         match options {
             LogOptions { json: true, .. } => Self::Json,
             LogOptions { markdown: true, .. } => Self::Markdown,
-            // What is unread is read from the oldest one on.
             LogOptions {
                 interactive: true, ..
-            } => Self::Interactive {
-                from_first: options.unread,
-            },
+            } => Self::Interactive,
             _ => Self::Table,
         }
     }
@@ -2590,10 +2626,12 @@ fn print_rows(
     rows: &[Row],
     zone: TimeZone,
     form: Form,
-) -> Result<(), Box<dyn Error>> {
+    browser: &mut Browser,
+) -> Result<Left, Box<dyn Error>> {
     if rows.is_empty() {
+        browser.close();
         errln!("Nothing to show.");
-        return Ok(());
+        return Ok(Left::Quit);
     }
     match form {
         Form::Table => print(&table(rows, &table_style(logs, zone)?))?,
@@ -2602,17 +2640,17 @@ fn print_rows(
             print(&export::json(rows, &HashMap::new(), no_diff, |_| Ok(None))?)?;
         }
         Form::Markdown => print(&export::markdown(rows, &zone))?,
-        Form::Interactive { from_first } => {
+        Form::Interactive => {
             let (dir, show_style) = (trops_dir()?, show_style());
             let details = |row: usize| {
                 let text = show::record(logs, &rows[row], &dir, &show_style, true);
                 text.unwrap_or_else(|error| format!("trops: {error}"))
             };
             let lines = lines_to_choose(rows, &table_style(logs, zone)?);
-            browse::browse(lines, from_first, show_style.colours, details)?;
+            return Ok(browser.show(lines, show_style.colours, details)?);
         }
     }
-    Ok(())
+    Ok(Left::Quit)
 }
 
 fn warn_of_unreadable<'a>(logs: impl IntoIterator<Item = &'a Log>) {

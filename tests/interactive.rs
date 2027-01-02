@@ -177,6 +177,64 @@ fn the_same_as_log_and_show() {
 }
 
 #[test]
+fn reload() {
+    let host = host_with("echo one > f\necho two");
+    let more = |lines: &str| host.shell("zsh", &format!("trops on\n{lines}"));
+    let mut screen = log(&host, &["--all"], &[]);
+    wait_for_mark(&mut screen, "echo two");
+    screen.type_keys("r");
+    wait_for_row(&mut screen, "nothing new   ");
+    more("echo three\necho four");
+    screen.type_keys("r");
+    // The newest one is followed.
+    wait_for_row(&mut screen, " new rows   ");
+    wait_for_mark(&mut screen, "echo four");
+    screen.type_keys("k");
+    wait_for_mark(&mut screen, "echo three");
+    more("echo five");
+    screen.type_keys("r");
+    wait_for_row(&mut screen, "echo five");
+    wait_for_mark(&mut screen, "echo three");
+    // The details are those of the new list.
+    screen.type_keys("G\r");
+    wait_for_row(&mut screen, "Command:   echo five");
+    screen.type_keys("qq");
+    assert!(screen.child.wait().unwrap().success());
+    // The screen was not left in between.
+    assert_eq!(screen.seen().matches("\x1b[?1049h").count(), 1);
+
+    // Without trops on, it is the newest session, and it stays that one.
+    let mut screen = log(&host, &[], &[]);
+    wait_for_mark(&mut screen, "echo five");
+    more("echo other");
+    screen.type_keys("r");
+    wait_for_row(&mut screen, "nothing new   ");
+    wait_for_mark(&mut screen, "echo five");
+    screen.type_keys("q");
+    assert!(screen.child.wait().unwrap().success());
+
+    let mut screen = log(&host, &["f", "--by", "human"], &[]);
+    wait_for_mark(&mut screen, "echo one > f");
+    more("echo six > f");
+    screen.type_keys("r");
+    wait_for_row(&mut screen, "1 new row   ");
+    wait_for_mark(&mut screen, "echo six > f");
+    screen.type_keys("\r");
+    wait_for_row(&mut screen, "+six");
+    screen.type_keys("q");
+    wait_for_mark(&mut screen, "echo six > f");
+
+    // All of it was deleted meanwhile.
+    for log_file in std::fs::read_dir(host.dir().join("live")).unwrap() {
+        std::fs::remove_file(log_file.unwrap().path()).unwrap();
+    }
+    screen.type_keys("r");
+    screen.wait_for("\x1b[?1049l");
+    screen.wait_for("trops: ");
+    assert_eq!(screen.child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
 fn unread_counts_as_read_when_it_was_closed() {
     let host = host_with("trops tag b\necho one\necho two");
     let id = String::from_utf8(trops(&host, &["on", "--print-session"]).stdout).unwrap();
@@ -190,6 +248,8 @@ fn unread_counts_as_read_when_it_was_closed() {
     assert_eq!(screen.child.wait().unwrap().signal(), Some(2));
     let mut screen = log(&host, &options, &env);
     wait_for_mark(&mut screen, "echo one");
+    assert!(!rows(screen.seen()).last().unwrap().contains("reload"));
+    screen.type_keys("r");
     screen.type_keys("q");
     assert!(screen.child.wait().unwrap().success());
 
