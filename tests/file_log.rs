@@ -111,6 +111,7 @@ fn filters_choose_the_changes() {
     );
     assert_eq!(count(&["--by", "ai"]), 1);
     assert_eq!(count(&["--since", "1h"]), 4);
+    assert_eq!(count(&["--since", "1h", "--until", "0m"]), 4);
     assert_eq!(count(&["--limit", "2"]), 2);
     let (_, message) = trops(&host, &["log", "f", "--limit", "2"]);
     assert_contains(&message, "One earlier row is not shown");

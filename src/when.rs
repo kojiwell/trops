@@ -13,14 +13,16 @@ use jiff::{SignedDuration, Timestamp};
 pub struct InvalidTime(String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Since {
+pub enum When {
     Ago(SignedDuration),
     /// Today, in local time.
     At(Time),
     On(DateTime),
+    /// The whole day.
+    Day(Date),
 }
 
-impl FromStr for Since {
+impl FromStr for When {
     type Err = InvalidTime;
 
     fn from_str(text: &str) -> Result<Self, InvalidTime> {
@@ -49,20 +51,30 @@ impl FromStr for Since {
             }
         }
         if let Ok(date) = Date::strptime("%Y-%m-%d", text) {
-            return Ok(Self::On(date.to_datetime(Time::midnight())));
+            return Ok(Self::Day(date));
         }
         let time = Time::strptime("%H:%M", text).map_err(|_| invalid())?;
         Ok(Self::At(time))
     }
 }
 
-impl Since {
-    pub fn timestamp(self, now: Timestamp, zone: &TimeZone) -> Result<Timestamp, jiff::Error> {
+impl When {
+    /// Where a time begins that is given like this.
+    pub fn start(self, now: Timestamp, zone: &TimeZone) -> Result<Timestamp, jiff::Error> {
         let local = |time: DateTime| Ok(zone.to_zoned_datetime(time)?.timestamp());
         match self {
             Self::Ago(duration) => now.checked_sub(duration),
             Self::At(time) => local(zone.to_datetime(now).date().to_datetime(time)),
             Self::On(time) => local(time),
+            Self::Day(date) => local(date.to_datetime(Time::midnight())),
+        }
+    }
+
+    /// Where it ends. A day alone is meant with all of its work.
+    pub fn end(self, now: Timestamp, zone: &TimeZone) -> Result<Timestamp, jiff::Error> {
+        match self {
+            Self::Day(date) => Self::Day(date.tomorrow()?).start(now, zone),
+            _ => self.start(now, zone),
         }
     }
 }
@@ -85,12 +97,16 @@ mod tests {
             ("2026-12-01 09:30", "2026-12-01T00:30:00Z"),
             ("2026-12-01T09:30", "2026-12-01T00:30:00Z"),
         ] {
-            let since: Since = text.parse().unwrap();
-            let time = since.timestamp(now, &zone).unwrap();
-            assert_eq!(time.to_string(), expected, "{text}");
+            let when: When = text.parse().unwrap();
+            let start = when.start(now, &zone).unwrap();
+            assert_eq!(start.to_string(), expected, "{text}");
+            let end = when.end(now, &zone).unwrap();
+            let is_day = text == "2026-12-24";
+            let length = SignedDuration::from_hours(if is_day { 24 } else { 0 });
+            assert_eq!(end.duration_since(start), length, "{text}");
         }
         for text in ["", "2", "h", "2x", "25:00", "2026-13-01", "-2h", "日"] {
-            assert!(text.parse::<Since>().is_err(), "{text}");
+            assert!(text.parse::<When>().is_err(), "{text}");
         }
     }
 }

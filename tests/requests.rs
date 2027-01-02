@@ -439,6 +439,7 @@ fn requests_by_tag_session_and_time() {
         requests.map(|mut request| request["text"].take()).collect()
     };
     assert_eq!(texts(&["--since", "1h"]), ["One", "Two"]);
+    assert_eq!(texts(&["--since", "1h", "--until", "0m"]), ["One", "Two"]);
     assert_eq!(texts(&["--tag", "app#12"]), ["One"]);
     assert_eq!(texts(&["--session", &first]), ["One"]);
     assert_eq!(

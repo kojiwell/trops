@@ -170,7 +170,7 @@ A log would get a record with almost every command. So after a file has changed 
 | `trops record-file <file>` | Used by hooks and editors: call it with `--before` before an edit, and without it afterwards |
 | `trops record-command` | Used by hooks: `--by ai --tool <name> --exit <code> -- '<command>'` |
 
-Options for `trops log`: `--tag`, `--session`, `--this-session`, `--ssh`, `--host`, `--by`, `--since`, `--limit`, `--all` (`-a`), `--small`, `--markdown`, `--json`, `--unread`, `--unsent`, `--requests` and `--interactive` (`-i`). `trops show` also takes `--json`.
+Options for `trops log`: `--tag`, `--session`, `--this-session`, `--ssh`, `--host`, `--by`, `--since`, `--until`, `--limit`, `--all` (`-a`), `--small`, `--markdown`, `--json`, `--unread`, `--unsent`, `--requests` and `--interactive` (`-i`). `trops show` also takes `--json`.
 
 ## Keeping the output of a command
 
@@ -413,6 +413,20 @@ allow = ["*.mo", "/srv/some-tool/small.db"]
 - The `tag` record covers what the session has done up to then. What it does next has the tags that are set, so `trops tag 'app#13'` or `--clear` in that session ends the tag there.
 - For a session of another host, the tag is for all of its records, also later ones, because what is set there cannot be changed from here.
 
+### Tag several records at once
+
+```sh
+trops tag --id 'k7m2q9x4-[3-8]' --id p3w8d5nh-12 'app#12'
+```
+
+- **`--id` can be given several times,** and takes a range in brackets. `'k7m2q9x4-[3,5-8]'` and `'k7m2q9x4-3,p3w8d5nh-[1-5]'` work too. The quotes are needed, because shells use brackets for file names.
+- **If one part is wrong, nothing is changed.**
+- **In a range,** each command, note and request gets the tag, and each file that was recorded without a command. Changed files and kept output belong to their command, and are found with it. Small commands such as `ls` get the tag too.
+- **Both ends have to be there.** Numbers in between can be missing, for example after `trops remove`.
+- **What has the tag already** is not tagged again. trops says how many these were: `Tagged 4 records with app#12. 2 others had it already.`
+- **With `--remove` and `--clear`,** a range loses the tags where it has them. If none of its records has the tag, trops says so and changes nothing. A record that is named alone has to have the tag.
+- **One `tag` record is written for each record,** so older versions can read it too.
+
 ### Tags and the issues of a Git server (Decided)
 
 The tags that are set are also in the message of the commit with a changed file:
@@ -449,6 +463,7 @@ A tag that was given by mistake can be removed from an earlier record or session
 trops tag --id k7m2q9x4-2 --remove 'app#12'   # from one record
 trops tag --id k7m2q9x4 --remove 'app#12'     # from a session, and all of its records
 trops tag --id k7m2q9x4 --clear               # all tags
+trops tag --id 'k7m2q9x4-[3-8]' --remove 'app#12'   # from several records
 trops tag --id k7m2q9x4 --add 'app#13' --remove 'app#12'   # another tag instead
 ```
 
@@ -489,7 +504,7 @@ This is the work with app#12 from all sessions.
 - **The messages** are on the error output. The second one is for work from before the tag was set, which would otherwise be missed without a word.
 - **The newest 50 rows** are shown, because a task can go on for weeks. trops says how many earlier ones there are. `--limit` changes the number, and `--tag 'app#12'` shows all.
 - **`--this-session`** shows only this session. It can be used together with the options below.
-- **With `--all`, `--session`, `--tag`, `--host`, `--by`, `--since` or a file,** the tags that are set make no difference.
+- **With `--all`, `--session`, `--tag`, `--host`, `--by`, `--since`, `--until` or a file,** the tags that are set make no difference.
 - **`--json` and `--markdown`** choose the same rows.
 
 ### The work that is connected to this session
@@ -519,7 +534,7 @@ The sessions keep an ID of their own on each host. With one ID for all, two host
 `trops log --all`, or `-a`, shows the work of all sessions, of people and AI tools, on all hosts that share their records. Small commands are in it too. The tags of this shell do not narrow it.
 
 - **The newest 50 rows** are shown, as without the option. `--limit` changes the number.
-- **Together with an option that chooses the work,** such as `--session`, `--this-session`, `--ssh`, `--tag`, `--host`, `--by` or `--since`, it shows all of that work, with small commands and without a limit.
+- **Together with an option that chooses the work,** such as `--session`, `--this-session`, `--ssh`, `--tag`, `--host`, `--by`, `--since` or `--until`, it shows all of that work, with small commands and without a limit.
 - **`--requests --all`** lists the requests of all sessions.
 - **`--unread --all`** is about the same work as `--unread`, with small commands.
 
@@ -527,7 +542,13 @@ Versions up to 1.0.0-alpha.17 only add the small commands with `--all`, and do n
 
 ### Finding work in other sessions
 
-`--tag`, `--host`, `--by` and `--since` look at all sessions of all hosts, unless `--session`, `--this-session` or `--ssh` says which ones. If several options are given, all of them must match.
+`--tag`, `--host`, `--by`, `--since` and `--until` look at all sessions of all hosts, unless `--session`, `--this-session` or `--ssh` says which ones. If several options are given, all of them must match.
+
+`--since` and `--until` together show a limited time. This is the work of two days:
+
+```sh
+trops log --all --since 2026-12-24 --until 2026-12-25
+```
 
 | Option | Shows |
 |---|---|
@@ -536,6 +557,7 @@ Versions up to 1.0.0-alpha.17 only add the small commands with `--all`, and do n
 | `--host host1` | work on one host |
 | `--by human`, `--by ai` | the work of people, or that of AI tools |
 | `--since <time>` | work since then: `30m`, `2h`, `3d`, `1w`, `10:00` (today), `2026-12-24` or `'2026-12-24 10:00'` |
+| `--until <time>` | work before then, in the same forms. A day alone is meant with all of its work |
 | `--limit 20` | the newest 20 rows; a command and its files are one row |
 
 ### The requests to an AI (Decided)
@@ -552,7 +574,7 @@ TIME      ID   COMMANDS       FILES  REQUEST
 
 - **What belongs to a request:** all records from its mark up to the next one, by their number. Work in the background that goes on during the next request counts for that one.
 - **The ID of the mark stands for the request.** `trops show 120` also says which record is its last one. `/trops:explain` of the plugin takes this ID.
-- **Which requests:** the same choice as for the rows, also with `--all`, `--session`, `--tag`, `--host`, `--since` and `--limit`. A request has the tags of its mark and of what was done for it. `--json` adds the last record (`through`), the counts, and for a short look the first commands and files and the last note.
+- **Which requests:** the same choice as for the rows, also with `--all`, `--session`, `--tag`, `--host`, `--since`, `--until` and `--limit`. A request has the tags of its mark and of what was done for it. `--json` adds the last record (`through`), the counts, and for a short look the first commands and files and the last note.
 - **The label `(request)`** is the same in every language, like `(note)`. If nothing follows it, the words were not kept.
 - **In the usual list,** a mark with its words is a row between the commands, so that one can see why they were run. It is like a note there, also with `--json`, `--markdown` and `-i`, and `--limit` counts it. As the person wrote it, `--by human` shows it and `--by ai` does not:
 
@@ -615,7 +637,7 @@ If an AI works on the task without its tag, `--tag` does not find that work. tro
 
 - **Which sessions:** only those that were started directly from a session that has work with this tag, so that unrelated work is not mentioned. Small commands of that session, such as `trops tag` itself, are not enough. If an AI started another one, its session counts in the same way as a shell.
 - **Which rows:** those without any tag. Work with another tag is not mentioned, because that tag was chosen for it.
-- **The other options count too.** What `--by`, `--host`, `--since`, `--session`, a file or `--limit` leaves out is not mentioned, nor are small commands without `--small` or `--all`.
+- **The other options count too.** What `--by`, `--host`, `--since`, `--until`, `--session`, a file or `--limit` leaves out is not mentioned, nor are small commands without `--small` or `--all`.
 - **Several sessions** are one message. It names the three with the newest work.
 - **If such a session also has work with another tag,** the advice is to tag single records. `trops log --session <id>` shows their numbers.
 - **To tag work of another host,** trops must be on. The message says so if it is not.
@@ -671,7 +693,7 @@ If an AI works on the task without its tag, `--tag` does not find that work. tro
 - It looks at the tags of the session, or at the one in `--tag`. It leaves out the work of the session itself.
 - What is shown counts as read. It then comes again only if output or a file is added to it.
 - The oldest rows come first. With `--limit`, the rest comes the next time.
-- `--session`, `--host`, `--by` and `--since` cannot be used with it, because what they leave out would count as read.
+- `--session`, `--host`, `--by`, `--since` and `--until` cannot be used with it, because what they leave out would count as read.
 
 ### The files that were recorded
 
@@ -743,7 +765,7 @@ TIME      ID          VERSION  CHANGE    COMMAND
 - **Outside trops:** if the file was not the same before a change as after the one before, someone changed it while trops was off, or in a way that trops cannot see. These rows have no time, because it is not known.
 - `--diff` adds the difference of each change.
 - `-i` opens the history [on the whole screen](#choosing-a-row-on-the-whole-screen-decided), with the same lines. Enter on a change shows its command, with the difference of this file only. Other files that the command changed are named, and `trops show <ID>` shows everything. Enter on a line such as `(changed outside trops)` shows what changed there, and between which two records. `--diff` cannot be used with it.
-- `--session`, `--tag`, `--by`, `--since` and `--limit` choose changes. `--json` prints the file records, and with `--diff` also their differences.
+- `--session`, `--tag`, `--by`, `--since`, `--until` and `--limit` choose changes. `--json` prints the file records, and with `--diff` also their differences.
 - **The same change:** if [several commands ran at the same time](#commands-at-the-same-time-decided), the others are below the first one, without a time. It is still one change, also in the count of `trops files`. `--json` prints it once, and `also` has the IDs of the other commands.
 - `BY` is shown if an AI changed the file, or different users did. An edit that it made without a command is shown as `(file)`.
 
@@ -807,7 +829,7 @@ trops sync sends this.
 - **A command that was sent before** is shown again if its output was kept later, because that output is new.
 - **Deleted records** are not in it. If only a deletion is left to send, it says so.
 - **It starts no sync,** unlike `trops log`. Otherwise the records could be sent while someone looks at them. With an automatic sync, the next command can still start one.
-- **Together with** `--tag`, `--session`, `--by`, `--since` or `--limit`, it shows a part, and says so. `--json`, `--markdown` and `-i` work as usual. `--host`, `--ssh`, `--unread`, `--requests` and a file are refused.
+- **Together with** `--tag`, `--session`, `--by`, `--since`, `--until` or `--limit`, it shows a part, and says so. `--json`, `--markdown` and `-i` work as usual. `--host`, `--ssh`, `--unread`, `--requests` and a file are refused.
 - **Without a shared repository,** it is an error that says so.
 
 ## What `trops status` shows

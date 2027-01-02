@@ -187,8 +187,7 @@ pub fn select<'a>(logs: &'a [Log], filter: &Filter) -> (Vec<Request<'a>>, usize)
         .flat_map(|log| of_log(log, &changes))
         .filter(|request| {
             let has_tag = request.tags.iter().any(|tag| filter.tags.contains(tag));
-            (filter.tags.is_empty() || has_tag)
-                && filter.since.is_none_or(|since| request.mark.time >= since)
+            (filter.tags.is_empty() || has_tag) && filter.is_in_time(request.mark)
         })
         .collect();
     requests.sort_by(|a, b| order(a.mark, b.mark));

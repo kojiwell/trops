@@ -165,6 +165,14 @@ fn filters_work_alone_and_together() {
         ),
         (&["--since", "2026-12-02"], &["bbbb-2", "cccc-2"]),
         (&["--since", "2026-12-02", "--by", "human"], &["cccc-2"]),
+        // A day alone is meant with all of its work.
+        (&["--until", "2026-12-01"], &["aaaa-2", "aaaa-3", "aaaa-4"]),
+        (
+            &["--since", "2026-12-02", "--until", "2026-12-02"],
+            &["bbbb-2"],
+        ),
+        (&["--until", "2026-11-30"], &[]),
+        (&["--until", "2026-12-02 00:00", "--by", "ai"], &[]),
         (&["--tag", "app#12", "--limit", "1"], &["bbbb-2"]),
         (
             &["--tag", "app#12", "--host", "host1", "--limit", "1"],
@@ -183,6 +191,10 @@ fn filters_work_alone_and_together() {
     assert_contains(&message, "there is no session dddd");
     for wrong in [
         &["--since", "soon"] as &[&str],
+        &["--until", "soon"],
+        &["--since", "2026-12-02", "--until", "2026-12-01"],
+        &["--since", "1h", "--until", "2h"],
+        &["--until", "1h", "--unread"],
         &["--limit", "0"],
         &["--by", "me"],
         &["--json", "--markdown"],

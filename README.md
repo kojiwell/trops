@@ -131,13 +131,14 @@ trops show 5
 | `trops on`, `trops off` | Start and stop recording in this shell. `ontrops` and `offtrops` do the same |
 | `trops status` | Show whether trops is recording, and where to |
 | `trops tag 'app#12'` | Tag the work from now on. This replaces the tags that are set. `trops tag --add 'app#13'` keeps them |
+| `trops tag --id <id> 'app#12'` | Tag an earlier record or session. [Several at once](docs/book/src/design/commands.md#tag-several-records-at-once): `trops tag --id 'k7m2q9x4-[3-8]' 'app#12'` |
 | `trops tag --id <id> --remove 'app#12'` | Take a wrong tag off an earlier record or session. Without `--id`, from the work from now on |
 | `trops log` | Show the work with the current tag from all sessions as a table, also that of an AI. Without a tag, show this session and [all work that is connected to it](docs/book/src/design/commands.md#the-work-that-is-connected-to-this-session): of the AI tools that you started here, and on the hosts that you logged in to with SSH |
 | `trops log -i` | Choose a row with the arrow keys, and press Enter to see its details. `/` searches, `r` reads the records again, and `q` goes back or ends |
 | `trops log --this-session` | Show only this session |
 | `trops log -a` | Show the work of all sessions, of people and AI tools, on all hosts that share their records. Small commands such as `ls` are in it too. `trops log --small` adds only these |
 | `trops log --tag 'app#12'` | Show the work with this tag from all sessions, and from all hosts that share their records |
-| `trops log --since 2h` | Show the work of the last two hours from all sessions |
+| `trops log --since 2h` | Show the work of the last two hours from all sessions. With `--until`, only what came before a time |
 | `trops log --unsent` | Show what the next `trops sync` sends. With `trops setup --sync manual`, nothing is sent before you run it, so you can [look first](docs/book/src/deleting-records.md#look-at-the-records-before-they-are-sent) |
 | `trops log --requests` | List [your requests to an AI](docs/book/src/ai-tools.md#find-an-earlier-request), and how much was done for each. If their words are kept, `trops log` shows them between the commands too |
 | `trops log --markdown` | Print the table for an issue or a document |
